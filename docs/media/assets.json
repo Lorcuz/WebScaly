@@ -39,51 +39,57 @@
     "comparisons": [
       {
         "file": "compare-rice-drying-1920.png",
-        "bytes": 2097837,
-        "sha256": "a1d19b8ba087ebe37b281f2056e55d746e296aea940a6d3548df93269c772d49",
+        "bytes": 2156393,
+        "sha256": "ca2c932fdb7a37197511a2156075add6b312f91fac34c1c1760f69330f92f619",
         "width": 1920,
         "height": 864,
-        "description": "Real-life, FSRCNNX Quality, 360p source, split frame"
+        "description": "Real-life, FSRCNNX Quality (0.6.0 defaults), 360p source, split frame",
+        "extensionVersion": "0.6.0"
       },
       {
         "file": "detail-rice-drying-1920.png",
-        "bytes": 857305,
-        "sha256": "85ba677f1e58d573f0cb1285bd582095a5cb7c053186a41c12c9203311226d6d",
+        "bytes": 814126,
+        "sha256": "e054a134db372ad8fd2a5c3d5e4ef06977eff1a5bd17114f2631f3d026973c84",
         "width": 1920,
         "height": 540,
-        "description": "Real-life, FSRCNNX Quality, matched 480x270 regions enlarged 2x"
+        "description": "Real-life, FSRCNNX Quality (0.6.0 defaults), matched 480x270 regions enlarged 2x",
+        "extensionVersion": "0.6.0"
       },
       {
         "file": "compare-grass-seed-heads-1920.png",
-        "bytes": 1463615,
-        "sha256": "10e7f5f6b244cc0b0bf3ae5819e11cff32bdae02799b604bb7bd21450c78e7c7",
+        "bytes": 1383861,
+        "sha256": "ac9d86a7a1053d36c82a2e388a35700aa181d4628d599579861f43e7f589b466",
         "width": 1920,
         "height": 864,
-        "description": "Real-life, FSRCNNX Quality, 360p source, split frame"
+        "description": "Real-life, FSRCNNX Quality (0.6.0 defaults), 360p source, split frame",
+        "extensionVersion": "0.6.0"
       },
       {
         "file": "compare-hero-city-1920.png",
-        "bytes": 2113897,
-        "sha256": "34f7cf76690d565c2fa6ffdc69b9eb28e08b36fe9f9c07193f734cb0f095f1c5",
+        "bytes": 2098601,
+        "sha256": "d5f2ffce981726cda669c2cc6ebd83e657084af433b1872e476153eddbcdeee5",
         "width": 1920,
         "height": 1080,
-        "description": "Hero, Anime4K Quality, 540p source, split frame"
+        "description": "Hero, Anime4K Quality (0.6.0 defaults), 540p source, split frame",
+        "extensionVersion": "0.6.0"
       },
       {
         "file": "compare-hero-crowd-1920.png",
-        "bytes": 1548307,
-        "sha256": "afb115a76a6f56aca1bfd1f6a470d09ba089b6adb93633d78861e7476de808e9",
+        "bytes": 1572994,
+        "sha256": "972d5e81c534f21696732be0c800f4839ff4665273065d026aabe01429b8f288",
         "width": 1920,
         "height": 1080,
-        "description": "Hero, Anime4K Quality, 540p source, split frame"
+        "description": "Hero, Anime4K Quality (0.6.0 defaults), 540p source, split frame",
+        "extensionVersion": "0.6.0"
       },
       {
         "file": "detail-hero-crowd-1920.png",
-        "bytes": 565322,
-        "sha256": "81d960964aba513bc5a2bd8456420918fa519ab14add68389ed08b982686591f",
+        "bytes": 585949,
+        "sha256": "2c7f0913147d316033bd984142de510443efd33e26cfda549b7d670af236c93a",
         "width": 1920,
         "height": 540,
-        "description": "Hero, Anime4K Quality, matched 480x270 regions enlarged 2x"
+        "description": "Hero, Anime4K Quality (0.6.0 defaults), matched 480x270 regions enlarged 2x",
+        "extensionVersion": "0.6.0"
       }
     ]
   },

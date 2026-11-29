@@ -38,9 +38,9 @@ How it was made:
 
 Hero © 2018 Blender Foundation, Daniel Martínez Lara, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). “4K Nature Cinematography” by Aliioss Film, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Earth from the International Space Station: NASA (public domain). Music: “Divider” by Chris Zabriskie, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Full credits in [ATTRIBUTIONS.md](ATTRIBUTIONS.md). [File inventory and SHA-256 checksums](assets.json).
 
-## Before and after — WebScaly 0.4.0
+## Before and after — WebScaly 0.6.0
 
-Both engines were set to Quality. The left half of each picture is the original video with enhancement off; the right half is the same decoded frame with enhancement on. Detail images show identical regions enlarged 2×. Nothing is sharpened or retouched in editing.
+Captured with WebScaly 0.6.0 at its default settings: each engine at its Quality level, with that level's sharpening, denoise and deband (Anime4K 75% · 30% · 45%, FSRCNNX 55% · 20% · 30%). The left half of each picture is the original video with enhancement off; the right half is the same decoded frame with enhancement on. Detail images show identical regions enlarged 2×. Nothing is sharpened or retouched in editing.
 
 | Footage | Engine and source | Images |
 | --- | --- | --- |
