@@ -50,21 +50,25 @@ export async function applyLanguage(language: Language) {
  */
 export async function startLanguage(options: { pages?: boolean } = {}) {
   withPages = options.pages ?? true;
+  // Listen before reading: a change saved by another page while this one starts must win over the value read.
+  let observed = false;
+  if (globalThis.chrome?.storage?.onChanged)
+    chrome.storage.onChanged.addListener((changes, area) => {
+      const next = (changes[STORAGE_KEY]?.newValue as { preferences?: { language?: Language } } | undefined)
+        ?.preferences?.language;
+      if (area === "local" && changes[STORAGE_KEY] && (next ?? "default") !== preference) {
+        observed = true;
+        void applyLanguage(next ?? "default");
+      }
+    });
   let language: Language = "default";
   try {
     language = (await readConfiguration()).preferences.language;
   } catch {
     /* Defaults to Chrome's language. */
   }
-  await applyLanguage(language);
+  if (!observed) await applyLanguage(language);
   documentLanguage(getLocale());
-  if (globalThis.chrome?.storage?.onChanged)
-    chrome.storage.onChanged.addListener((changes, area) => {
-      const next = (changes[STORAGE_KEY]?.newValue as { preferences?: { language?: Language } } | undefined)
-        ?.preferences?.language;
-      if (area === "local" && changes[STORAGE_KEY] && (next ?? "default") !== preference)
-        void applyLanguage(next ?? "default");
-    });
   // Without Chrome's UI language (interface preview), the browser language may change at runtime.
   addEventListener("languagechange", () => {
     if (preference === "default") void applyLanguage("default");

@@ -801,17 +801,21 @@ export function older(version: string | undefined, than: string) {
   return false;
 }
 async function upgradeDefaults() {
-  const c = await readConfiguration();
+  // Read storage directly: readConfiguration falls back to an empty configuration on a failed read, and
+  // writing that back would replace the user's websites, presets and settings. A failed read skips the upgrade.
+  const stored = (await chrome.storage.local.get(STORAGE_KEY))[STORAGE_KEY];
+  if (!stored) return;
+  const c = normalizeConfiguration(stored);
   const levels = c.preferences.levels;
-  await writeConfiguration({
-    ...c,
-    defaults: upgradePicture(c.defaults, levels),
-    sites: c.sites.map((s) => ({ ...s, settings: upgradePicture(s.settings, levels) })),
-  });
+  const defaults = upgradePicture(c.defaults, levels);
+  const sites = c.sites.map((s) => ({ ...s, settings: upgradePicture(s.settings, levels) }));
+  if (defaults === c.defaults && sites.every((s, i) => s.settings === c.sites[i].settings)) return;
+  await writeConfiguration({ ...c, defaults, sites });
 }
 chrome.runtime.onInstalled.addListener((details) => {
   void serialize(async () => {
-    if (details?.reason === "update" && older(details.previousVersion, "0.6.0")) await upgradeDefaults();
+    if (details?.reason === "update" && older(details.previousVersion, "0.6.0"))
+      await upgradeDefaults().catch(() => {});
     await boot();
   }).catch(() => {});
   // A new installation opens Setup: website access, picture quality and how to start.

@@ -82,7 +82,7 @@ WebScaly does not download or run remote code. Keyboard shortcuts use Chrome's `
 
 Use **Chrome 121 or newer**. Install the published extension from the [official WebScaly Chrome Web Store page](https://chromewebstore.google.com/detail/webscaly/hdcnniaagmhkocoeahemlpgjecgpchfa):
 
-1. Click **Add to Chrome** and confirm the installation. Setup opens: choose how Chrome handles website access and the quality each engine starts at.
+1. Click **Add to Chrome** and confirm the installation. Setup opens (version 0.6.0 and later): choose how Chrome handles website access and the quality each engine starts at.
 2. Open a video website, click WebScaly and choose **Allow on this website** → **Allow** (or **Turn on for this website** if you allowed all websites in Setup).
 3. Choose an engine. If the video is embedded, turn on its player website from the popup too. Press **Alt+Shift+E** to switch enhancement off and on.
 

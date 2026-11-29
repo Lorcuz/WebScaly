@@ -24,7 +24,8 @@ import type { Diagnostics } from "../shared/player-status";
 // The language is resolved before anything is drawn, so the page never flashes English.
 await startLanguage().catch(() => {});
 // Default quality level per engine (Setup), applied when the engine menu changes here.
-const levels: EngineLevels = await readConfiguration().then((c) => c.preferences.levels, () => LEVELS);
+// Kept current below: a change in Setup while this page is open applies to the next engine choice.
+let levels: EngineLevels = await readConfiguration().then((c) => c.preferences.levels, () => LEVELS);
 
 const root = document.querySelector<HTMLDivElement>("#root")!;
 root.innerHTML = `<main class="viewer" data-step="1">
@@ -170,7 +171,8 @@ share.addEventListener("click", async () => {
     cropButton.focus();
   } catch (error) {
     stop();
-    say(t("viewer_not_started", { error: errorText(error) }), "error");
+    // A formatter, so the message follows a later language change (raw browser errors stay as they are).
+    say(() => t("viewer_not_started", { error: errorText(error) }), "error");
   }
 });
 cropButton.addEventListener("click", async () => {
@@ -305,7 +307,9 @@ async function validateSource() {
 }
 if (globalThis.chrome?.runtime?.id) {
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && changes.webscalyConfig) void validateSource();
+    if (area !== "local" || !changes.webscalyConfig) return;
+    void readConfiguration().then((c) => (levels = c.preferences.levels), () => {});
+    void validateSource();
   });
   chrome.permissions.onRemoved.addListener(() => {
     void validateSource();

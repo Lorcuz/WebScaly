@@ -24,7 +24,8 @@ function Step({ n, title, note, children }: { n: number; title: string; note?: s
   );
 }
 async function finish(store: Store) {
-  await store.preferences({ welcomed: true });
+  // A failed save keeps Setup open, so the error stays visible and Done can be tried again.
+  if (!(await store.preferences({ welcomed: true }))) return;
   if (!isExtension) {
     location.assign("./options.html");
     return;

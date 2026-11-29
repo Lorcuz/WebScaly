@@ -29,10 +29,15 @@ test.beforeAll(async () => {
     viewport: { width: 1280, height: 900 },
     args: [`--disable-extensions-except=${directory}`, `--load-extension=${directory}`, "--lang=en-US"],
   });
-  const opened = context.waitForEvent("page", { predicate: (p) => p.url().endsWith("/setup.html"), timeout: 15000 });
+  // Registered before Setup can open; a page that is already open is used instead (the waiter is then ignored).
+  const opened = context
+    .waitForEvent("page", { predicate: (p) => p.url().endsWith("/setup.html"), timeout: 15000 })
+    .catch(() => undefined);
   worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
   id = new URL(worker.url()).host;
-  installed = context.pages().find((p) => p.url().endsWith("/setup.html")) ?? (await opened);
+  const found = context.pages().find((p) => p.url().endsWith("/setup.html")) ?? (await opened);
+  if (!found) throw new Error("Setup did not open after installation");
+  installed = found;
 });
 test.afterAll(async () => {
   await context?.close();
@@ -120,6 +125,21 @@ test("with access to every website, only websites turned on are enhanced, withou
   expect(await broad()).toBe(true);
   await popup.close();
   await video.close();
+});
+
+test("with access to every website, Settings does not promise that removing a website revokes access", async () => {
+  await worker.evaluate(async (c) => chrome.storage.local.set({ webscalyConfig: c }), {
+    ...EMPTY,
+    sites: [{ origin: "https://www.example.com", subdomains: false, settings: DEFAULTS }],
+  });
+  const page = await context.newPage();
+  await page.goto(`chrome-extension://${id}/options.html?section=Websites`);
+  await page.getByRole("button", { name: "Remove www.example.com", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("WebScaly keeps its access to all websites");
+  await expect(dialog).not.toContainText("revoked");
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.close();
 });
 
 test("choosing Ask for each website lists the websites first, then asks Chrome to remove access to all websites", async () => {

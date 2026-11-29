@@ -828,3 +828,18 @@ it("treats only scheme-wide grants as broad", () => {
   for (const p of ["<all_urls>", "https://*/*", "http://*/*", "*://*/*"]) expect(isBroad(p)).toBe(true);
   for (const p of ["https://example.com/*", "https://*.example.com/*", "http://localhost/*"]) expect(isBroad(p)).toBe(false);
 });
+it("the 0.6 upgrade never writes over the configuration when it cannot be read", async () => {
+  const legacy = { ...DEFAULTS, ...LEGACY_PICTURE };
+  local.webscalyConfig = { ...EMPTY, defaults: legacy, sites: [{ origin: "https://keep.test", subdomains: false, settings: legacy }] };
+  const before = structuredClone(local.webscalyConfig);
+  const chromeApi = (globalThis as any).chrome;
+  const get = chromeApi.storage.local.get;
+  const set = vi.spyOn(chromeApi.storage.local, "set");
+  chromeApi.storage.local.get = async () => { throw new Error("storage unavailable"); };
+  const installed = chromeApi.runtime.onInstalled.addListener.mock.calls[0][0];
+  installed({ reason: "update", previousVersion: "0.5.0" });
+  await new Promise((r) => setTimeout(r, 50));
+  chromeApi.storage.local.get = get;
+  expect(set.mock.calls.filter(([v]: any[]) => "webscalyConfig" in v)).toEqual([]);
+  expect(local.webscalyConfig).toEqual(before);
+});

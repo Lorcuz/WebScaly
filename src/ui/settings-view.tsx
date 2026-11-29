@@ -569,6 +569,7 @@ function Websites({ store, edit }: { store: Store; edit: (origin: string) => voi
   const [subdomains, setSubdomains] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const replace = useRef(false);
+  const all = store.allSites === true;
   const granted = (o: (typeof config.sites)[number]) => !!store.grants?.has(hostPattern(o));
   const remove = async (origin: string) => {
     const host = hostLabel(origin),
@@ -580,8 +581,9 @@ function Websites({ store, edit }: { store: Store; edit: (origin: string) => voi
       title: t("sites_remove_title", { site: label }),
       body: (
         <p>
-          {t("sites_remove_body", { site: label })}
-          {covered.length > 0 &&
+          {/* With access to all websites, removing a website keeps Chrome's grant (nothing is revoked). */}
+          {all ? t("sites_remove_body_all", { site: label }) : t("sites_remove_body", { site: label })}
+          {!all && covered.length > 0 &&
             ` ${t("sites_remove_broader", { sites: covered.map((s) => `*.${hostLabel(s.origin)}`).join(", ") })}`}
         </p>
       ),
@@ -621,7 +623,13 @@ function Websites({ store, edit }: { store: Store; edit: (origin: string) => voi
         title: t("sites_replace_title"),
         body: (
           <>
-            <p>{dropped.length ? t("sites_replace_body_revoke") : t("sites_replace_body")}</p>
+            <p>
+              {!dropped.length
+                ? t("sites_replace_body")
+                : all
+                  ? t("sites_replace_body_all")
+                  : t("sites_replace_body_revoke")}
+            </p>
             {dropped.length > 0 && (
               <ul>
                 {dropped.map((s) => (
