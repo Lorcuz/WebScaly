@@ -23,7 +23,7 @@ const context = await chromium.launchPersistentContext(
     headless: true,
     viewport: { width: 1280, height: 800 },
     colorScheme: "dark",
-    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
+    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, "--lang=en-US"],
   },
 );
 try {
@@ -34,8 +34,8 @@ try {
     worker.evaluate(
       async ([settings, preferences]) => {
         const base = {
-          enabled: true, algorithm: "anime4k", quality: "balanced", scale: "auto", maxHeight: 1080,
-          strength: 0.35, denoise: 0.12, deband: 0.2, vibrance: 0.1, contrast: 0, brightness: 0,
+          enabled: true, algorithm: "anime4k", quality: "quality", scale: "auto", maxHeight: 1080,
+          strength: 0.75, denoise: 0.3, deband: 0.45, vibrance: 0.1, contrast: 0, brightness: 0,
           skipAbove: 0, adaptive: true, hud: false, comparison: false, split: 0.5, controls: false,
         };
         await chrome.storage.local.set({
@@ -114,7 +114,6 @@ try {
     ["Behavior", 1280],
     ["Diagnostics", 1280],
     ["About", 1280],
-    ["Welcome", 1280],
     ["Enhancement", 390],
     ["Websites", 390],
   ]) {
@@ -122,7 +121,7 @@ try {
     await settings.goto(
       `chrome-extension://${id}/options.html?tab=${tabId}&section=${section}&profile=${encodeURIComponent("http://127.0.0.1")}`,
     );
-    await settings.waitForTimeout(section === "Enhancement" || section === "Welcome" ? 2200 : 700);
+    await settings.waitForTimeout(section === "Enhancement" ? 2200 : 700);
     await settings.evaluate(() => document.fonts.ready);
     await settings.screenshot({
       path: resolve(out, `settings-${section.toLowerCase()}-${width}.png`),

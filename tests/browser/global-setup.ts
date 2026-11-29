@@ -10,7 +10,7 @@ export default async function setup() {
   // A cold Vite dev server optimizes its dependencies on the first page load
   // and reloads that page, which aborted the navigation of the first tests.
   // Loading the pages once here lets the optimizer finish before any test runs.
-  const browser = await chromium.launch({ channel: "chromium" });
+  const browser = await chromium.launch({ channel: "chromium", args: ["--lang=en-US"] });
   try {
     for (let round = 0; round < 2; round++)
       for (const url of pages) {

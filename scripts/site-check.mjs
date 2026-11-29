@@ -49,12 +49,12 @@ const context = await chromium.launchPersistentContext(
     viewport: { width: 1280, height: 900 },
     args: [
       `--disable-extensions-except=${directory}`,
-      `--load-extension=${directory}`,
+      `--load-extension=${directory}`, "--lang=en-US",
     ],
   },
 );
 const report = {
-  version: "0.5.0",
+  version: "0.6.0",
   anonymous: true,
   testOnlyGrants: true,
   cases: [],
@@ -71,11 +71,12 @@ try {
   const defaults = {
     enabled: true,
     algorithm: "spatial",
-    quality: "balanced",
+    quality: "quality",
     scale: "auto",
     maxHeight: 1080,
-    strength: 0.35,
-    denoise: 0.12,
+    strength: 0.9,
+    denoise: 0.25,
+    deband: 0.3,
     hud: false,
     comparison: false,
     split: 0.5,

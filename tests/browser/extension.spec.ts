@@ -69,7 +69,7 @@ test.beforeAll(async () => {
       viewport: { width: 1280, height: 900 },
       args: [
         `--disable-extensions-except=${directory}`,
-        `--load-extension=${directory}`,
+        `--load-extension=${directory}`, "--lang=en-US",
         // A non-loopback name, so the page is not a secure context.
         "--host-resolver-rules=MAP plain.webscaly.test 127.0.0.1",
       ],
@@ -668,7 +668,6 @@ test("settings remain usable on small screens and with reduced motion", async ()
     "Presets",
     "Behavior",
     "Diagnostics",
-    "Getting started",
     "About",
   ]) {
     await page.getByRole("button", { name: section, exact: true }).click();
@@ -960,20 +959,20 @@ test("importing a partial profile file keeps the Default profile and an approved
   await page.goto(`chrome-extension://${id}/options.html?section=Websites`);
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Import and merge" }).click();
-  (await chooser).setFiles({
+  await (await chooser).setFiles({
     name: "profiles.json",
     mimeType: "application/json",
     // No "defaults" key, and a scope wider than what Chrome granted.
     buffer: Buffer.from(
       JSON.stringify({
         version: 2,
-        sites: [{ origin: wide, subdomains: true, settings: { ...DEFAULTS, strength: 0.9 } }],
+        sites: [{ origin: wide, subdomains: true, settings: { ...DEFAULTS, strength: 0.66 } }],
       }),
     ),
   });
   const stored = () =>
     worker.evaluate(async () => (await chrome.storage.local.get("webscalyConfig")) as any);
-  await expect.poll(async () => (await stored()).webscalyConfig.sites[0].settings.strength).toBe(0.9);
+  await expect.poll(async () => (await stored()).webscalyConfig.sites[0].settings.strength).toBe(0.66);
   const { webscalyConfig: config } = await stored();
   expect(config.defaults.strength).toBe(0.77);
   expect(config.sites[0].subdomains).toBe(false);

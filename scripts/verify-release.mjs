@@ -15,7 +15,7 @@ if(!process.env.PLAYWRIGHT_BROWSERS_PATH&&existsSync(".playwright"))process.env.
 const {chromium,expect}=await import("@playwright/test");
 const context=await chromium.launchPersistentContext(await mkdtemp(resolve("test-results/package-profile-")),{
  channel:"chromium",headless:true,viewport:{width:1280,height:900},
- args:[`--disable-extensions-except=${root}`,`--load-extension=${root}`]
+ args:[`--disable-extensions-except=${root}`,`--load-extension=${root}`, "--lang=en-US"]
 });
 const errors=[],badRequests=[],checks=[];
 context.on("page",page=>{
@@ -37,11 +37,18 @@ await expect(options.getByRole("heading",{name:"Enhancement",exact:true})).toBeV
 await options.waitForLoadState("networkidle");
 for(const name of ["Controls","Compare","HUD"])await expect(options.getByRole("switch",{name,exact:true})).not.toBeChecked();
 checks.push("Hidden player-tool defaults preserved");
-for(const section of ["Websites","Presets","Behavior","Diagnostics","Getting started","About"]){
+for(const section of ["Websites","Presets","Behavior","Diagnostics","About"]){
  await options.getByRole("button",{name:section,exact:true}).click();
  await expect(options.getByRole("heading",{name:section,exact:true})).toBeVisible();
 }
-checks.push("All seven settings sections load from the ZIP");
+checks.push("All six settings sections load from the ZIP");
+// Setup opens on installation: website access, picture quality per engine and how to start.
+const setup=await context.newPage();await setup.goto(`chrome-extension://${id}/setup.html`);
+await expect(setup.getByRole("heading",{name:"Set up WebScaly",exact:true})).toBeVisible();
+await expect(setup.getByRole("radiogroup",{name:"Website access",exact:true}).getByRole("radio")).toHaveCount(2);
+for(const engine of ["Spatial Detail","Anime4K","FSRCNNX"])await expect(setup.getByRole("radiogroup",{name:`Quality level for ${engine}`,exact:true})).toBeVisible();
+await setup.close();
+checks.push("Setup page loads from the ZIP with website access and per-engine quality");
 const flag=options.getByRole("img",{name:"🇮🇹",exact:true});
 await expect.poll(()=>flag.evaluate(img=>img.complete&&img.naturalWidth>0)).toBe(true);
 await expect(options.getByRole("img",{name:"PayPal donation QR code",exact:true})).toBeHidden();

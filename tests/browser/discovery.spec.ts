@@ -21,7 +21,7 @@ test.beforeAll(async () => {
     channel: "chromium",
     headless: true,
     viewport: { width: 1280, height: 900 },
-    args: [`--disable-extensions-except=${directory}`, `--load-extension=${directory}`],
+    args: [`--disable-extensions-except=${directory}`, `--load-extension=${directory}`, "--lang=en-US"],
   });
   worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
   for (const p of context.pages()) await p.close();
