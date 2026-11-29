@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.6.0 — 29 November 2026
+
+A clearer first start, a much sharper picture by default and the interface in 13 languages. No new permissions: access to all websites is optional and is requested only if you choose it.
+
+### Setup
+- After installation, WebScaly opens a short Setup page with three choices: how Chrome handles website access, the picture quality each engine starts at, and how to start. Settings → Setup opens it again in a new tab. It replaces the "Getting started" section of Settings.
+- **Allow on all websites:** Chrome asks you once. Afterwards you turn WebScaly on for a website with one click in its popup, with no further Chrome prompts. WebScaly still runs only on websites you turn on.
+- **Ask for each website:** Chrome asks you to approve every website separately, as before. Choosing it after "all websites" removes that access; a confirmation first lists the websites that may need your approval again.
+- The same choice is in Settings → Websites, and the popup's wording follows it ("Turn on for this website" instead of "Allow on this website").
+- With access to all websites, turning one website off stops enhancement there without removing Chrome's access, and a replace import keeps that access.
+
+### A sharper picture by default
+- The default is now the Quality level, with much stronger sharpening and more denoise and deband (Spatial Detail: sharpening 35% → 90%, denoise 12% → 25%, deband off → 30%).
+- Fast, Balanced and Quality now each set sharpening, denoise and deband together with the upscaling filter, tuned for each engine; higher levels are sharper and cleaner. FSRCNNX sharpens less than the other engines (up to 55%), because its network already sharpens hard edges and more would add halos; the Low-res rescue preset follows the same limit. Choosing an engine or a quality level in the popup, Settings, the on-video toolbar, a keyboard shortcut or the compatibility player applies them. Setup sets the level each engine starts at; changing it there also updates the websites that use that engine.
+- The built-in presets use the new levels.
+- Updating from 0.5 or earlier: the default profile and website profiles still at the old default picture (Balanced, sharpening 35%, denoise 12%, no deband) move to the Quality level of their engine. Profiles you adjusted keep your values. See [docs/UPGRADE.md](docs/UPGRADE.md).
+
+### Interface languages
+- The interface follows Chrome's language: English, German, Spanish, French, Italian, Japanese, Korean, Portuguese (Brazil), Portuguese (Portugal), Romanian, Russian, Simplified Chinese and Traditional Chinese. Other languages use English.
+- Settings → Behavior → Language chooses another language. The change applies at once to every open WebScaly page and to the controls, HUD and messages on the video, without reloading it.
+- Messages from the extension's background and on-video status are translated too; technical error details (graphics driver messages, Copy report, raw status) stay in their original language.
+- The Japanese translation builds on a community contribution by sosboy-san ([pull request #1](https://github.com/Lorcuz/WebScaly/pull/1)). Thank you!
+- The store listing stays in English.
+
+### Known limitations
+- Benchmarks were run on one Windows 11 machine with one NVIDIA GPU. AMD and Intel GPUs have not been tested.
+- No screen-reader session has been recorded, so screen-reader compatibility is not claimed.
+- Translations other than the Japanese contribution have not yet been reviewed by native speakers; corrections are welcome (see [src/locales/README.md](src/locales/README.md)).
+- Chrome's own prompt for access to all websites is shown by Chrome and was checked by hand; automated tests simulate Chrome's answer.
+
 ## 0.5.0 — 16 November 2026
 
 A quality and reliability update. No new permissions; settings, approvals and presets carry over.

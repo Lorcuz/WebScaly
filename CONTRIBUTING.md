@@ -10,6 +10,10 @@ The GitHub Actions workflow runs unit tests, lint, build, packaging and a depend
 
 Use generated or redistributable video for tests. Keep profiles, traces, device reports, secret keys and personal paths out of source control. Do not add remote executable code, analytics, network requests or unnecessary permissions. Include fallbacks and cleanup for new graphics features; simulated capabilities do not qualify physical hardware.
 
+## Translations
+
+Interface text lives in `src/locales/<language>/ui.json` (pages) and `runtime.json` (text drawn on websites and status messages); English is the source. Change English text there, never in code, and add the same key to every language. See [src/locales/README.md](src/locales/README.md) for the rules (placeholders, plural forms, length limits); `npm test` checks every language. Corrections from native speakers are welcome.
+
 ## Licensing
 
 Contributions to WebScaly-authored material are provided under the root MIT license. Existing third-party files retain their separate terms and copyright notices. Changes to FSRCNNX-derived material must preserve LGPL source and replacement/rebuild material. Document any new dependency or asset in THIRD_PARTY_NOTICES.md.

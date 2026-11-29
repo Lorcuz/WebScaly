@@ -8,6 +8,12 @@ Adaptive performance watches two-second windows. When more than 15% of frames ar
 
 Neural working surfaces stay bounded (720p input, 2× output) independently of display size; spatial work is bounded to about 1080p. Up to two real players per frame are processed. Settings edits do not trigger script re-registration, tab-wide broadcasts or per-frame re-authorization, and the overlay does not force layout on every video frame.
 
+## Changes in 0.6.0
+
+- **Quality by default.** New installations, and profiles still at the old default picture, start at the Quality level with stronger sharpening, denoise and deband. Those three are shader values: the same passes run at any strength, so they cost nothing extra. The level itself matters only for Anime4K, whose Quality level uses its larger network.
+- **Measured** with the extension's own GPU benchmark (`benchmark.html`, which now runs every engine at all three levels, each with its own sharpening, denoise and deband) on 2026-11-29: a generated 720p frame enhanced to 1080p, median of 90 queue completions, median of three runs, headless Chromium, NVIDIA GeForce RTX 4060 Ti. Spatial Detail 2.6–2.7 ms and FSRCNNX 4.0–4.1 ms at every level; Anime4K 3.9 ms (Fast), 4.0 ms (Balanced) and 5.4 ms (Quality). These times include submission overhead, so they are not GPU time per frame; compare them only with each other.
+- Adaptive performance still steps down (Quality → Balanced → Fast, then a smaller size, then Spatial Detail) when the graphics card falls behind, and Battery saver still uses Fast while unplugged.
+
 ## Changes in 0.5.0
 
 - **Skipped rescale.** When the enhanced picture already has the output size, the scale pass is skipped.
