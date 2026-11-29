@@ -1,3 +1,4 @@
+import { t } from "../shared/i18n";
 import React, {
   createContext,
   useCallback,
@@ -224,7 +225,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
             <div>{request.body}</div>
             <div className="actions">
               <button className="btn quiet" autoFocus onClick={() => finish(false)}>
-                Cancel
+                {t("common_cancel")}
               </button>
               <button
                 className={`btn ${request.danger ? "danger" : "primary"}`}
@@ -253,7 +254,7 @@ export function Feedback({
       {error ? (
         <p className="message error" role="alert" tabIndex={0}>
           {compact && error.length > 140
-            ? "That did not work. Open Settings → Diagnostics for the full error."
+            ? t("common_error_compact")
             : error}
         </p>
       ) : notice ? (

@@ -8,10 +8,9 @@ import type {
   RendererState,
   UnavailableReason,
 } from "../shared/player-status";
-import {
-  ALGORITHM_LABELS,
-  type Settings,
-} from "../shared/settings-core";
+import { expandPicture, type EngineLevels, type Settings } from "../shared/settings-core";
+import { english, msg, text, type Msg } from "../shared/i18n";
+import { keyOf } from "../shared/keyed-error";
 import { captureError, releaseSnapshot, snapshot } from "./source-frame";
 import { WebGLSpatial } from "./webgl";
 import { pixelCrop, type Crop } from "./crop";
@@ -26,6 +25,8 @@ export interface RendererServices {
   onState?: (d: Diagnostics) => void;
   /** "preview": an extension-page demo with no captions or native controls. */
   layout?: Layout;
+  /** Default quality level per engine (Setup), applied when the toolbar switches engine. */
+  levels?: () => EngineLevels;
 }
 const HINT_INTERVAL = 3000;
 /** How long a lost WebGL context may take to come back before the renderer reports a graphics failure (ms). */
@@ -96,7 +97,7 @@ export class VideoRenderer {
   private abort = new AbortController();
   private resize: ResizeObserver;
   private resizeTimer?: ReturnType<typeof setTimeout>;
-  private runningMessage = "Video enhancement active";
+  private runningMessage: Msg = msg("status_active");
   constructor(
     readonly video: HTMLVideoElement,
     private settings: Settings,
@@ -107,6 +108,7 @@ export class VideoRenderer {
     this.diagnostics = {
       state: "idle",
       message: "Ready",
+      messageKey: "status_ready",
       algorithm: settings.algorithm,
       quality: settings.quality,
       sourceFps: 0,
@@ -272,7 +274,9 @@ export class VideoRenderer {
       this.battery,
     );
   }
-  private change(patch: Partial<Settings>, commit = true) {
+  private change(request: Partial<Settings>, commit = true) {
+    // An engine or quality chosen on the toolbar brings its own detail settings, as in the popup.
+    const patch = expandPicture(this.settings, request, this.services?.levels?.());
     const next = { ...this.settings, ...patch };
     if (commit) this.changed?.(next, patch);
     void this.configure(next);
@@ -295,11 +299,11 @@ export class VideoRenderer {
     return this.init;
   }
   private async initialize(generation: number) {
-    this.setState("loading", "Preparing enhancement");
+    this.setState("loading", msg("status_preparing"));
     if (this.video.mediaKeys)
-      throw new Error("Protected media cannot be enhanced.");
+      throw keyedError("error_protected", "Protected media cannot be enhanced.");
     if (this.video.readyState < 2 || !this.video.videoWidth) {
-      this.setState("waiting", "Waiting for a decoded frame");
+      this.setState("waiting", msg("status_waiting_frame"));
       return;
     }
     const skip = this.settings.skipAbove;
@@ -308,10 +312,7 @@ export class VideoRenderer {
         this.video.videoWidth,
         this.video.videoHeight,
       );
-      this.setState(
-        "skipped",
-        `${this.video.videoHeight}p source is already sharp, so it plays natively.`,
-      );
+      this.setState("skipped", msg("status_skipped_sharp", { height: this.video.videoHeight }));
       return;
     }
     this.view.resetCanvas();
@@ -328,7 +329,7 @@ export class VideoRenderer {
     const vw = this.video.videoWidth,
       vh = this.video.videoHeight;
     if (!vw || !vh) {
-      this.setState("waiting", "Waiting for a decoded frame");
+      this.setState("waiting", msg("status_waiting_frame"));
       return;
     }
     const device = gpu.device,
@@ -429,10 +430,10 @@ export class VideoRenderer {
       this.diagnostics.source = [region.width, region.height];
       this.diagnostics.output = [ow, oh];
       this.diagnostics.resolution = `${size(region.width, region.height)} → ${size(ow, oh)}`;
-      this.diagnostics.adaptive = current.note;
+      this.note(current);
       this.runningMessage = fallback
-        ? "Neural processing is unavailable on this device. Spatial Detail is active."
-        : `${ALGORITHM_LABELS[settings.algorithm]} is enhancing this video.`;
+        ? msg("status_neural_fallback")
+        : msg("status_engine_active", { engine: settings.algorithm });
       committed = true;
       this.activate(vw, vh);
       const reference = new WeakRef(this);
@@ -481,7 +482,7 @@ export class VideoRenderer {
     try {
       const limit = Number(engine.gl.getParameter(engine.gl.MAX_TEXTURE_SIZE));
       if (this.video.videoWidth > limit || this.video.videoHeight > limit)
-        throw new Error("Video exceeds this device’s texture limits.");
+        throw keyedError("error_texture_limit", "Video exceeds this device’s texture limits.");
       const r = pixelCrop(
           this.video.videoWidth,
           this.video.videoHeight,
@@ -499,8 +500,8 @@ export class VideoRenderer {
       this.diagnostics.source = [r.width, r.height];
       this.diagnostics.output = [w, h];
       this.diagnostics.resolution = `${size(r.width, r.height)} → ${size(w, h)}`;
-      this.diagnostics.adaptive = current.note;
-      this.runningMessage = `${engine.backend} Spatial Detail is active. Neural engines and deband need WebGPU.`;
+      this.note(current);
+      this.runningMessage = msg("status_webgl_active", { backend: engine.backend });
       // A lost context (driver reset, GPU process restart, context limit) is recovered when the browser
       // restores it; until then the native video shows and nothing is drawn with dead objects.
       this.webglEvents?.abort();
@@ -532,21 +533,22 @@ export class VideoRenderer {
     if (!document.hidden || !this.active || this.disposed) return;
     this.stop();
     this.suspended = true;
-    this.setState("waiting", "Paused in the background to free graphics memory; resumes when the tab is shown.");
+    this.setState("waiting", msg("status_background"));
   }
   private webglLost() {
     this.active = false;
     this.video.cancelVideoFrameCallback(this.vfc);
     this.busy = false;
     this.view.showCanvas(false);
-    this.setState("waiting", "Graphics were reset. Reconnecting; the video keeps playing.");
+    this.setState("waiting", msg("status_graphics_reset"));
     clearTimeout(this.webglRestore);
     const engine = this.webgl;
     this.webglRestore = setTimeout(() => {
       this.webglRestore = undefined;
       if (engine !== this.webgl) return;
       this.fail(
-        new Error(
+        keyedError(
+          "error_graphics_lost",
           "Graphics were reset and did not come back. Native playback continues; turn enhancement off and on to retry.",
         ),
         "graphics",
@@ -749,7 +751,8 @@ export class VideoRenderer {
       this.view.showCanvas(!this.holding);
       if (
         this.diagnostics.state !== "active" ||
-        this.diagnostics.message !== this.runningMessage
+        this.diagnostics.messageKey !== this.runningMessage.key ||
+        this.diagnostics.messageParams !== this.runningMessage.params
       )
         this.setState("active", this.runningMessage);
       else if (now - this.statusAt > 250) {
@@ -768,7 +771,7 @@ export class VideoRenderer {
         ++this.failures < 8
       ) {
         this.view.showCanvas(false);
-        this.setState("waiting", "Waiting for an accessible decoded frame");
+        this.setState("waiting", msg("status_waiting_accessible"));
       } else this.fail(e);
     }
   }
@@ -798,9 +801,8 @@ export class VideoRenderer {
       )
     ) {
       const next = this.computePlan();
-      this.view.toast(
-        `Lighter processing to keep up · <b>${next.note.replace(/^.*Adaptive: /, "")}</b>`,
-      );
+      const step = next.steps.at(-1);
+      this.view.toast(msg("toast_lighter", { step: step ? text(step) : "" }));
       this.applyPlan(next);
     }
   }
@@ -812,7 +814,7 @@ export class VideoRenderer {
       return;
     }
     this.plan = next;
-    this.diagnostics.adaptive = next.note;
+    this.note(next);
     this.diagnostics.quality = next.settings.quality;
     this.enhancement?.update(next.settings);
     this.webgl?.update(next.settings);
@@ -835,7 +837,7 @@ export class VideoRenderer {
     if (!s.enabled) {
       this.terminal = false;
       this.stop();
-      this.setState("disabled", "Enhancement is off for this website.");
+      this.setState("disabled", msg("status_disabled"));
       return;
     }
     // Only changes of cost or target reset adaptive steps; sharpening and colour sliders are uniforms.
@@ -852,7 +854,7 @@ export class VideoRenderer {
       return;
     }
     this.plan = next;
-    this.diagnostics.adaptive = next.note;
+    this.note(next);
     this.enhancement?.update(next.settings);
     this.webgl?.update(next.settings);
     this.render(this.video.currentTime, false);
@@ -881,14 +883,20 @@ export class VideoRenderer {
   private async saveSnapshot() {
     const blob = await this.snapshot();
     if (!blob) {
-      this.view.toast("Snapshot unavailable until enhancement is active");
+      this.view.toast(msg("toast_snapshot_inactive"));
       return;
     }
     download(blob, location.hostname);
-    this.view.toast("Snapshot saved");
+    this.view.toast(msg("toast_snapshot_saved"));
   }
-  toast(html: string) {
-    this.view.toast(html);
+  toast(message: Msg) {
+    this.view.toast(message);
+  }
+  /** The load-reduction note, in English for reports and as keys for the interface. */
+  private note(p: Plan) {
+    this.diagnostics.adaptive = p.note;
+    this.diagnostics.adaptiveSteps = p.steps;
+    this.diagnostics.adaptiveLast = p.adaptiveLast;
   }
   private async restart() {
     this.stop();
@@ -902,11 +910,16 @@ export class VideoRenderer {
     this.diagnostics.sourceFps = 0;
     this.diagnostics.outputFps = 0;
   }
-  private setState(state: RendererState, message: string) {
+  /** A state with a keyed message (English kept in `message` for reports), or raw text such as a driver error. */
+  private setState(state: RendererState, status: Msg | string, keyed?: Msg) {
+    const message = typeof status === "string" ? status : english(status.key, status.params);
+    const key = typeof status === "string" ? keyed : status;
     const changed =
       this.diagnostics.state !== state || this.diagnostics.message !== message;
     this.diagnostics.state = state;
     this.diagnostics.message = message;
+    this.diagnostics.messageKey = key?.key;
+    this.diagnostics.messageParams = key?.params;
     this.view.status(this.diagnostics);
     if (changed) this.services?.onState?.(this.diagnostics);
   }
@@ -920,7 +933,8 @@ export class VideoRenderer {
     this.diagnostics.reason =
       reason ??
       (this.video.mediaKeys ? "protected" : crossOrigin ? "cross-origin" : "error");
-    this.setState("unavailable", captureError(e));
+    // Known failures carry a key; raw driver errors keep their own text.
+    this.setState("unavailable", captureError(e), crossOrigin ? msg("status_cross_origin") : keyOf(e));
   }
   stop() {
     this.active = false;
@@ -961,6 +975,10 @@ export class VideoRenderer {
     this.abort.abort();
     this.view.destroy();
   }
+}
+/** An Error with a translation key; no import, so it matches the pattern in device.ts and settings-core.ts. */
+function keyedError(key: Msg["key"], message: string) {
+  return Object.assign(new Error(message), { key });
 }
 function needsRebuild(a: Plan, b: Plan) {
   const x = a.settings,

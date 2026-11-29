@@ -1,7 +1,12 @@
 import {
   ALGORITHMS,
-  ALGORITHM_LABELS,
   carriesDefaults,
+  expandPicture,
+  QUALITIES,
+  tuned,
+  upgradePicture,
+  type Algorithm,
+  type Quality,
   hostPattern,
   mergeConfiguration,
   normalizeConfiguration,
@@ -13,13 +18,20 @@ import {
   type Settings,
   type SiteProfile,
 } from "../shared/settings";
-import { permissionCovers, type ApprovalIntent, revokes } from "../shared/permissions";
+import { ALL_SITES, isBroad, permissionCovers, type ApprovalIntent, revokes } from "../shared/permissions";
 import {
   readConfiguration,
   writeConfiguration,
   STORAGE_KEY,
 } from "../shared/storage";
 import type { PlayerStatus } from "../shared/player-status";
+import { keyed, keyOf } from "../shared/keyed-error";
+
+/** A failed reply: English text for logs, plus the key the interface translates. */
+function failure(e: unknown) {
+  const k = keyOf(e);
+  return { ok: false, error: (e as Error)?.message ?? String(e), errorKey: k?.key, errorParams: k?.params };
+}
 const PENDING = "webscalyApprovalIntents",
   FRAMES = "webscalyFrames",
   BADGES = "webscalyBadges";
@@ -109,6 +121,17 @@ async function clearIntent(id: string) {
   delete pending[id];
   await chrome.storage.session.set({ [PENDING]: pending });
 }
+/**
+ * Whether the user granted access to every website (Setup). Then removing or cancelling one website only
+ * forgets its profile: Chrome's broad grant stays, and WebScaly still runs only on websites the user turned on.
+ */
+async function broadAccess() {
+  try {
+    return await chrome.permissions.contains({ origins: ALL_SITES });
+  } catch {
+    return false;
+  }
+}
 async function granted(site: Pick<SiteProfile, "origin" | "subdomains">) {
   return chrome.permissions.contains({ origins: [hostPattern(site)] });
 }
@@ -196,6 +219,7 @@ async function finishIntent(intent: ApprovalIntent, settled = false) {
     const hasGrant = await granted(intent);
     if (
       hasGrant &&
+      !(await broadAccess()) &&
       !c.sites.some((s) => hostPattern(s) === hostPattern(intent))
     )
       await chrome.permissions.remove({ origins: [hostPattern(intent)] });
@@ -316,7 +340,7 @@ async function tabStatus(tabId: number): Promise<PlayerStatus> {
             { type: "webscaly:status" },
             { frameId },
           );
-          if (!s) throw new Error("No player script in this frame.");
+          if (!s) throw keyed("error_no_player_script", "No player script in this frame.");
           result.videos += s.videos ?? 0;
           result.hiddenVideos! += s.hiddenVideos ?? 0;
           result.renderers.push(...(s.renderers ?? []));
@@ -438,16 +462,16 @@ async function sendTab(tabId: number, message: object, frames?: number[]) {
     } catch {}
 }
 async function runCommand(command: string, tabId?: number) {
-  if (!COMMANDS.has(command)) throw new Error("Unknown command.");
+  if (!COMMANDS.has(command)) throw keyed("error_unknown_command", "Unknown command.");
   if (tabId === undefined)
     tabId = (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]?.id;
   if (tabId === undefined) return readConfiguration();
   const config = await readConfiguration(),
-    toast = (value: string, frames?: number[]) =>
+    toast = (value: { key: string; params?: Record<string, string> }, frames?: number[]) =>
       sendTab(tabId!, { type: "webscaly:action", action: "toast", value }, frames);
   if (command === "toggle-pause") {
     const paused = !config.preferences.paused;
-    if (!paused) setTimeout(() => void toast("WebScaly <b>resumed</b>"), 600);
+    if (!paused) setTimeout(() => void toast({ key: "toast_resumed" }), 600);
     return update((c) => ({
       ...c,
       preferences: { ...c.preferences, paused },
@@ -474,21 +498,22 @@ async function runCommand(command: string, tabId?: number) {
     return config;
   }
   const first = targets[0].settings;
-  let patch: Partial<Settings>, message: string;
+  // Toasts travel as keys; the page shows them in its interface language.
+  let patch: Partial<Settings>, message: { key: string; params?: Record<string, string> };
   if (command === "toggle-compare") {
     patch = { comparison: !first.comparison };
-    message = `Compare <b>${patch.comparison ? "on" : "off"}</b>`;
+    message = { key: patch.comparison ? "toast_compare_on" : "toast_compare_off" };
   } else if (command === "cycle-engine") {
     const algorithm =
       ALGORITHMS[(ALGORITHMS.indexOf(first.algorithm) + 1) % ALGORITHMS.length];
     patch = { algorithm, enabled: true };
-    message = `Engine · <b>${ALGORITHM_LABELS[algorithm]}</b>`;
+    message = { key: "toast_engine", params: { engine: algorithm } };
   } else {
     const enabled = config.preferences.paused || !first.enabled;
     patch = { enabled };
     message = enabled
-      ? `Enhancement <b>on</b> · ${ALGORITHM_LABELS[first.algorithm]}`
-      : "Enhancement <b>off</b>";
+      ? { key: "toast_enhancement_on", params: { engine: first.algorithm } }
+      : { key: "toast_enhancement_off" };
   }
   const next = await update((c) => ({
     ...c,
@@ -498,7 +523,7 @@ async function runCommand(command: string, tabId?: number) {
         : c.preferences,
     sites: c.sites.map((s) =>
       targets.some((t) => t.origin === s.origin)
-        ? { ...s, settings: normalizeSettings({ ...s.settings, ...patch }) }
+        ? { ...s, settings: normalizeSettings({ ...s.settings, ...expandPicture(s.settings, patch, c.preferences.levels) }) }
         : s,
     ),
   }));
@@ -507,7 +532,7 @@ async function runCommand(command: string, tabId?: number) {
   return next;
 }
 
-const trustedPages = new Set(["popup.html", "options.html"]);
+const trustedPages = new Set(["popup.html", "options.html", "setup.html"]);
 function page(sender: chrome.runtime.MessageSender) {
   if (sender.id !== chrome.runtime.id || !sender.url) return "";
   try {
@@ -531,7 +556,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, reply) => {
   if (m.type === "webscaly:approve") {
     try {
       if (!trusted || typeof m.origin !== "string")
-        throw new Error("Invalid approval request.");
+        throw keyed("error_invalid_approval", "Invalid approval request.");
       const site = {
           origin: siteOrigin(m.origin),
           subdomains: m.subdomains === true,
@@ -555,7 +580,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, reply) => {
             return await serialize(async () => {
               if (!allowed) {
                 await clearIntent(intent.id);
-                throw new Error("Website access was declined.");
+                throw keyed("error_access_declined", "Website access was declined.");
               }
               return finishIntent(intent, true);
             });
@@ -573,10 +598,10 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, reply) => {
       }
       void operation.then(
         (value) => reply({ ok: true, value }),
-        (e) => reply({ ok: false, error: (e as Error).message }),
+        (e) => reply(failure(e)),
       );
     } catch (e) {
-      reply({ ok: false, error: (e as Error).message });
+      reply(failure(e));
     }
     return true;
   }
@@ -591,21 +616,21 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, reply) => {
     }
     if (m.type === "webscaly:tab-status") {
       if (!trusted || typeof m.tabId !== "number")
-        throw new Error("Settings page required.");
+        throw keyed("error_settings_required", "Settings page required.");
       return tabStatus(m.tabId);
     }
     if (m.type === "webscaly:viewer-config") {
       if (path !== "viewer.html" || typeof m.tabId !== "number")
-        throw new Error("Compatibility player required.");
+        throw keyed("error_viewer_required", "Compatibility player required.");
       const tab = await chrome.tabs.get(m.tabId),
         site = tab.url ? profileFor(tab.url, await readConfiguration()) : null;
       if (!site || !(await granted(site)))
-        throw new Error("Source website access is unavailable.");
+        throw keyed("error_source_unavailable", "Source website access is unavailable.");
       return { origin: site.origin, settings: site.settings };
     }
     if (m.type === "webscaly:removal-impact") {
       if (!trusted || typeof m.origin !== "string")
-        throw new Error("Invalid site request.");
+        throw keyed("error_invalid_site", "Invalid site request.");
       const origin = siteOrigin(m.origin);
       return (
         (await chrome.permissions.getAll()).origins?.filter((p) =>
@@ -613,12 +638,12 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, reply) => {
         ) ?? []
       );
     }
-    throw new Error("Unsupported request.");
+    throw keyed("error_unsupported", "Unsupported request.");
   };
   const write = async (): Promise<unknown> => {
     if (m.type === "webscaly:remove") {
       if (!trusted || typeof m.origin !== "string")
-        throw new Error("Invalid site request.");
+        throw keyed("error_invalid_site", "Invalid site request.");
       const origin = siteOrigin(m.origin);
       const pending = await intents();
       for (const intent of Object.values(pending))
@@ -628,10 +653,12 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, reply) => {
         }
       await chrome.storage.session.set({ [PENDING]: pending });
       const required = chrome.runtime.getManifest?.().host_permissions ?? [];
-      const grants =
-        (await chrome.permissions.getAll()).origins?.filter(
-          (p) => permissionCovers(p, origin) && !required.includes(p),
-        ) ?? [];
+      // With access to every website, removing one website forgets its profile and revokes nothing.
+      const grants = (await broadAccess())
+        ? []
+        : ((await chrome.permissions.getAll()).origins?.filter(
+            (p) => permissionCovers(p, origin) && !required.includes(p) && !isBroad(p),
+          ) ?? []);
       const current = await readConfiguration(),
         removed = current.sites
           .filter((s) => permissionCovers(hostPattern(s), origin))
@@ -650,14 +677,14 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, reply) => {
     }
     if (m.type === "webscaly:site") {
       if ((!trusted && !content) || typeof m.origin !== "string")
-        throw new Error("Invalid profile request.");
+        throw keyed("error_invalid_profile", "Invalid profile request.");
       const c = await readConfiguration(),
         site = c.sites.find((s) => s.origin === m.origin);
       if (
         !site ||
         (content && (await authorized(sender))?.origin !== site.origin)
       )
-        throw new Error("Website access is unavailable.");
+        throw keyed("error_access_unavailable", "Website access is unavailable.");
       return update((c) => ({
         ...c,
         sites: c.sites.map((s) =>
@@ -674,11 +701,11 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, reply) => {
         ),
       }));
     }
-    if (!trusted) throw new Error("Settings page required.");
+    if (!trusted) throw keyed("error_settings_required", "Settings page required.");
     if (m.type === "webscaly:read") return readConfiguration();
     if (m.type === "webscaly:command") {
       if (typeof m.command !== "string" || typeof m.tabId !== "number")
-        throw new Error("Invalid command.");
+        throw keyed("error_invalid_command", "Invalid command.");
       return runCommand(m.command, m.tabId);
     }
     if (m.type === "webscaly:import") {
@@ -706,18 +733,32 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, reply) => {
       }
       // Device preferences never travel with an imported profile file.
       const next = await update(build, scopes);
-      if (replace) {
+      if (replace && !(await broadAccess())) {
         const required = chrome.runtime.getManifest?.().host_permissions ?? [];
         const removed =
           (await chrome.permissions.getAll()).origins?.filter(
             (p) =>
               !required.includes(p) &&
+              !isBroad(p) &&
               !next.sites.some((s) => permissionCovers(p, s.origin)),
           ) ?? [];
         if (removed.length)
           await chrome.permissions.remove({ origins: removed });
       }
       return next;
+    }
+    if (m.type === "webscaly:levels") {
+      // Setup: an engine's default quality level, also applied to the profiles that use that engine.
+      if (!trusted || !ALGORITHMS.includes(m.algorithm as Algorithm) || !QUALITIES.includes(m.quality as Quality))
+        throw keyed("error_unsupported", "Unsupported request.");
+      const algorithm = m.algorithm as Algorithm, quality = m.quality as Quality;
+      const retune = (s: Settings) => (s.algorithm === algorithm ? normalizeSettings({ ...s, ...tuned(algorithm, quality) }) : s);
+      return update((c) => ({
+        ...c,
+        preferences: { ...c.preferences, levels: { ...c.preferences.levels, [algorithm]: quality } },
+        defaults: retune(c.defaults),
+        sites: c.sites.map((s) => ({ ...s, settings: retune(s.settings) })),
+      }));
     }
     if (m.type === "webscaly:defaults")
       return update((c) => ({ ...c, defaults: normalizeSettings(m.settings) }));
@@ -733,7 +774,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, reply) => {
           ...(m.patch && typeof m.patch === "object" ? m.patch : {}),
         }),
       }));
-    throw new Error("Unsupported request.");
+    throw keyed("error_unsupported", "Unsupported request.");
   };
   const readOnly = [
     "webscaly:ping",
@@ -745,7 +786,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, reply) => {
   ].includes(m.type);
   void (readOnly ? read() : serialize(write)).then(
     (value) => reply({ ok: true, value }),
-    (e) => reply({ ok: false, error: (e as Error).message }),
+    (e) => reply(failure(e)),
   );
   return true;
 });
@@ -753,12 +794,29 @@ async function boot() {
   await recover();
   await reconcile(await readConfiguration());
 }
+/** Before 0.6.0 the default picture was much milder; profiles still at exactly those values get the new defaults. */
+export function older(version: string | undefined, than: string) {
+  const a = String(version ?? "").split(".").map(Number), b = than.split(".").map(Number);
+  for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) < (b[i] || 0);
+  return false;
+}
+async function upgradeDefaults() {
+  const c = await readConfiguration();
+  const levels = c.preferences.levels;
+  await writeConfiguration({
+    ...c,
+    defaults: upgradePicture(c.defaults, levels),
+    sites: c.sites.map((s) => ({ ...s, settings: upgradePicture(s.settings, levels) })),
+  });
+}
 chrome.runtime.onInstalled.addListener((details) => {
-  void serialize(boot).catch(() => {});
+  void serialize(async () => {
+    if (details?.reason === "update" && older(details.previousVersion, "0.6.0")) await upgradeDefaults();
+    await boot();
+  }).catch(() => {});
+  // A new installation opens Setup: website access, picture quality and how to start.
   if (details?.reason === "install")
-    void chrome.tabs
-      .create({ url: chrome.runtime.getURL("options.html?section=Welcome") })
-      .catch(() => {});
+    void chrome.tabs.create({ url: chrome.runtime.getURL("setup.html") }).catch(() => {});
 });
 chrome.runtime.onStartup.addListener(() => {
   void serialize(boot).catch(() => {});

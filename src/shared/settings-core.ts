@@ -23,7 +23,16 @@ export interface Settings {
   split: number;
   controls: boolean;
 }
+/** Interface languages. "default" follows Chrome's own display language. */
+export const LOCALES = ["en", "de", "es", "fr", "it", "ja", "ko", "pt-BR", "pt-PT", "ro", "ru", "zh-CN", "zh-TW"] as const;
+export type Locale = (typeof LOCALES)[number];
+export type Language = "default" | Locale;
+export const LANGUAGES: readonly Language[] = ["default", ...LOCALES];
+/** Default quality level for each engine, chosen in Setup. */
+export type EngineLevels = Record<Algorithm, Quality>;
 export interface Preferences {
+  language: Language;
+  levels: EngineLevels;
   paused: boolean;
   batterySaver: boolean;
   welcomed: boolean;
@@ -58,15 +67,67 @@ export const QUALITY_LABELS: Record<Quality, string> = {
   balanced: "Balanced",
   quality: "Quality",
 };
+/** Detail settings that go with each engine's quality level; a higher level is sharper and cleaner. */
+export interface Tuning {
+  strength: number;
+  denoise: number;
+  deband: number;
+}
+// Chosen on real 360p footage at 1080p output: crisper edges without halos, flat areas cleaned before
+// sharpening so noise is not amplified, and gradients debanded. Anime4K already draws hard lines, so it
+// sharpens less and cleans flat colour more; FSRCNNX keeps more of the camera's own texture. FSRCNNX's network
+// already overshoots hard edges, so its sharpening is capped where the GPU matrix keeps ringing ≤ 30 levels with
+// margin (src/lab/gpu-quality.ts; Quality 0.6 already measured 29.5 on the reference GPU).
+export const TUNING: Record<Algorithm, Record<Quality, Tuning>> = {
+  spatial: {
+    fast: { strength: 0.5, denoise: 0.12, deband: 0.1 },
+    balanced: { strength: 0.7, denoise: 0.2, deband: 0.2 },
+    quality: { strength: 0.9, denoise: 0.25, deband: 0.3 },
+  },
+  anime4k: {
+    fast: { strength: 0.4, denoise: 0.2, deband: 0.2 },
+    balanced: { strength: 0.55, denoise: 0.25, deband: 0.35 },
+    quality: { strength: 0.75, denoise: 0.3, deband: 0.45 },
+  },
+  fsrcnnx: {
+    fast: { strength: 0.35, denoise: 0.1, deband: 0.1 },
+    balanced: { strength: 0.5, denoise: 0.15, deband: 0.2 },
+    quality: { strength: 0.55, denoise: 0.2, deband: 0.3 },
+  },
+};
+export const LEVELS: EngineLevels = { spatial: "quality", anime4k: "quality", fsrcnnx: "quality" };
+/** An engine at a quality level, with the detail settings that go with it. */
+export function tuned(algorithm: Algorithm, quality: Quality): Pick<Settings, "algorithm" | "quality"> & Tuning {
+  return { algorithm, quality, ...TUNING[algorithm][quality] };
+}
+/**
+ * Choosing an engine applies its default level (Setup); choosing a quality level applies that level's
+ * detail settings. A patch that already sets detail values (a preset, an import) is kept as it is.
+ */
+export function expandPicture(current: Settings, patch: Partial<Settings>, levels: EngineLevels = LEVELS): Partial<Settings> {
+  if (patch.strength !== undefined || patch.denoise !== undefined || patch.deband !== undefined) return patch;
+  const algorithm = patch.algorithm ?? current.algorithm;
+  if (patch.algorithm !== undefined && patch.algorithm !== current.algorithm)
+    return { ...patch, ...tuned(algorithm, patch.quality ?? levels[algorithm] ?? "quality") };
+  if (patch.quality !== undefined && patch.quality !== current.quality)
+    return { ...patch, ...tuned(algorithm, patch.quality) };
+  return patch;
+}
+/** The picture settings shipped before 0.6.0; profiles still at exactly these get the new defaults. */
+export const LEGACY_PICTURE = { quality: "balanced", strength: 0.35, denoise: 0.12, deband: 0 } as const;
+export function upgradePicture(settings: Settings, levels: EngineLevels = LEVELS): Settings {
+  const legacy = (Object.keys(LEGACY_PICTURE) as (keyof typeof LEGACY_PICTURE)[]).every(
+    (k) => settings[k] === LEGACY_PICTURE[k],
+  );
+  return legacy ? { ...settings, ...tuned(settings.algorithm, levels[settings.algorithm] ?? "quality") } : settings;
+}
 export const DEFAULTS: Settings = {
   enabled: true,
   algorithm: "spatial",
-  quality: "balanced",
+  quality: "quality",
   scale: "auto",
   maxHeight: 1080,
-  strength: 0.35,
-  denoise: 0.12,
-  deband: 0,
+  ...TUNING.spatial.quality,
   vibrance: 0,
   contrast: 0,
   brightness: 0,
@@ -78,6 +139,8 @@ export const DEFAULTS: Settings = {
   controls: false,
 };
 export const PREFERENCES: Preferences = {
+  language: "default",
+  levels: LEVELS,
   paused: false,
   batterySaver: false,
   welcomed: false,
@@ -121,13 +184,9 @@ export const BUILTIN_PRESETS: readonly {
     name: "Anime",
     description: "Clean line art and flat colour; smooths banding.",
     picture: {
-      algorithm: "anime4k",
-      quality: "balanced",
+      ...tuned("anime4k", "quality"),
       scale: "auto",
       maxHeight: 1440,
-      strength: 0.15,
-      denoise: 0.1,
-      deband: 0.35,
       vibrance: 0.1,
       contrast: 0,
       brightness: 0,
@@ -138,13 +197,9 @@ export const BUILTIN_PRESETS: readonly {
     name: "Live action",
     description: "Learned detail for film and camera footage.",
     picture: {
-      algorithm: "fsrcnnx",
-      quality: "balanced",
+      ...tuned("fsrcnnx", "quality"),
       scale: "auto",
       maxHeight: 1440,
-      strength: 0.3,
-      denoise: 0.12,
-      deband: 0.15,
       vibrance: 0,
       contrast: 0,
       brightness: 0,
@@ -159,9 +214,9 @@ export const BUILTIN_PRESETS: readonly {
       quality: "quality",
       scale: "auto",
       maxHeight: 1080,
-      strength: 0.45,
-      denoise: 0.3,
-      deband: 0.3,
+      strength: 0.55,
+      denoise: 0.4,
+      deband: 0.4,
       vibrance: 0.05,
       contrast: 0.05,
       brightness: 0,
@@ -172,13 +227,9 @@ export const BUILTIN_PRESETS: readonly {
     name: "Battery friendly",
     description: "Light spatial detail with a 1080p limit.",
     picture: {
-      algorithm: "spatial",
-      quality: "fast",
+      ...tuned("spatial", "fast"),
       scale: "auto",
       maxHeight: 1080,
-      strength: 0.3,
-      denoise: 0,
-      deband: 0,
       vibrance: 0,
       contrast: 0,
       brightness: 0,
@@ -222,7 +273,14 @@ export function normalizeSettings(input: unknown): Settings {
 export function normalizePreferences(input: unknown): Preferences {
   const p =
     input && typeof input === "object" ? (input as Partial<Preferences>) : {};
+  const levels = (p.levels && typeof p.levels === "object" ? p.levels : {}) as Partial<EngineLevels>;
   return {
+    language: choices(p.language, LANGUAGES, "default"),
+    levels: {
+      spatial: choices(levels.spatial, QUALITIES, LEVELS.spatial),
+      anime4k: choices(levels.anime4k, QUALITIES, LEVELS.anime4k),
+      fsrcnnx: choices(levels.fsrcnnx, QUALITIES, LEVELS.fsrcnnx),
+    },
     paused: flag(p.paused, false),
     batterySaver: flag(p.batterySaver, false),
     welcomed: flag(p.welcomed, false),
@@ -233,7 +291,7 @@ export function siteOrigin(input: string): string {
   try {
     url = new URL(input);
   } catch {
-    throw new Error("Enter a website address such as https://www.example.com.");
+    throw Object.assign(new Error("Enter a website address such as https://www.example.com."), { key: "error_site_address" });
   }
   if (
     !["https:", "http:"].includes(url.protocol) ||
@@ -243,7 +301,7 @@ export function siteOrigin(input: string): string {
     // caught as an escape too. A real host name never contains either.
     /[*%]/.test(url.hostname)
   )
-    throw new Error("Use a specific HTTP or HTTPS website.");
+    throw Object.assign(new Error("Use a specific HTTP or HTTPS website."), { key: "error_site_specific" });
   return `${url.protocol}//${url.hostname}`;
 }
 export function matchesSite(urlString: string, site: SiteProfile): boolean {

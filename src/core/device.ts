@@ -31,14 +31,16 @@ export function gpuDevice(): Promise<DeviceContext> {
   if (pending) return pending;
   const request: Promise<DeviceContext> = (async () => {
     if (!navigator.gpu)
-      throw new Error(
-        "WebGPU is unavailable. Enable browser hardware acceleration and use Chrome 121 or newer.",
+      throw Object.assign(
+        new Error("WebGPU is unavailable. Enable browser hardware acceleration and use Chrome 121 or newer."),
+        { key: "error_webgpu_unavailable" },
       );
     // Chrome ignores powerPreference on Windows; let the browser select a supported adapter.
     const adapter = await navigator.gpu.requestAdapter();
     if (!adapter)
-      throw new Error(
-        "No compatible WebGPU adapter. Native playback remains available.",
+      throw Object.assign(
+        new Error("No compatible WebGPU adapter. Native playback remains available."),
+        { key: "error_no_adapter" },
       );
     const features: GPUFeatureName[] = ["timestamp-query"].filter((f) =>
       adapter.features.has(f as GPUFeatureName),

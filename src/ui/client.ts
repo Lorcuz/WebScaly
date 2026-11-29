@@ -4,12 +4,17 @@ import {
   normalizeConfiguration,
   normalizePreferences,
   siteOrigin,
+  tuned,
+  type Algorithm,
+  type Quality,
   type Configuration,
   type Settings,
   type SiteProfile,
 } from "../shared/settings";
 import { readConfiguration, writeConfiguration } from "../shared/storage";
 import type { PlayerStatus } from "../shared/player-status";
+import { keyed } from "../shared/keyed-error";
+import type { Key, Params } from "../shared/i18n";
 export const isExtension = !!globalThis.chrome?.runtime?.id;
 export const VERSION: string = isExtension
   ? chrome.runtime.getManifest().version
@@ -24,7 +29,11 @@ export async function request(
       ...params,
     });
     if (!result?.ok)
-      throw new Error(result?.error ?? "Reload the extension and this page.");
+      throw result?.errorKey
+        ? keyed(result.errorKey as Key, result.error ?? "", result.errorParams as Params | undefined)
+        : result?.error
+          ? new Error(result.error)
+          : keyed("error_reload", "Reload the extension and this page.");
     return result.value;
   }
   // Interface preview outside the extension: keep the same shapes in localStorage.
@@ -42,6 +51,16 @@ export async function request(
         ...(params.patch as object),
       }),
     };
+  if (type === "levels") {
+    const algorithm = params.algorithm as Algorithm, quality = params.quality as Quality;
+    const retune = (s: Settings) => (s.algorithm === algorithm ? { ...s, ...tuned(algorithm, quality) } : s);
+    next = {
+      ...config,
+      preferences: { ...config.preferences, levels: { ...config.preferences.levels, [algorithm]: quality } },
+      defaults: retune(config.defaults),
+      sites: config.sites.map((s) => ({ ...s, settings: retune(s.settings) })),
+    };
+  }
   if (type === "import") {
     const incoming = normalizeConfiguration(params.config);
     next =
@@ -77,9 +96,7 @@ export async function approveSite(
   settings: Settings,
 ): Promise<Configuration> {
   if (!isExtension)
-    throw new Error(
-      "Website access requires the installed extension. This is an interface preview.",
-    );
+    throw keyed("error_preview_access", "Website access requires the installed extension. This is an interface preview.");
   // People type "example.com"; only an explicit scheme is kept as typed.
   const address = url.trim();
   const site: SiteProfile = {

@@ -17,7 +17,7 @@ export function hostPattern(
     site.subdomains &&
     !getDomain(url.hostname, { allowPrivateDomains: true })
   )
-    throw new Error("Subdomains require a registrable website domain.");
+    throw Object.assign(new Error("Subdomains require a registrable website domain."), { key: "error_subdomains" });
   const prefix =
     site.subdomains &&
     !url.hostname.startsWith("[") &&
@@ -32,7 +32,7 @@ export function normalizeConfiguration(input: unknown): Configuration {
     version?: number;
   };
   if (value.version !== 1 && value.version !== 2)
-    throw new Error("Unsupported configuration version.");
+    throw Object.assign(new Error("Unsupported configuration version."), { key: "error_config_version" });
   const migrate = (s: unknown) => ({
     ...normalizeSettings(s),
     ...(value.version === 1

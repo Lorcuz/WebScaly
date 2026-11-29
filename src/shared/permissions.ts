@@ -44,6 +44,12 @@ export function invalidates(message: { scopes?: unknown; all?: unknown }, origin
 export function revokes(pattern: string, url: string): boolean {
   return !/^(\*|https?):\/\/(\*\.)?[^/:]+\//.test(pattern) || permissionCovers(pattern, url);
 }
+/** Access to every website, granted once from Setup when the user chooses it (optional host permissions). */
+export const ALL_SITES = ["http://*/*", "https://*/*"];
+/** A grant that covers whole schemes rather than a website; never removed on behalf of one website. */
+export function isBroad(pattern: string): boolean {
+  return pattern === "<all_urls>" || /^(\*|https?):\/\/\*\/\*$/.test(pattern);
+}
 export function coveringProfiles(origin: string, sites: SiteProfile[]) {
   return sites.filter((site) => matchesSite(origin, site));
 }

@@ -42,8 +42,9 @@ export class WebGLSpatial {
       (canvas.getContext("webgl2", options) as WebGL2RenderingContext | null) ??
       (canvas.getContext("webgl", options) as WebGLRenderingContext | null);
     if (!gl)
-      throw new Error(
-        "WebGPU and WebGL are unavailable. Enable Chrome graphics acceleration, then retry. Native playback continues.",
+      throw Object.assign(
+        new Error("WebGPU and WebGL are unavailable. Enable Chrome graphics acceleration, then retry. Native playback continues."),
+        { key: "error_no_graphics" },
       );
     this.gl = gl;
     this.settings = settings;
@@ -88,7 +89,7 @@ export class WebGLSpatial {
         ${v2 ? "color" : "gl_FragColor"}=vec4(compare>.5&&uv.x<split?raw:processed,1.);}`;
     const compile = (type: number, code: string) => {
       const shader = gl.createShader(type);
-      if (!shader) throw new Error("Cannot allocate a WebGL shader.");
+      if (!shader) throw Object.assign(new Error("Cannot allocate a WebGL shader."), { key: "error_webgl_shader" });
       this.shaders.push(shader);
       gl.shaderSource(shader, code);
       gl.compileShader(shader);
@@ -105,7 +106,7 @@ export class WebGLSpatial {
       gl.deleteProgram(program);
       gl.deleteTexture(input);
       gl.deleteBuffer(vertices);
-      throw new Error("Cannot allocate WebGL resources.");
+      throw Object.assign(new Error("Cannot allocate WebGL resources."), { key: "error_webgl_resources" });
     }
     this.program = program;
     this.input = input;

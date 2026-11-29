@@ -4,17 +4,17 @@ import {
   IconBookmarks,
   IconInfoCircle,
   IconKeyboard,
-  IconPlayerPlay,
+  IconExternalLink,
+  IconWand,
   IconSparkles,
   IconWorld,
   type Icon,
 } from "@tabler/icons-react";
 import {
-  ALGORITHM_LABELS,
   BUILTIN_PRESETS,
   DEFAULTS,
+  expandPicture,
   PICTURE_KEYS,
-  QUALITY_LABELS,
   hostLabel,
   siteLabel,
   hostPattern,
@@ -25,6 +25,10 @@ import {
   type Settings as SettingsModel,
   type SkipAbove,
 } from "../shared/settings";
+import { formatNumber, plural, t, type Key } from "../shared/i18n";
+import { adaptiveText, statusText } from "../shared/status-text";
+import { engineName, errorText, qualityName, useLocale } from "./i18n";
+import { AccessChoice, LanguagePicker, openSetup } from "./setup-parts";
 import type { Diagnostics } from "../shared/player-status";
 import { useStore, settingsFor, type Store, type Target } from "./state";
 import {
@@ -47,68 +51,38 @@ import { About } from "./about";
 import { VideoRenderer } from "../core/renderer";
 import { fixtureStream } from "../shared/fixture";
 
-const SECTIONS: { id: string; icon: Icon; title: string; description: string }[] = [
-  {
-    id: "Enhancement",
-    icon: IconSparkles,
-    title: "Enhancement",
-    description: "How video looks for the selected profile. Changes save as you make them.",
-  },
-  {
-    id: "Websites",
-    icon: IconWorld,
-    title: "Websites",
-    description: "Websites WebScaly may enhance. Access starts off, and you can remove it at any time.",
-  },
-  {
-    id: "Presets",
-    icon: IconBookmarks,
-    title: "Presets",
-    description: "Named picture settings you can apply to any profile in one step.",
-  },
-  {
-    id: "Behavior",
-    icon: IconKeyboard,
-    title: "Behavior",
-    description: "Pause, battery saving and keyboard shortcuts for every website.",
-  },
-  {
-    id: "Diagnostics",
-    icon: IconActivity,
-    title: "Diagnostics",
-    description: "What WebScaly sees on the video tab and on this device's graphics.",
-  },
-  {
-    id: "About",
-    icon: IconInfoCircle,
-    title: "About",
-    description: "Local video enhancement, made with care.",
-  },
-  {
-    id: "Welcome",
-    icon: IconPlayerPlay,
-    title: "Getting started",
-    description: "Four steps to a sharper picture.",
-  },
+// Section ids are stable (links use them); titles and descriptions are message keys.
+const SECTIONS: { id: string; icon: Icon; title: Key; description: Key }[] = [
+  { id: "Enhancement", icon: IconSparkles, title: "settings_enhancement", description: "settings_enhancement_desc" },
+  { id: "Websites", icon: IconWorld, title: "settings_websites", description: "settings_websites_desc" },
+  { id: "Presets", icon: IconBookmarks, title: "settings_presets", description: "settings_presets_desc" },
+  { id: "Behavior", icon: IconKeyboard, title: "settings_behavior", description: "settings_behavior_desc" },
+  { id: "Diagnostics", icon: IconActivity, title: "settings_diagnostics", description: "settings_diagnostics_desc" },
+  { id: "About", icon: IconInfoCircle, title: "settings_about", description: "settings_about_desc" },
 ];
 // Section names from 0.3 links keep working.
 const LEGACY: Record<string, string> = {
   "Video Enhancement": "Enhancement",
   "Site Profiles": "Websites",
   Advanced: "Behavior",
+  // "Getting started" became the Setup page (0.6.0).
+  Welcome: "Enhancement",
 };
-const ENGINE_OPTIONS = [
-  { value: "spatial" as const, label: "Spatial Detail", hint: "Light, any video" },
-  { value: "anime4k" as const, label: "Anime4K", hint: "Animation" },
-  { value: "fsrcnnx" as const, label: "FSRCNNX", hint: "Camera footage" },
-];
-const QUALITY_OPTIONS = [
-  { value: "fast" as const, label: "Fast", hint: "Lightest" },
-  { value: "balanced" as const, label: "Balanced", hint: "Bicubic" },
-  { value: "quality" as const, label: "Quality", hint: "Sharpest" },
-];
+const engineOptions = () =>
+  (["spatial", "anime4k", "fsrcnnx"] as const).map((value) => ({
+    value,
+    label: engineName(value),
+    hint: t(`hint_${value}`),
+  }));
+const qualityOptions = () =>
+  (["fast", "balanced", "quality"] as const).map((value) => ({
+    value,
+    label: qualityName(value),
+    hint: t(`hint_${value}`),
+  }));
 
 export function Settings() {
+  const locale = useLocale();
   const store = useStore(1500);
   const params = new URLSearchParams(location.search);
   const [section, setSection] = useState(() => {
@@ -119,13 +93,13 @@ export function Settings() {
   const [editing, setEditing] = useState<Target>(params.get("profile") ?? undefined);
   const { config } = store;
   useEffect(() => {
-    document.title = `${SECTIONS.find((s) => s.id === section)!.title} · WebScaly`;
-  }, [section]);
+    document.title = `${t(SECTIONS.find((s) => s.id === section)!.title)} · WebScaly`;
+  }, [section, locale]);
   // A profile link for a website that was removed falls back to the defaults, visibly.
   useEffect(() => {
     if (config && editing && !config.sites.some((s) => s.origin === editing)) {
       setEditing(undefined);
-      store.setNotice("That website profile no longer exists, so the default settings are shown.");
+      store.setNotice(t("settings_profile_missing"));
     }
   }, [config, editing]);
   const select = (id: string) => {
@@ -151,11 +125,11 @@ export function Settings() {
   return (
     <div className="settings-shell">
       <a className="skip-link" href="#settings-content">
-        Skip to settings
+        {t("settings_skip")}
       </a>
       <aside className="sidebar">
         <Brand />
-        <nav aria-label="Settings sections">
+        <nav aria-label={t("settings_nav")}>
           {SECTIONS.map((s) => (
             <button
               key={s.id}
@@ -163,31 +137,37 @@ export function Settings() {
               onClick={() => select(s.id)}
             >
               <s.icon size={19} stroke={1.7} aria-hidden="true" />
-              <span>{s.title}</span>
+              <span>{t(s.title)}</span>
             </button>
           ))}
+          {/* Setup is its own page; the mark says it opens in a new tab. */}
+          <button className="nav-external" onClick={openSetup} title={t("settings_setup_hint")}>
+            <IconWand size={19} stroke={1.7} aria-hidden="true" />
+            <span>{t("settings_setup")}</span>
+            <IconExternalLink className="external-mark" size={15} stroke={1.7} aria-label={t("settings_setup_hint")} />
+          </button>
         </nav>
         <div className="foot">
-          <span>Processed on this device. No accounts, no uploads.</span>
+          <span>{t("settings_foot_privacy")}</span>
           <span>WebScaly {VERSION}</span>
         </div>
       </aside>
       <main className="settings-main" id="settings-content" tabIndex={-1}>
         <header className="page-head">
           <div>
-            <h1>{meta.title}</h1>
-            <p>{meta.description}</p>
+            <h1>{t(meta.title)}</h1>
+            <p>{t(meta.description)}</p>
           </div>
           {profiled && (
             <label className="field">
-              <span className="label">Editing profile</span>
+              <span className="label">{t("settings_editing_profile")}</span>
               <select
                 className="select"
-                aria-label="Editing profile"
+                aria-label={t("settings_editing_profile")}
                 value={editing ?? ""}
                 onChange={(e) => setEditing(e.target.value || undefined)}
               >
-                <option value="">Default settings</option>
+                <option value="">{t("settings_default_profile")}</option>
                 {config.sites.map((s) => (
                   <option key={s.origin} value={s.origin}>
                     {siteLabel(s.origin, config.sites)}
@@ -198,9 +178,7 @@ export function Settings() {
           )}
         </header>
         {!isExtension && (
-          <p className="notice">
-            Interface preview. Install WebScaly to approve website access.
-          </p>
+          <p className="notice">{t("settings_preview_notice")}</p>
         )}
         <Feedback error={store.error} notice={store.notice} />
         <div className="page" key={section}>
@@ -220,19 +198,10 @@ export function Settings() {
           {section === "Behavior" && <Behavior store={store} />}
           {section === "Diagnostics" && <DiagnosticsPage store={store} />}
           {section === "About" && <About />}
-          {section === "Welcome" && (
-            <Welcome
-              store={store}
-              done={() => {
-                void store.preferences({ welcomed: true });
-                select("Enhancement");
-              }}
-            />
-          )}
         </div>
         <footer className="settings-footer">
           <span aria-live="polite">
-            {store.busy ? "Saving…" : store.error ? "Last change not saved; see the message above" : "All changes saved"}
+            {store.busy ? t("settings_saving") : store.error ? t("settings_not_saved") : t("settings_saved")}
           </span>
         </footer>
       </main>
@@ -300,86 +269,78 @@ function Enhancement({ store, target }: { store: Store; target: Target }) {
   const config = store.config!;
   const settings = settingsFor(config, target);
   const set = (patch: Partial<SettingsModel>, delay = 0) => store.patch(target, patch, delay);
-  const scope = target ? siteLabel(target, config.sites) : "new websites";
+  const scope = target ? siteLabel(target, config.sites) : "";
   return (
     <>
       <Preview settings={settings} />
       <Group
-        title="Engine"
-        note={
-          target
-            ? `Settings for ${scope}.`
-            : "Defaults apply to websites you approve from now on. Each website keeps its own copy."
-        }
+        title={t("enh_engine")}
+        note={target ? t("enh_settings_for", { site: scope }) : t("enh_defaults_note")}
       >
         <div className="rows">
           <div className="row">
             <Switch
-              label="Enhance video"
-              description={
-                target
-                  ? `Turn enhancement on or off for ${scope}.`
-                  : "Newly approved websites start with enhancement on."
-              }
+              label={t("enh_enhance_video")}
+              description={target ? t("enh_toggle_for", { site: scope }) : t("enh_new_sites_on")}
               checked={settings.enabled}
               onChange={(enabled) => set({ enabled })}
             />
           </div>
-          <Row wide title="Algorithm">
+          <Row wide title={t("enh_algorithm")}>
             <Segmented
-              label="Algorithm"
+              label={t("enh_algorithm")}
               tall
               value={settings.algorithm}
-              options={ENGINE_OPTIONS}
-              help="Spatial Detail is lightest. Anime4K suits animation. FSRCNNX restores camera footage."
-              onChange={(algorithm) => set({ algorithm })}
+              options={engineOptions()}
+              help={t("help_engines")}
+              onChange={(algorithm) => set(expandPicture(settings, { algorithm }, config.preferences.levels))}
             />
           </Row>
-          <Row wide title="Quality">
+          <Row wide title={t("enh_quality")}>
             <Segmented
-              label="Quality"
+              label={t("enh_quality")}
               tall
               value={settings.quality}
-              options={QUALITY_OPTIONS}
-              help="Sets the upscaling filter, and the larger network for Anime4K."
-              onChange={(quality) => set({ quality })}
+              options={qualityOptions()}
+              help={t("enh_quality_help")}
+              onChange={(quality) => set(expandPicture(settings, { quality }))}
             />
           </Row>
         </div>
       </Group>
       <Group
-        title="Detail"
-        note="Cleanup runs before the engine; sharpening runs at display size, after upscaling. All apply to every engine."
+        title={t("enh_detail")}
+        note={t("enh_detail_note")}
       >
         <div className="rows">
           <Row wide>
             <Slider
-              label="Sharpening"
+              label={t("picture_sharpening")}
               value={settings.strength}
-              help="Adaptive sharpening restores edges without halos on already-strong edges."
+              help={t("picture_sharpening_help")}
               onChange={(strength) => set({ strength }, 150)}
             />
           </Row>
           <Row wide>
             <Slider
-              label="Denoise"
+              label={t("picture_denoise")}
               value={settings.denoise}
-              help="Smooths grain and blocking in flat areas while keeping edges."
+              help={t("picture_denoise_help")}
               onChange={(denoise) => set({ denoise }, 150)}
             />
           </Row>
           <Row wide>
             <Slider
-              label="Deband"
+              label={t("picture_deband")}
               value={settings.deband}
-              help="Removes stepped bands in gradients such as skies and shadows. Needs WebGPU."
+              help={t("picture_deband_help")}
               onChange={(deband) => set({ deband }, 150)}
             />
           </Row>
         </div>
       </Group>
       <Group
-        title="Colour"
+        title={t("enh_colour")}
         aside={
           <button
             className="link subtle"
@@ -387,25 +348,25 @@ function Enhancement({ store, target }: { store: Store; target: Target }) {
             disabled={!settings.vibrance && !settings.contrast && !settings.brightness}
             onClick={() => set({ vibrance: 0, contrast: 0, brightness: 0 })}
           >
-            Reset colour
+            {t("enh_reset_colour")}
           </button>
         }
       >
         <div className="rows">
           {(
             [
-              ["vibrance", "Vibrance", "Lifts muted colours more than vivid ones, so skin stays natural."],
-              ["contrast", "Contrast", "Expands or softens the tonal range around mid grey."],
-              ["brightness", "Brightness", "Raises or lowers the whole picture."],
+              ["vibrance", "picture_vibrance", "picture_vibrance_help"],
+              ["contrast", "picture_contrast", "picture_contrast_help"],
+              ["brightness", "picture_brightness", "picture_brightness_help"],
             ] as const
           ).map(([key, label, help]) => (
             <Row wide key={key}>
               <Slider
-                label={label}
+                label={t(label)}
                 value={settings[key]}
                 min={-1}
                 max={1}
-                help={help}
+                help={t(help)}
                 format={(v) => `${v > 0 ? "+" : ""}${Math.round(v * 100)}`}
                 onChange={(value) => set({ [key]: value }, 150)}
               />
@@ -413,25 +374,25 @@ function Enhancement({ store, target }: { store: Store; target: Target }) {
           ))}
         </div>
       </Group>
-      <Group title="Output and performance">
+      <Group title={t("enh_output")}>
         <div className="rows">
-          <Row title="Output scale" note="Automatic matches the player's size on screen.">
+          <Row title={t("enh_scale")} note={t("enh_scale_note")}>
             <Segmented
-              label="Output scale"
+              label={t("enh_scale")}
               value={settings.scale}
               options={[
-                { value: "auto", label: "Auto" },
-                { value: "native", label: "Native" },
+                { value: "auto", label: t("enh_scale_auto") },
+                { value: "native", label: t("enh_scale_native") },
                 { value: "1.5", label: "1.5×" },
                 { value: "2", label: "2×" },
               ]}
               onChange={(scale) => set({ scale })}
             />
           </Row>
-          <Row title="Height limit" note="Caps output size. Lower it on slower graphics.">
+          <Row title={t("enh_height")} note={t("enh_height_note")}>
             <select
               className="select"
-              aria-label="Output height limit"
+              aria-label={t("enh_height_label")}
               value={settings.maxHeight}
               onChange={(e) => set({ maxHeight: Number(e.target.value) })}
             >
@@ -444,51 +405,53 @@ function Enhancement({ store, target }: { store: Store; target: Target }) {
                 ))}
             </select>
           </Row>
-          <Row title="Skip sharp videos" note="Leaves high-resolution video untouched and saves power.">
+          <Row title={t("enh_skip")} note={t("enh_skip_note")}>
             <select
               className="select"
-              aria-label="Skip sharp videos"
+              aria-label={t("enh_skip")}
               value={settings.skipAbove}
               onChange={(e) => set({ skipAbove: Number(e.target.value) as SkipAbove })}
             >
-              <option value={0}>Never</option>
-              <option value={720}>Above 720p</option>
-              <option value={1080}>Above 1080p</option>
-              <option value={1440}>Above 1440p</option>
+              <option value={0}>{t("enh_skip_never")}</option>
+              {[720, 1080, 1440].map((height) => (
+                <option key={height} value={height}>
+                  {t("enh_skip_above", { height })}
+                </option>
+              ))}
             </select>
           </Row>
           <div className="row">
             <Switch
-              label="Adaptive performance"
-              description="If the graphics card falls behind, WebScaly steps down quality, then size, then engine, and says so in the popup."
+              label={t("enh_adaptive")}
+              description={t("enh_adaptive_desc")}
               checked={settings.adaptive}
               onChange={(adaptive) => set({ adaptive })}
             />
           </div>
         </div>
       </Group>
-      <Group title="On the video" note="Everything here starts hidden and stays out of the picture until you want it.">
+      <Group title={t("enh_on_video")} note={t("enh_on_video_note")}>
         <div className="rows">
           <div className="row">
             <Switch
-              label="Controls"
-              description="A compact toolbar on the video that hides while you watch."
+              label={t("enh_controls")}
+              description={t("enh_controls_desc")}
               checked={settings.controls}
               onChange={(controls) => set({ controls })}
             />
           </div>
           <div className="row">
             <Switch
-              label="Compare"
-              description="Original and enhanced side by side with a draggable split."
+              label={t("enh_compare")}
+              description={t("enh_compare_desc")}
               checked={settings.comparison}
               onChange={(comparison) => set({ comparison })}
             />
           </div>
           <div className="row">
             <Switch
-              label="HUD"
-              description="Live resolution, frame rate and GPU time."
+              label={t("enh_hud")}
+              description={t("enh_hud_desc")}
               checked={settings.hud}
               onChange={(hud) => set({ hud })}
             />
@@ -523,7 +486,7 @@ function Preview({ settings }: { settings: SettingsModel }) {
     const video = document.createElement("video");
     video.muted = true;
     video.playsInline = true;
-    video.setAttribute("aria-label", "Generated preview footage");
+    video.setAttribute("aria-label", t("preview_video_label"));
     host.prepend(video);
     const source = fixtureStream(480, 270, 30, "preview");
     video.srcObject = source.stream;
@@ -585,19 +548,14 @@ function Preview({ settings }: { settings: SettingsModel }) {
     void renderer.current?.configure(effective());
   }, [picture]);
   return (
-    <section className="screen" aria-label="Live preview">
+    <section className="screen" aria-label={t("preview_region")}>
       <div className="frame" ref={frame}>
         {state === "failed" && (
-          <p className="placeholder">
-            The preview needs WebGPU or WebGL. Enhancement may still work in video
-            tabs; see Diagnostics.
-          </p>
+          <p className="placeholder">{t("preview_failed")}</p>
         )}
       </div>
       <p className="caption">
-        Generated test footage at 480×270, enhanced live on this device
-        {backend ? ` with ${backend}` : ""}. Drag the split on the picture to compare
-        with the original.
+        {backend ? t("preview_caption_backend", { backend }) : t("preview_caption")}
       </p>
     </section>
   );
@@ -619,19 +577,18 @@ function Websites({ store, edit }: { store: Store; edit: (origin: string) => voi
       (s) => s.origin !== origin && s.subdomains && host.endsWith(`.${hostLabel(s.origin)}`),
     );
     const ok = await confirm({
-      title: `Remove ${label}?`,
+      title: t("sites_remove_title", { site: label }),
       body: (
         <p>
-          Enhancement stops on {label} immediately and Chrome's access for it is
-          revoked.
+          {t("sites_remove_body", { site: label })}
           {covered.length > 0 &&
-            ` Broader approvals that include it (${covered.map((s) => `*.${hostLabel(s.origin)}`).join(", ")}) are removed too.`}
+            ` ${t("sites_remove_broader", { sites: covered.map((s) => `*.${hostLabel(s.origin)}`).join(", ") })}`}
         </p>
       ),
-      confirm: "Remove website",
+      confirm: t("sites_remove_confirm"),
       danger: true,
     });
-    if (ok) await store.run(() => request("remove", { origin }), `${label} removed.`);
+    if (ok) await store.run(() => request("remove", { origin }), t("sites_removed", { site: label }));
   };
   const exportConfig = () => {
     const url = URL.createObjectURL(
@@ -648,11 +605,11 @@ function Websites({ store, edit }: { store: Store; edit: (origin: string) => voi
   const importConfig = async (input: File) => {
     let imported: Configuration, raw: unknown;
     try {
-      if (input.size > 256000) throw new Error("This file is larger than 256 KB.");
+      if (input.size > 256000) throw new Error(t("error_file_too_large"));
       raw = JSON.parse(await input.text());
       imported = normalizeConfiguration(raw);
     } catch (e) {
-      store.reportError(`Could not read that file. ${(e as Error).message}`);
+      store.reportError(t("error_file_unreadable", { error: errorText(e) }));
       return;
     }
     const mode = replace.current ? "replace" : "merge";
@@ -661,13 +618,10 @@ function Websites({ store, edit }: { store: Store; edit: (origin: string) => voi
         (s) => !imported.sites.some((i) => i.origin === s.origin),
       );
       const ok = await confirm({
-        title: "Replace all websites and presets?",
+        title: t("sites_replace_title"),
         body: (
           <>
-            <p>
-              Your current profiles are replaced by the file
-              {dropped.length ? ", and access is revoked for:" : "."}
-            </p>
+            <p>{dropped.length ? t("sites_replace_body_revoke") : t("sites_replace_body")}</p>
             {dropped.length > 0 && (
               <ul>
                 {dropped.map((s) => (
@@ -677,7 +631,7 @@ function Websites({ store, edit }: { store: Store; edit: (origin: string) => voi
             )}
           </>
         ),
-        confirm: "Replace",
+        confirm: t("sites_replace_confirm"),
         danger: true,
       });
       if (!ok) return;
@@ -685,12 +639,15 @@ function Websites({ store, edit }: { store: Store; edit: (origin: string) => voi
     await store.run(
       // The file itself goes to the worker, which needs to know whether it had a Default profile.
       () => request("import", { config: raw, mode }),
-      `Imported ${imported.sites.length} website profile${imported.sites.length === 1 ? "" : "s"}. Approve each website before it can be enhanced.`,
+      plural("sites_imported", imported.sites.length),
     );
   };
   return (
     <>
-      <Group title="Add a website" note="Chrome asks you to confirm. Embedded players need their own approval too.">
+      <Group title={t("setup_access_title")} note={t("sites_access_note")}>
+        <AccessChoice store={store} />
+      </Group>
+      <Group title={t("sites_add")} note={t("sites_add_note")}>
         <div className="rows">
           <div className="row wide">
             <form
@@ -704,7 +661,7 @@ function Websites({ store, edit }: { store: Store; edit: (origin: string) => voi
             >
               <input
                 className="input"
-                aria-label="Website address"
+                aria-label={t("sites_address")}
                 placeholder="https://www.example.com"
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
@@ -713,27 +670,24 @@ function Websites({ store, edit }: { store: Store; edit: (origin: string) => voi
                 className="btn primary"
                 disabled={store.busy || !address.trim() || !isExtension}
               >
-                Add website
+                {t("sites_add_button")}
               </button>
             </form>
           </div>
           <div className="row">
             <Switch
-              label="Include subdomains"
-              description="Also covers hosts like player.example.com. Use only when a site needs it."
+              label={t("sites_subdomains")}
+              description={t("sites_subdomains_desc")}
               checked={subdomains}
               onChange={setSubdomains}
             />
           </div>
         </div>
       </Group>
-      <Group title={<>Websites<span className="count">{config.sites.length}</span></>}>
+      <Group title={<>{t("sites_list")}<span className="count">{config.sites.length}</span></>}>
         <div className="rows">
           {!config.sites.length ? (
-            <p className="empty">
-              No websites yet. Open a video page and choose “Allow on this website”
-              in the WebScaly popup.
-            </p>
+            <p className="empty">{t("sites_empty", { allow: t("popup_allow") })}</p>
           ) : (
             config.sites.map((site) => {
               const host = siteLabel(site.origin, config.sites);
@@ -743,36 +697,36 @@ function Websites({ store, edit }: { store: Store; edit: (origin: string) => voi
                   <div className="text">
                     <span className="host">{host}</span>
                     <small>
-                      {site.subdomains ? "Includes subdomains" : "This host only"} ·{" "}
-                      {ALGORITHM_LABELS[site.settings.algorithm]} ·{" "}
+                      {site.subdomains ? t("sites_scope_sub") : t("sites_scope_host")} ·{" "}
+                      {engineName(site.settings.algorithm)} ·{" "}
                       {!store.grants
-                        ? "Checking access…"
+                        ? t("sites_checking")
                         : !ok
-                          ? "Access not granted"
+                          ? t("sites_not_granted")
                           : site.settings.enabled
-                            ? "On"
-                            : "Off"}
+                            ? t("common_on")
+                            : t("common_off")}
                     </small>
                   </div>
                   <div className="controls">
                     {store.grants && !ok && (
                       <button
                         className="btn small primary"
-                        aria-label={`Approve ${host}`}
+                        aria-label={t("sites_approve_label", { site: host })}
                         onClick={() => void store.approve(site.origin, site.subdomains, site.settings)}
                       >
-                        Approve
+                        {t("sites_approve")}
                       </button>
                     )}
-                    <button className="btn small" aria-label={`Edit ${host}`} onClick={() => edit(site.origin)}>
-                      Edit
+                    <button className="btn small" aria-label={t("sites_edit_label", { site: host })} onClick={() => edit(site.origin)}>
+                      {t("common_edit")}
                     </button>
                     <button
                       className="btn small danger"
-                      aria-label={`Remove ${host}`}
+                      aria-label={t("sites_remove_label", { site: host })}
                       onClick={() => void remove(site.origin)}
                     >
-                      Remove
+                      {t("common_remove")}
                     </button>
                   </div>
                 </div>
@@ -782,14 +736,14 @@ function Websites({ store, edit }: { store: Store; edit: (origin: string) => voi
         </div>
       </Group>
       <Group
-        title="Back up and move"
-        note="Profiles export as a small JSON file. Importing never grants access by itself; approve each website afterwards."
+        title={t("sites_backup")}
+        note={t("sites_backup_note")}
       >
         <div className="rows">
           <div className="row wide">
             <div className="controls" style={{ justifyContent: "flex-start" }}>
               <button className="btn" onClick={exportConfig}>
-                Export profiles
+                {t("sites_export")}
               </button>
               <button
                 className="btn"
@@ -798,7 +752,7 @@ function Websites({ store, edit }: { store: Store; edit: (origin: string) => voi
                   file.current?.click();
                 }}
               >
-                Import and merge
+                {t("sites_import_merge")}
               </button>
               <button
                 className="btn quiet"
@@ -807,14 +761,14 @@ function Websites({ store, edit }: { store: Store; edit: (origin: string) => voi
                   file.current?.click();
                 }}
               >
-                Replace from file…
+                {t("sites_import_replace")}
               </button>
               <input
                 ref={file}
                 className="visually-hidden"
                 type="file"
                 accept="application/json"
-                aria-label="Profile file"
+                aria-label={t("sites_file")}
                 tabIndex={-1}
                 onChange={(e) => {
                   const f = e.target.files?.[0];
@@ -836,22 +790,25 @@ function Presets({ store, target }: { store: Store; target: Target }) {
   const settings = settingsFor(config, target);
   const [name, setName] = useState("");
   const confirm = useConfirm();
-  const scope = target ? siteLabel(target, config.sites) : "default settings";
+  const scope = target ? siteLabel(target, config.sites) : "";
   const same = (picture: Partial<SettingsModel>) =>
     PICTURE_KEYS.every((k) => picture[k] === undefined || picture[k] === settings[k]);
   const save = (presets: Configuration["presets"]) =>
     store.run(() => request("presets", { presets }));
   return (
     <>
-      <Group title="Built in" note={`Applying a preset changes the picture for ${scope}; player tools stay as they are.`}>
+      <Group
+        title={t("presets_builtin")}
+        note={target ? t("presets_builtin_note_site", { site: scope }) : t("presets_builtin_note_default")}
+      >
         <div className="rows">
           {BUILTIN_PRESETS.map((p) => (
             <div className="row" key={p.id}>
               <div className="text">
-                <strong>{p.name}</strong>
+                <strong>{t(`preset_${p.id}_name` as Key)}</strong>
                 <small>
-                  {p.description} {ALGORITHM_LABELS[p.picture.algorithm]} ·{" "}
-                  {QUALITY_LABELS[p.picture.quality]}
+                  {t(`preset_${p.id}_desc` as Key)} {engineName(p.picture.algorithm)} ·{" "}
+                  {qualityName(p.picture.quality)}
                 </small>
               </div>
               <div className="controls">
@@ -860,14 +817,14 @@ function Presets({ store, target }: { store: Store; target: Target }) {
                   disabled={same(p.picture)}
                   onClick={() => store.patch(target, p.picture)}
                 >
-                  {same(p.picture) ? "In use" : "Apply"}
+                  {same(p.picture) ? t("presets_in_use") : t("common_apply")}
                 </button>
               </div>
             </div>
           ))}
         </div>
       </Group>
-      <Group title="Your presets" note="Save the current picture settings under a name, then apply them anywhere.">
+      <Group title={t("presets_yours")} note={t("presets_yours_note")}>
         <div className="rows">
           <div className="row wide">
             <form
@@ -884,14 +841,14 @@ function Presets({ store, target }: { store: Store; target: Target }) {
             >
               <input
                 className="input"
-                aria-label="Preset name"
-                placeholder="Name, for example Late-night anime"
+                aria-label={t("presets_name")}
+                placeholder={t("presets_name_placeholder")}
                 maxLength={50}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
               <button className="btn" disabled={!name.trim()}>
-                Save preset
+                {t("presets_save")}
               </button>
             </form>
           </div>
@@ -900,9 +857,11 @@ function Presets({ store, target }: { store: Store; target: Target }) {
               <div className="text">
                 <strong>{p.name}</strong>
                 <small>
-                  {ALGORITHM_LABELS[p.settings.algorithm]} ·{" "}
-                  {QUALITY_LABELS[p.settings.quality]} · sharpen{" "}
-                  {Math.round(p.settings.strength * 100)}%
+                  {t("presets_user_summary", {
+                    engine: engineName(p.settings.algorithm),
+                    quality: qualityName(p.settings.quality),
+                    sharpen: Math.round(p.settings.strength * 100),
+                  })}
                 </small>
               </div>
               <div className="controls">
@@ -911,24 +870,24 @@ function Presets({ store, target }: { store: Store; target: Target }) {
                   disabled={same(pictureOf(p.settings))}
                   onClick={() => store.patch(target, pictureOf(p.settings))}
                 >
-                  Apply
+                  {t("common_apply")}
                 </button>
                 <button
                   className="btn small danger"
-                  aria-label={`Delete ${p.name}`}
+                  aria-label={t("presets_delete_label", { name: p.name })}
                   onClick={async () => {
                     if (
                       await confirm({
-                        title: `Delete “${p.name}”?`,
-                        body: <p>Profiles that used it keep their current settings.</p>,
-                        confirm: "Delete preset",
+                        title: t("presets_delete_title", { name: p.name }),
+                        body: <p>{t("presets_delete_body")}</p>,
+                        confirm: t("presets_delete_confirm"),
                         danger: true,
                       })
                     )
                       void save(config.presets.filter((q) => q.name !== p.name));
                   }}
                 >
-                  Delete
+                  {t("common_delete")}
                 </button>
               </div>
             </div>
@@ -940,12 +899,12 @@ function Presets({ store, target }: { store: Store; target: Target }) {
 }
 
 /* ---------- Behavior ---------- */
-const COMMAND_LABELS: Record<string, string> = {
-  "toggle-enhancement": "Turn enhancement on or off",
-  "toggle-compare": "Show or hide the comparison",
-  "cycle-engine": "Switch to the next engine",
-  snapshot: "Save a snapshot",
-  "toggle-pause": "Pause or resume everywhere",
+const COMMAND_LABELS: Record<string, Key> = {
+  "toggle-enhancement": "cmd_toggle_enhancement",
+  "toggle-compare": "cmd_toggle_compare",
+  "cycle-engine": "cmd_cycle_engine",
+  snapshot: "cmd_snapshot",
+  "toggle-pause": "cmd_toggle_pause",
 };
 function Behavior({ store }: { store: Store }) {
   const prefs = store.config!.preferences;
@@ -955,12 +914,19 @@ function Behavior({ store }: { store: Store }) {
   }, []);
   return (
     <>
-      <Group title="Everywhere">
+      <Group title={t("behavior_language")} note={t("behavior_language_note")}>
+        <div className="rows">
+          <Row wide>
+            <LanguagePicker store={store} />
+          </Row>
+        </div>
+      </Group>
+      <Group title={t("behavior_everywhere")}>
         <div className="rows">
           <div className="row">
             <Switch
-              label="Pause on every website"
-              description="Stops all enhancement without changing any website's settings."
+              label={t("behavior_pause")}
+              description={t("behavior_pause_desc")}
               checked={prefs.paused}
               disabled={!isExtension}
               onChange={(paused) => void store.preferences({ paused })}
@@ -968,8 +934,8 @@ function Behavior({ store }: { store: Store }) {
           </div>
           <div className="row">
             <Switch
-              label="Battery saver"
-              description="While unplugged, use Fast quality and at most 1080p."
+              label={t("behavior_battery")}
+              description={t("behavior_battery_desc")}
               checked={prefs.batterySaver}
               disabled={!isExtension}
               onChange={(batterySaver) => void store.preferences({ batterySaver })}
@@ -978,11 +944,11 @@ function Behavior({ store }: { store: Store }) {
         </div>
       </Group>
       <Group
-        title="Keyboard shortcuts"
-        note="Shortcuts act on the video in the current tab. Chrome lets you change them."
+        title={t("behavior_shortcuts")}
+        note={t("behavior_shortcuts_note")}
         aside={
           <button className="link" style={{ fontSize: 13 }} onClick={openShortcutSettings}>
-            Change shortcuts
+            {t("behavior_change_shortcuts")}
           </button>
         }
       >
@@ -990,35 +956,28 @@ function Behavior({ store }: { store: Store }) {
           {Object.entries(COMMAND_LABELS).map(([name, label]) => (
             <div className="row" key={name}>
               <div className="text">
-                <strong>{label}</strong>
+                <strong>{t(label)}</strong>
               </div>
               <div className="controls">
-                {keys[name] ? <Shortcut keys={keys[name]} /> : <span className="muted">Not set</span>}
+                {keys[name] ? <Shortcut keys={keys[name]} /> : <span className="muted">{t("behavior_not_set")}</span>}
               </div>
             </div>
           ))}
         </div>
       </Group>
       <Group
-        title="Compatibility"
-        note="What can and cannot be enhanced, and why."
+        title={t("behavior_compat")}
+        note={t("behavior_compat_note")}
       >
         <div className="rows">
           <Row wide>
             <p className="muted" style={{ lineHeight: 1.6 }}>
-              Chrome 121 or newer with WebGPU runs every engine; without it,
-              Spatial Detail runs on WebGL. Embedded players need approval for
-              both the page and the player's own website. Protected (DRM)
-              video, closed player internals and some cross-origin players
-              block direct access; the compatibility player can enhance a
-              shared tab instead. Fullscreen from WebScaly's toolbar keeps the
-              enhanced picture; a player's own fullscreen may show the
-              original.
+              {t("behavior_compat_text")}
             </p>
           </Row>
-          <Row title="GPU benchmark" note="Measures each engine on generated frames.">
+          <Row title={t("behavior_benchmark")} note={t("behavior_benchmark_note")}>
             <a className="btn small" href="./benchmark.html" target="_blank" rel="noreferrer">
-              Open benchmark
+              {t("behavior_benchmark_open")}
             </a>
           </Row>
         </div>
@@ -1046,7 +1005,7 @@ async function deviceFacts(): Promise<DeviceFacts> {
     const name = [info?.vendor, info?.architecture].filter(Boolean).join(" · ");
     return {
       webgpu: true,
-      adapter: name || info?.description || "Unnamed adapter",
+      adapter: name || info?.description || "",
       timestamp: adapter.features.has("timestamp-query"),
       maxTexture: adapter.limits.maxTextureDimension2D,
       fallback: (info as GPUAdapterInfo & { isFallbackAdapter?: boolean })?.isFallbackAdapter,
@@ -1062,7 +1021,7 @@ function DiagnosticsPage({ store }: { store: Store }) {
     void deviceFacts().then(setDevice);
   }, []);
   const status = store.status;
-  const browser = /Chrome\/([\d.]+)/.exec(navigator.userAgent)?.[1] ?? "Unknown";
+  const browser = /Chrome\/([\d.]+)/.exec(navigator.userAgent)?.[1] ?? t("diag_unknown");
   const copy = async () => {
     const report = {
       webscaly: VERSION,
@@ -1082,57 +1041,52 @@ function DiagnosticsPage({ store }: { store: Store }) {
   return (
     <>
       {store.lastError && (
-        <Group title="Last action error">
+        <Group title={t("diag_last_error")}>
           <pre>{store.lastError}</pre>
           <div>
             <button className="btn small" onClick={store.clearError}>
-              Clear error
+              {t("diag_clear_error")}
             </button>
           </div>
         </Group>
       )}
-      <Group title="This device">
+      <Group title={t("diag_device")}>
         <dl className="facts">
           <Fact label="Chrome" value={browser} />
           <Fact
             label="WebGPU"
-            value={device === undefined ? "Checking…" : device.webgpu ? (device.fallback ? "Software fallback" : "Available") : "Unavailable"}
+            value={device === undefined ? t("diag_checking") : device.webgpu ? (device.fallback ? t("diag_software") : t("diag_available")) : t("diag_unavailable")}
           />
-          <Fact label="Graphics" value={device?.adapter ?? (device ? "—" : "…")} />
-          <Fact label="GPU timing" value={device?.timestamp === undefined ? "—" : device.timestamp ? "Reported" : "Not reported"} />
-          <Fact label="Largest texture" value={device?.maxTexture ? `${device.maxTexture} px` : "—"} />
+          <Fact label={t("diag_graphics")} value={device ? (device.webgpu ? device.adapter || t("diag_unnamed_adapter") : "—") : "…"} />
+          <Fact label={t("diag_timing")} value={device?.timestamp === undefined ? "—" : device.timestamp ? t("diag_reported") : t("diag_not_reported")} />
+          <Fact label={t("diag_texture")} value={device?.maxTexture ? `${device.maxTexture} px` : "—"} />
         </dl>
       </Group>
       <Group
-        title="Current video tab"
+        title={t("diag_tab")}
         aside={
           status ? (
             <button className="link" style={{ fontSize: 13 }} onClick={() => void copy()}>
-              {copied ? "Copied" : "Copy report"}
+              {copied ? t("diag_copied") : t("diag_copy")}
             </button>
           ) : undefined
         }
         note={
           status
-            ? `${status.videos} visible player${status.videos === 1 ? "" : "s"} · ${status.hiddenVideos ?? 0} hidden video${status.hiddenVideos === 1 ? "" : "s"}`
-            : "Open Settings from the popup on your video tab to see its players here."
+            ? `${plural("diag_players", status.videos)} · ${plural("diag_hidden", status.hiddenVideos ?? 0)}`
+            : t("diag_open_from_popup")
         }
       >
         {status?.renderers.map((r, i) => <RendererFacts key={i} d={r} />)}
         {status && (
-          <Disclosure summary="Raw status">
+          <Disclosure summary={t("diag_raw")}>
             <pre>{JSON.stringify(status, null, 2)}</pre>
           </Disclosure>
         )}
       </Group>
-      <Group title="How numbers are measured">
+      <Group title={t("diag_how")}>
         <p className="muted" style={{ lineHeight: 1.6, maxWidth: "72ch" }}>
-          Source frame rate comes from decoded media timestamps. Enhanced frame
-          rate counts frames submitted for enhancement, not display refresh. GPU
-          time is sampled every tenth frame when the graphics driver reports it.
-          Frames that arrive while the GPU is still busy are skipped rather than
-          queued, so playback never falls behind. Audio stays with the website's
-          player.
+          {t("diag_how_text")}
         </p>
       </Group>
     </>
@@ -1150,78 +1104,17 @@ function RendererFacts({ d }: { d: Diagnostics }) {
   const budget = d.sourceFps > 0 ? 1000 / d.sourceFps : 0;
   return (
     <dl className="facts">
-      <Fact label="State" value={d.state} />
-      <Fact label="Engine" value={ALGORITHM_LABELS[d.algorithm as Algorithm] ?? d.algorithm} />
-      <Fact label="Backend" value={d.backend || "—"} />
-      <Fact label="Size" value={d.resolution || "—"} />
-      <Fact label="Source" value={`${d.sourceFps.toFixed(2)} fps`} />
-      <Fact label="Enhanced" value={`${d.outputFps.toFixed(1)} fps`} />
-      <Fact label="GPU" value={d.gpuMs === null ? "—" : budget ? `${d.gpuMs.toFixed(2)} of ${budget.toFixed(1)} ms` : `${d.gpuMs.toFixed(2)} ms`} />
-      <Fact label="Skipped" value={`${d.dropped} of ${d.decoded + d.dropped}`} />
-      <Fact label="Content" value={d.hint === "animation" ? "Animation-like" : d.hint === "live" ? "Camera-like" : "—"} />
-      {d.adaptive && <Fact label="Load" value={d.adaptive} />}
-      {d.state !== "active" && <Fact label="Message" value={d.message} />}
+      <Fact label={t("diag_state")} value={t(`state_${d.state}` as Key)} />
+      <Fact label={t("diag_engine")} value={engineName(d.algorithm as Algorithm)} />
+      <Fact label={t("diag_backend")} value={d.backend || "—"} />
+      <Fact label={t("diag_size")} value={d.resolution || "—"} />
+      <Fact label={t("diag_source")} value={`${formatNumber(d.sourceFps, 2)} fps`} />
+      <Fact label={t("diag_enhanced")} value={`${formatNumber(d.outputFps, 1)} fps`} />
+      <Fact label="GPU" value={d.gpuMs === null ? "—" : budget ? t("diag_gpu_of", { time: formatNumber(d.gpuMs, 2), budget: formatNumber(budget, 1) }) : `${formatNumber(d.gpuMs, 2)} ms`} />
+      <Fact label={t("diag_skipped")} value={t("diag_skipped_of", { count: formatNumber(d.dropped), total: formatNumber(d.decoded + d.dropped) })} />
+      <Fact label={t("diag_content")} value={d.hint === "animation" ? t("diag_animation") : d.hint === "live" ? t("diag_camera") : "—"} />
+      {d.adaptive && <Fact label={t("diag_load")} value={adaptiveText(d)} />}
+      {d.state !== "active" && <Fact label={t("diag_message")} value={statusText(d)} />}
     </dl>
-  );
-}
-
-/* ---------- Welcome ---------- */
-function Welcome({ store, done }: { store: Store; done: () => void }) {
-  const [keys, setKeys] = useState<Record<string, string>>({});
-  useEffect(() => {
-    void shortcuts().then(setKeys);
-  }, []);
-  return (
-    <>
-      <Preview settings={store.config!.defaults} />
-      <Group title="Four steps">
-        <div className="rows">
-          <div className="row wide">
-            <ol className="steps">
-              <li>
-                <div>
-                  <strong>Pin WebScaly and open a video</strong>
-                  <p>Use the puzzle icon in Chrome's toolbar to pin WebScaly, then open any page with a video.</p>
-                </div>
-              </li>
-              <li>
-                <div>
-                  <strong>Choose “Allow on this website”</strong>
-                  <p>Chrome asks once. WebScaly only ever runs on websites you allow, and you can remove them here at any time.</p>
-                </div>
-              </li>
-              <li>
-                <div>
-                  <strong>What WebScaly reads, and where it stays</strong>
-                  <p>
-                    On websites you allow, WebScaly reads the page address and the video frames it enhances, only on this
-                    device. Nothing is uploaded or shared. A snapshot is saved only when you choose Snapshot.
-                  </p>
-                </div>
-              </li>
-              <li>
-                <div>
-                  <strong>Watch</strong>
-                  <p>
-                    The toolbar badge shows <b>ON</b> while a video is enhanced. Pick an engine in the popup
-                    {keys["toggle-enhancement"] ? (
-                      <>
-                        , or press <Shortcut keys={keys["toggle-enhancement"]} /> to switch it off and on
-                      </>
-                    ) : null}
-                    .
-                  </p>
-                </div>
-              </li>
-            </ol>
-          </div>
-        </div>
-      </Group>
-      <div>
-        <button className="btn primary" onClick={done}>
-          Got it
-        </button>
-      </div>
-    </>
   );
 }

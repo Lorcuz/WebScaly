@@ -6,6 +6,16 @@ import {
   type SiteProfile,
 } from "../shared/settings-core";
 import { download, VideoRenderer } from "../core/renderer";
+import { resolveLocale, setLocale, type Key } from "../shared/i18n";
+import "../shared/i18n-runtime";
+
+/** Toast parameters from the worker (text only; an engine arrives as its id and the overlay names it). */
+function toastParams(value: unknown): Record<string, string> | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const params: Record<string, string> = {};
+  for (const [name, v] of Object.entries(value as Record<string, unknown>)) if (typeof v === "string") params[name] = v;
+  return params;
+}
 import { invalidates } from "../shared/permissions";
 declare global {
   var __webscalyContent:
@@ -224,6 +234,7 @@ else {
       settings: normalizeSettings(value.settings),
     };
     prefs = normalizePreferences(value.preferences);
+    setLocale(resolveLocale(prefs.language));
     authorizedAt = Date.now();
     unanswered = 0;
     void watchBattery();
@@ -363,7 +374,7 @@ else {
             patch,
           });
         },
-        { onState: () => report() },
+        { onState: () => report(), levels: () => prefs.levels },
       );
       renderers.set(video, r);
       r.setBattery(batteryActive());
@@ -480,13 +491,15 @@ else {
           .snapshot()
           .then((blob) => {
             if (blob) download(blob, location.hostname);
-            r.toast(blob ? "Snapshot saved" : "Snapshot unavailable right now");
+            r.toast({ key: blob ? "toast_snapshot_saved" : "toast_snapshot_unavailable" });
           })
-          .catch(() => r.toast("Snapshot unavailable right now"));
+          .catch(() => r.toast({ key: "toast_snapshot_unavailable" }));
       if (m.action === "original" && typeof m.value === "boolean")
         r.setOriginal(m.value);
-      if (m.action === "toast" && typeof m.value === "string")
-        r.toast(m.value);
+      // Toasts arrive as message keys and are shown in this page's interface language.
+      const toast = m.value as { key?: unknown; params?: unknown } | undefined;
+      if (m.action === "toast" && typeof toast?.key === "string" && toast.key.startsWith("toast_"))
+        r.toast({ key: toast.key as Key, params: toastParams(toast.params) });
       reply({ ok: true });
     }
     if (m.type === "webscaly:status") {
@@ -555,6 +568,7 @@ else {
       settings: normalizeSettings(profile.settings),
     };
     prefs = normalizePreferences(value?.preferences);
+    setLocale(resolveLocale(prefs.language));
     void watchBattery();
     apply();
   };
