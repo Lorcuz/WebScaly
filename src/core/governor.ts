@@ -1,39 +1,39 @@
-import {
-  QUALITY_LABELS,
-  type Quality,
-  type Settings,
-} from "../shared/settings-core";
+import type { Quality, Settings } from "../shared/settings-core";
+import { english, msg, type Msg } from "../shared/i18n";
 
 /** Effective processing for one renderer after runtime constraints. */
 export interface Plan {
   settings: Settings;
   /** Extra multiplier for the working surface (neural input) size. */
   workScale: number;
-  /** Human-readable reason when the plan is lighter than the saved settings. */
+  /** Human-readable (English) reason when the plan is lighter than the saved settings. */
   note: string;
+  /** The same reason as translatable steps; the last is an adaptive step when `adaptiveLast` is set. */
+  steps: Msg[];
+  adaptiveLast: boolean;
 }
 const lighter: Record<Quality, Quality> = {
   quality: "balanced",
   balanced: "fast",
   fast: "fast",
 };
-type Step = (s: Settings, plan: Plan) => string | null;
+type Step = (s: Settings, plan: Plan) => Msg | null;
 // Each step trades a little picture for a lot of GPU time, cheapest loss first.
 const STEPS: Step[] = [
   (s) => {
     if (s.quality === "fast") return null;
     s.quality = lighter[s.quality];
-    return `${QUALITY_LABELS[s.quality]} quality`;
+    return msg(s.quality === "fast" ? "note_quality_fast" : "note_quality_balanced");
   },
   (s, plan) => {
     plan.workScale *= 0.75;
     s.maxHeight = Math.max(360, Math.round(s.maxHeight * 0.75));
-    return `${s.maxHeight}p limit`;
+    return msg("note_height_limit", { height: s.maxHeight });
   },
   (s) => {
     if (s.algorithm === "spatial") return null;
     s.algorithm = "spatial";
-    return "Spatial Detail";
+    return msg("engine_spatial");
   },
 ];
 /** Applies `level` load reductions and, optionally, battery saving to saved settings. */
@@ -43,12 +43,12 @@ export function plan(
   battery = false,
 ): Plan & { applied: number } {
   const settings = { ...saved };
-  const result = { settings, workScale: 1, note: "", applied: 0 };
-  const notes: string[] = [];
+  const result: Plan & { applied: number } = { settings, workScale: 1, note: "", steps: [], adaptiveLast: false, applied: 0 };
+  const notes = result.steps;
   if (battery) {
     if (settings.quality !== "fast") settings.quality = "fast";
     settings.maxHeight = Math.min(settings.maxHeight, 1080);
-    notes.push("Battery saver");
+    notes.push(msg("note_battery"));
   }
   for (const step of STEPS) {
     if (result.applied >= level) break;
@@ -58,8 +58,10 @@ export function plan(
       result.applied++;
     }
   }
-  if (result.applied) notes[notes.length - 1] = `Adaptive: ${notes.at(-1)}`;
-  result.note = notes.join(" · ");
+  result.adaptiveLast = result.applied > 0;
+  result.note = notes
+    .map((m, i) => (result.adaptiveLast && i === notes.length - 1 ? english("note_adaptive", { step: english(m.key, m.params) }) : english(m.key, m.params)))
+    .join(" · ");
   return result;
 }
 /** Highest level that still changes something for these settings. */

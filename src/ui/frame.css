@@ -181,3 +181,11 @@ main[data-compact="3"] #engine {
     border-color: Highlight;
   }
 }
+
+/* Chinese, Japanese and Korean labels use the system's UI fonts after Inter. */
+:root:lang(ja) body { font-family: Inter, "Yu Gothic UI", "Meiryo UI", Meiryo, "Hiragino Sans", system-ui, sans-serif; }
+:root:lang(ko) body { font-family: Inter, "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif; }
+:root:lang(zh-CN) body { font-family: Inter, "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; }
+:root:lang(zh-TW) body { font-family: Inter, "Microsoft JhengHei UI", "Microsoft JhengHei", "PingFang TC", system-ui, sans-serif; }
+:root:lang(ko) body { word-break: keep-all; }
+:root:lang(ja) body { word-break: auto-phrase; line-break: strict; }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { errorText } from "./i18n";
 import {
   hostPattern,
   normalizeConfiguration,
@@ -8,6 +9,7 @@ import {
 } from "../shared/settings";
 import { readConfiguration, STORAGE_KEY } from "../shared/storage";
 import type { PlayerStatus } from "../shared/player-status";
+import { ALL_SITES } from "../shared/permissions";
 import {
   approveSite,
   currentTab,
@@ -25,6 +27,8 @@ export interface Store {
   tab?: Tab;
   /** Granted host patterns; undefined until the first check finishes. */
   grants?: Set<string>;
+  /** Chrome lets WebScaly access every website (chosen in Setup); undefined until checked. */
+  allSites?: boolean;
   /** Live player status; undefined while loading, null without a video tab. */
   status?: PlayerStatus | null;
   error: string;
@@ -50,6 +54,28 @@ export function useStore(poll: number): Store {
   const [config, setConfig] = useState<Configuration>();
   const [tab, setTab] = useState<Tab>();
   const [grants, setGrants] = useState<Set<string>>();
+  const [allSites, setAllSites] = useState<boolean>();
+  // Chrome is the source of truth for website access: it can also be changed from Chrome's own menus.
+  useEffect(() => {
+    if (!isExtension) {
+      setAllSites(false);
+      return;
+    }
+    let live = true;
+    const check = () =>
+      void chrome.permissions
+        .contains({ origins: ALL_SITES })
+        .then((v) => live && setAllSites(v))
+        .catch(() => live && setAllSites(false));
+    check();
+    chrome.permissions.onAdded.addListener(check);
+    chrome.permissions.onRemoved.addListener(check);
+    return () => {
+      live = false;
+      chrome.permissions.onAdded.removeListener(check);
+      chrome.permissions.onRemoved.removeListener(check);
+    };
+  }, []);
   const [status, setStatus] = useState<PlayerStatus | null>();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -200,7 +226,7 @@ export function useStore(poll: number): Store {
                 settings: { ...settingsFor(configRef.current!, undefined), ...merged },
               });
           })
-          .catch((e) => reportError((e as Error).message))
+          .catch((e) => reportError(errorText(e)))
           .finally(() => {
             setWriting((n) => n - 1);
             settle();
@@ -225,7 +251,7 @@ export function useStore(poll: number): Store {
         if (success) setNotice(success);
         return true;
       } catch (e) {
-        reportError((e as Error).message);
+        reportError(errorText(e));
         return false;
       } finally {
         setBusy((n) => n - 1);
@@ -254,6 +280,7 @@ export function useStore(poll: number): Store {
     config,
     tab,
     grants,
+    allSites,
     status,
     error,
     notice,

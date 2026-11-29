@@ -1,17 +1,35 @@
 import { gpuDevice, texture } from "../core/device";
 import { Enhancement } from "../core/enhancement";
-import { DEFAULTS, type Algorithm } from "../shared/settings";
+import { DEFAULTS, QUALITIES, tuned, type Algorithm } from "../shared/settings";
 import "../ui/styles.css";
 import "./gpu-validation";
 import { validateGpu } from "./gpu-validation";
+import { msg, subscribeLocale, t, text, type Msg } from "../shared/i18n";
+import { localizeTree } from "../shared/i18n-dom";
+import { startLanguage } from "../ui/i18n-page";
+await startLanguage().catch(() => {});
+// Labels and progress follow the interface language; measurement reports stay raw JSON.
 document.querySelector("#root")!.innerHTML =
-  `<main class="lab"><h1>WebScaly GPU benchmark</h1><p>Runs 90 GPU submissions on a generated 720p frame. Queue-completion wall time includes submission overhead. This is a pipeline benchmark, not video output FPS.</p><button id="run" class="primary">Run benchmark</button><pre id="result">Ready.</pre><canvas id="output" width="1920" height="1080"></canvas><a href="./options.html">Settings</a></main>`;
+  `<main class="lab"><h1 data-t="bench_title"></h1><p data-t="bench_intro"></p><button id="run" class="primary" data-t="bench_run"></button><pre id="result"></pre><canvas id="output" width="1920" height="1080"></canvas><a href="./options.html" data-t="bench_settings"></a></main>`;
 const validateButton = document.createElement("button");
-validateButton.textContent = "Validate GPU algorithms";
+validateButton.dataset.t = "bench_validate";
 document.querySelector("#run")!.after(validateButton);
+let progress: Msg | null = msg("bench_ready");
+const showProgress = (m: Msg) => {
+  progress = m;
+  document.querySelector("#result")!.textContent = text(m);
+};
+const relabel = () => {
+  document.title = t("bench_page_title");
+  localizeTree(document.querySelector("#root")!);
+  if (progress) document.querySelector("#result")!.textContent = text(progress);
+};
+relabel();
+subscribeLocale(relabel);
 validateButton.addEventListener("click", async () => {
   validateButton.disabled = true;
-  document.querySelector("#result")!.textContent = "Validating…";
+  showProgress(msg("bench_validating"));
+  progress = null;
   try {
     document.querySelector("#result")!.textContent = JSON.stringify(
       await validateGpu(),
@@ -53,14 +71,10 @@ document.querySelector("#run")!.addEventListener("click", async () => {
       { bytesPerRow: 1280 * 4 },
       [1280, 720],
     );
-    for (const algorithm of ["spatial", "anime4k", "fsrcnnx"] as Algorithm[]) {
-      result.textContent = `Benchmarking ${algorithm}…`;
-      const engine = new Enhancement(device, 1280, 720, [1920, 1080], {
-        ...DEFAULTS,
-        algorithm,
-        quality: "balanced",
-        deband: 0.2,
-      });
+    // Every engine at each quality level, with the sharpening, denoise and deband that level sets.
+    for (const algorithm of ["spatial", "anime4k", "fsrcnnx"] as Algorithm[]) for (const quality of QUALITIES) {
+      showProgress(msg("bench_running", { engine: algorithm }));
+      const engine = new Enhancement(device, 1280, 720, [1920, 1080], { ...DEFAULTS, ...tuned(algorithm, quality) });
       try {
         await engine.initialize(navigator.gpu.getPreferredCanvasFormat(), true);
         const times = [];
@@ -76,6 +90,7 @@ document.querySelector("#run")!.addEventListener("click", async () => {
         times.sort((a, b) => a - b);
         records.push({
           algorithm,
+          quality,
           input: "1280×720",
           output: "1920×1080",
           samples: times.length,
@@ -100,8 +115,10 @@ document.querySelector("#run")!.addEventListener("click", async () => {
         "Synthetic texture; sequential queue fences; 5 warmups; no decode or frame generation",
       records,
     };
+    progress = null;
     result.textContent = JSON.stringify(report, null, 2);
   } catch (e) {
+    progress = null;
     result.textContent = String(e);
   } finally {
     (document.querySelector("#run") as HTMLButtonElement).disabled = false;

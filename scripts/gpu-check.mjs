@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 if (!process.env.PLAYWRIGHT_BROWSERS_PATH && existsSync(".playwright"))
   process.env.PLAYWRIGHT_BROWSERS_PATH = resolve(".playwright");
 const { chromium } = await import("@playwright/test");
-const browser = await chromium.launch({ channel: "chromium", headless: true });
+const browser = await chromium.launch({ channel: "chromium", headless: true, args: ["--lang=en-US"] });
 try {
   const page = await browser.newPage();
   const errors = [];

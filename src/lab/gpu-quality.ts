@@ -6,7 +6,7 @@
 // its contrast. Tolerances are statistical, so they hold across GPU vendors and driver precision differences.
 import { texture } from "../core/device";
 import { Enhancement } from "../core/enhancement";
-import { DEFAULTS, type Algorithm, type Settings } from "../shared/settings";
+import { DEFAULTS, tuned, type Algorithm, type Settings } from "../shared/settings";
 
 type Quality = Settings["quality"];
 export interface QualityCase {
@@ -198,7 +198,8 @@ export async function qualityCase(device: GPUDevice, c: QualityCase): Promise<Ca
   device.pushErrorScope("validation");
   let floatWorst = 0;
   try {
-    const settings: Settings = { ...DEFAULTS, algorithm: c.algorithm, quality: c.quality, comparison: false };
+    // Each engine and level as shipped: its own sharpening, denoise and deband.
+    const settings: Settings = { ...DEFAULTS, ...tuned(c.algorithm, c.quality), comparison: false };
     const result = await runEngine(device, c, settings, async (engine) => {
       const e = engine as unknown as { pre: GPUTexture; neural?: { output: GPUTexture }; scaled?: GPUTexture };
       for (const t of [e.pre, e.neural?.output, e.scaled]) if (t) {

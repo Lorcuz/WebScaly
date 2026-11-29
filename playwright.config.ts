@@ -15,6 +15,9 @@ export default defineConfig({
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
     channel: "chromium",
+    // Interface text follows the browser language; tests check English names.
+    locale: "en-US",
+    launchOptions: { args: ["--lang=en-US"] },
   },
   webServer: [
     {

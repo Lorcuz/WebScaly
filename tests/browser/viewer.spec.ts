@@ -5,6 +5,7 @@ test("Chrome tab sharing feeds a cropped compatibility player and stops cleanly"
     headless: true,
     args: [
       "--auto-select-tab-capture-source-by-title=WebScaly extension fixture",
+      "--lang=en-US",
     ],
   });
   const context = await browser.newContext({

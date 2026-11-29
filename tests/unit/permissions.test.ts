@@ -4,7 +4,8 @@ import {
   EMPTY,
   normalizeConfiguration,
 } from "../../src/shared/settings";
-import { invalidates, permissionCovers } from "../../src/shared/permissions";
+import { invalidates, isBroad, permissionCovers } from "../../src/shared/permissions";
+import { LEGACY_PICTURE, tuned } from "../../src/shared/settings";
 let listener: any,
   local: Record<string, any>,
   session: Record<string, any>,
@@ -15,6 +16,7 @@ let listener: any,
   requests: number,
   messages: { tabId: number; message: any; options?: any }[],
   frameWrites: number,
+  removals: string[][],
   status: any;
 const event = () => ({ addListener: vi.fn(), removeListener: vi.fn() });
 async function setup(pending: Record<string, unknown> = {}) {
@@ -27,6 +29,7 @@ async function setup(pending: Record<string, unknown> = {}) {
   requests = 0;
   messages = [];
   frameWrites = 0;
+  removals = [];
   status = {};
   const area = (state: Record<string, any>) => ({
     get: async (key: string) => ({ [key]: structuredClone(state[key]) }),
@@ -59,10 +62,12 @@ async function setup(pending: Record<string, unknown> = {}) {
           };
         });
       },
+      // Like Chrome: a scheme-wide grant ("https://*/*") also covers every website of that scheme.
       contains: async ({ origins }: any) =>
-        origins.every((o: string) => scopes.has(o)),
+        origins.every((o: string) => scopes.has(o) || scopes.has(o.startsWith("http://") ? "http://*/*" : "https://*/*")),
       getAll: async () => ({ origins: [...scopes] }),
       remove: async ({ origins }: any) => {
+        removals.push([...origins]);
         origins.forEach((o: string) => scopes.delete(o));
         return true;
       },
@@ -458,7 +463,7 @@ it("combines frame reports into one per-tab toolbar badge", async () => {
 });
 it("stores preference patches from settings pages only", async () => {
   await send({ type: "webscaly:preferences", patch: { batterySaver: true, extra: 1 } });
-  expect(local.webscalyConfig.preferences).toEqual({ paused: false, batterySaver: true, welcomed: false });
+  expect(local.webscalyConfig.preferences).toEqual({ language: "default", levels: { spatial: "quality", anime4k: "quality", fsrcnnx: "quality" }, paused: false, batterySaver: true, welcomed: false });
   expect(
     (await send({ type: "webscaly:preferences", patch: { paused: true } }, content())).ok,
   ).toBe(false);
@@ -731,4 +736,110 @@ it("authorizes frames while session storage is failing", async () => {
   const embed = await send({ type: "webscaly:authorized" }, content("https://player.test", 4, 3));
   expect(top.value?.origin).toBe("https://parent.test");
   expect(embed.value?.origin).toBe("https://player.test");
+});
+
+// 0.6.0: access to every website (Setup), per-engine quality levels and the upgrade of old defaults.
+const setupPage = { id: "test", url: "chrome-extension://test/setup.html" };
+const optionsPage = { id: "test", url: "chrome-extension://test/options.html" };
+it("with access to every website, removing one website revokes nothing and forgets only that website", async () => {
+  scopes.add("http://*/*");
+  scopes.add("https://*/*");
+  local.webscalyConfig.sites = [
+    { origin: "https://a.test", subdomains: false, settings: DEFAULTS },
+    { origin: "https://b.test", subdomains: false, settings: DEFAULTS },
+  ];
+  const result = await send({ type: "webscaly:remove", origin: "https://a.test" }, optionsPage);
+  expect(result.ok).toBe(true);
+  expect(removals).toEqual([]);
+  expect(scopes.has("https://*/*")).toBe(true);
+  expect(local.webscalyConfig.sites.map((s: any) => s.origin)).toEqual(["https://b.test"]);
+});
+it("without broad access, removing a website still revokes its own grant only", async () => {
+  scopes.add("https://a.test/*");
+  scopes.add("https://b.test/*");
+  local.webscalyConfig.sites = [
+    { origin: "https://a.test", subdomains: false, settings: DEFAULTS },
+    { origin: "https://b.test", subdomains: false, settings: DEFAULTS },
+  ];
+  await send({ type: "webscaly:remove", origin: "https://a.test" }, optionsPage);
+  expect(removals).toEqual([["https://a.test/*"]]);
+  expect(scopes.has("https://b.test/*")).toBe(true);
+});
+it("a replace import with access to every website keeps the broad grant", async () => {
+  scopes.add("http://*/*");
+  scopes.add("https://*/*");
+  local.webscalyConfig.sites = [{ origin: "https://a.test", subdomains: false, settings: DEFAULTS }];
+  const result = await send({ type: "webscaly:import", mode: "replace", config: { ...EMPTY, sites: [] } }, optionsPage);
+  expect(result.ok).toBe(true);
+  expect(removals).toEqual([]);
+  expect(scopes.has("https://*/*") && scopes.has("http://*/*")).toBe(true);
+});
+it("a Setup level retunes that engine's profiles and is refused from a web page", async () => {
+  local.webscalyConfig.defaults = { ...DEFAULTS };
+  local.webscalyConfig.sites = [
+    { origin: "https://anime.test", subdomains: false, settings: { ...DEFAULTS, algorithm: "anime4k" } },
+    { origin: "https://film.test", subdomains: false, settings: { ...DEFAULTS, algorithm: "fsrcnnx", strength: 0.1 } },
+  ];
+  const result = await send({ type: "webscaly:levels", algorithm: "anime4k", quality: "balanced" }, setupPage);
+  expect(result.ok).toBe(true);
+  const c = local.webscalyConfig;
+  expect(c.preferences.levels).toEqual({ spatial: "quality", anime4k: "balanced", fsrcnnx: "quality" });
+  expect(c.sites[0].settings).toMatchObject(tuned("anime4k", "balanced"));
+  expect(c.sites[1].settings.strength).toBe(0.1);
+  expect(c.defaults).toEqual(DEFAULTS);
+  const page = await send({ type: "webscaly:levels", algorithm: "anime4k", quality: "fast" }, { id: "test", url: "https://evil.test/", frameId: 0, tab: { id: 1 } });
+  expect(page.ok).toBe(false);
+  expect(local.webscalyConfig.preferences.levels.anime4k).toBe("balanced");
+});
+it("the cycle-engine shortcut applies the next engine's level", async () => {
+  scopes.add("https://site.test/*");
+  local.webscalyConfig.sites = [{ origin: "https://site.test", subdomains: false, settings: { ...DEFAULTS } }];
+  (globalThis as any).chrome.tabs.get = async () => ({ id: 3, url: "https://site.test/watch" });
+  status = { frames: [{ frameId: 0, origin: "https://site.test", videos: 1, renderers: 1 }] };
+  const commands = (globalThis as any).chrome.commands.onCommand.addListener.mock.calls[0][0];
+  commands("cycle-engine", { id: 3 });
+  await vi.waitFor(() => expect(local.webscalyConfig.sites[0].settings.algorithm).toBe("anime4k"));
+  expect(local.webscalyConfig.sites[0].settings).toMatchObject(tuned("anime4k", "quality"));
+});
+it("installing opens Setup; updating from 0.5 upgrades only profiles still at the old defaults", async () => {
+  const installed = (globalThis as any).chrome.runtime.onInstalled.addListener.mock.calls[0][0];
+  installed({ reason: "install" });
+  expect((globalThis as any).chrome.tabs.create).toHaveBeenCalledWith({ url: "chrome-extension://test/setup.html" });
+  const legacy = { ...DEFAULTS, ...LEGACY_PICTURE };
+  local.webscalyConfig.defaults = legacy;
+  local.webscalyConfig.sites = [
+    { origin: "https://old.test", subdomains: false, settings: { ...legacy, algorithm: "fsrcnnx" } },
+    { origin: "https://tuned.test", subdomains: false, settings: { ...legacy, strength: 0.5 } },
+  ];
+  installed({ reason: "update", previousVersion: "0.5.0" });
+  await vi.waitFor(() => expect(local.webscalyConfig.defaults.strength).toBe(DEFAULTS.strength));
+  expect(local.webscalyConfig.defaults).toMatchObject(tuned("spatial", "quality"));
+  expect(local.webscalyConfig.sites[0].settings).toMatchObject(tuned("fsrcnnx", "quality"));
+  expect(local.webscalyConfig.sites[1].settings.strength).toBe(0.5);
+  expect(local.webscalyConfig.sites[1].settings.quality).toBe("balanced");
+  (globalThis as any).chrome.tabs.create.mockClear();
+  local.webscalyConfig.defaults = legacy;
+  installed({ reason: "update", previousVersion: "0.6.0" });
+  await new Promise((r) => setTimeout(r, 50));
+  expect(local.webscalyConfig.defaults.strength).toBe(LEGACY_PICTURE.strength);
+  expect((globalThis as any).chrome.tabs.create).not.toHaveBeenCalled();
+});
+it("treats only scheme-wide grants as broad", () => {
+  for (const p of ["<all_urls>", "https://*/*", "http://*/*", "*://*/*"]) expect(isBroad(p)).toBe(true);
+  for (const p of ["https://example.com/*", "https://*.example.com/*", "http://localhost/*"]) expect(isBroad(p)).toBe(false);
+});
+it("the 0.6 upgrade never writes over the configuration when it cannot be read", async () => {
+  const legacy = { ...DEFAULTS, ...LEGACY_PICTURE };
+  local.webscalyConfig = { ...EMPTY, defaults: legacy, sites: [{ origin: "https://keep.test", subdomains: false, settings: legacy }] };
+  const before = structuredClone(local.webscalyConfig);
+  const chromeApi = (globalThis as any).chrome;
+  const get = chromeApi.storage.local.get;
+  const set = vi.spyOn(chromeApi.storage.local, "set");
+  chromeApi.storage.local.get = async () => { throw new Error("storage unavailable"); };
+  const installed = chromeApi.runtime.onInstalled.addListener.mock.calls[0][0];
+  installed({ reason: "update", previousVersion: "0.5.0" });
+  await new Promise((r) => setTimeout(r, 50));
+  chromeApi.storage.local.get = get;
+  expect(set.mock.calls.filter(([v]: any[]) => "webscalyConfig" in v)).toEqual([]);
+  expect(local.webscalyConfig).toEqual(before);
 });

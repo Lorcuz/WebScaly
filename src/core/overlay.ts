@@ -1,5 +1,8 @@
 import type { Settings } from "../shared/settings-core";
 import { ALGORITHM_LABELS, QUALITY_LABELS } from "../shared/settings-core";
+import { getLocale, resolveParams, subscribeLocale, t as tr, type Key, type Msg } from "../shared/i18n";
+import { setRich } from "../shared/i18n-dom";
+import { adaptiveText } from "../shared/status-text";
 import type { Diagnostics } from "../shared/player-status";
 import interMedium from "@fontsource/inter/files/inter-latin-500-normal.woff2";
 import interSemibold from "@fontsource/inter/files/inter-latin-600-normal.woff2";
@@ -90,6 +93,8 @@ export class PlayerOverlay {
   private hud = document.createElement("output");
   private divider = document.createElement("div");
   private toastNode = document.createElement("div");
+  private unsubscribeLocale?: () => void;
+  private lastHud?: Diagnostics;
   private captions = document.createElement("div");
   private frames = new Map<Role, HTMLIFrameElement>();
   private ready = new Set<HTMLIFrameElement>();
@@ -125,8 +130,12 @@ export class PlayerOverlay {
     this.hud.className = "hud";
     this.hud.setAttribute("aria-live", "off");
     this.divider.className = "divider";
-    this.divider.innerHTML =
-      '<span class="before">Original</span><span class="after">Enhanced</span>';
+    this.divider.append(document.createElement("span"), document.createElement("span"));
+    this.divider.firstElementChild!.className = "before";
+    this.divider.lastElementChild!.className = "after";
+    this.relabel();
+    // Text drawn on the page follows the interface language, without rebuilding anything.
+    this.unsubscribeLocale = subscribeLocale(() => this.relabel());
     this.toastNode.className = "toast";
     this.toastNode.setAttribute("role", "status");
     // The browser draws native <track> captions inside the video, under the
@@ -323,8 +332,8 @@ export class PlayerOverlay {
     }
     if (previous) return;
     const frame = document.createElement("iframe");
-    frame.title =
-      role === "toolbar" ? "WebScaly video controls" : "WebScaly comparison";
+    frame.dataset.titleKey = role === "toolbar" ? "overlay_toolbar_title" : "overlay_compare_title";
+    frame.title = tr(frame.dataset.titleKey as Key);
     frame.src =
       this.asset("ui-frame.html") +
       `#token=${this.token}&role=${role}&parent=${encodeURIComponent(globalThis.origin)}`;
@@ -482,17 +491,27 @@ export class PlayerOverlay {
     const budget = d.sourceFps > 0 ? 1000 / d.sourceFps : 0,
       share =
         d.gpuMs !== null && budget ? Math.min(100, (d.gpuMs / budget) * 100) : 0;
-    const row = (k: string, v: string) => `<dt>${k}</dt><dd>${v}</dd>`;
-    const engine =
-      ALGORITHM_LABELS[d.algorithm as keyof typeof ALGORITHM_LABELS] ??
-      d.algorithm;
-    this.hud.innerHTML = `<div class="title"><span>${escape(engine)}</span><b>${escape(d.backend || "Preparing")}</b></div>
-      <dl>${row("Size", escape(d.resolution || "—"))}${row("Source", `${d.sourceFps.toFixed(2)} fps`)}${row("Enhanced", `${d.outputFps.toFixed(1)} fps`)}${row("GPU", d.gpuMs === null ? "—" : `${d.gpuMs.toFixed(2)} / ${budget ? budget.toFixed(1) : "—"} ms`)}${row("Skipped (GPU busy)", String(d.dropped))}</dl>
-      <div class="budget" role="meter" aria-label="GPU time against the frame budget" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(share)}"><i style="width:${share.toFixed(1)}%"></i></div>
-      ${d.adaptive ? `<div class="note">${escape(d.adaptive)}</div>` : ""}`;
+    // Every translated label goes through escape(): catalogs are text, never markup here.
+    const row = (k: Key, v: string) => `<dt>${escape(tr(k))}</dt><dd>${v}</dd>`;
+    const engine = Object.hasOwn(ALGORITHM_LABELS, d.algorithm) ? tr(`engine_${d.algorithm}` as Key) : d.algorithm;
+    this.lastHud = d;
+    this.hud.innerHTML = `<div class="title"><span>${escape(engine)}</span><b>${escape(d.backend || tr("hud_preparing"))}</b></div>
+      <dl>${row("hud_size", escape(d.resolution || "—"))}${row("hud_source", `${d.sourceFps.toFixed(2)} fps`)}${row("hud_enhanced", `${d.outputFps.toFixed(1)} fps`)}${row("hud_gpu", d.gpuMs === null ? "—" : `${d.gpuMs.toFixed(2)} / ${budget ? budget.toFixed(1) : "—"} ms`)}${row("hud_skipped", String(d.dropped))}</dl>
+      <div class="budget" role="meter" aria-label="${escape(tr("hud_budget"))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(share)}"><i style="width:${share.toFixed(1)}%"></i></div>
+      ${d.adaptive ? `<div class="note">${escape(adaptiveText(d))}</div>` : ""}`;
   }
-  toast(html: string) {
-    this.toastNode.innerHTML = html;
+  /** Labels drawn on the page, in the current interface language. */
+  private relabel() {
+    this.host.lang = getLocale();
+    this.divider.firstElementChild!.textContent = tr("overlay_original");
+    this.divider.lastElementChild!.textContent = tr("overlay_enhanced");
+    for (const frame of this.frames.values())
+      if (frame.dataset.titleKey) frame.title = tr(frame.dataset.titleKey as Key);
+    if (this.lastHud && !this.hud.hidden) this.renderHud(this.lastHud);
+  }
+  /** A short confirmation on the video; built from text nodes, never from markup. */
+  toast(message: Msg) {
+    setRich(this.toastNode, tr(message.key), resolveParams(message.params));
     this.toastNode.classList.add("show");
     clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(
@@ -554,10 +573,11 @@ export class PlayerOverlay {
       if (this.restoreVideoStyle !== null)
         this.video.style.cssText = this.restoreVideoStyle;
       this.restoreVideoStyle = null;
-      this.toast("This page blocked fullscreen");
+      this.toast({ key: "toast_fullscreen_blocked" });
     });
   }
   destroy() {
+    this.unsubscribeLocale?.();
     clearInterval(this.tick);
     clearTimeout(this.sleepTimer);
     clearTimeout(this.toastTimer);

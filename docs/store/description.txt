@@ -4,7 +4,7 @@ CHOOSE YOUR ENHANCEMENT
 Spatial Detail: light, works on any video.
 Anime4K: restores line art and flat colour in animation.
 FSRCNNX: reconstructs finer detail in camera footage with 2× upscaling.
-Every engine is followed by a high-quality scaler (bicubic or Lanczos) and adaptive sharpening at your screen size.
+Every engine is followed by a high-quality scaler (bicubic or Lanczos) and adaptive sharpening at your screen size. The difference shows from the start: each engine begins at its Quality level, which sets sharpening, denoise and deband together, and Setup lets you choose where each engine starts.
 
 FINE-TUNE THE PICTURE
 Adjust sharpening, denoise, deband, vibrance, contrast and brightness. Keep different settings for different websites, or apply a built-in preset: Anime, Live action, Low-res rescue or Battery friendly. A live before/after preview in Settings shows the effect on generated test footage.
@@ -16,10 +16,13 @@ A QUIET, COMPACT INTERFACE
 The popup shows the engine, resolution and speed at a glance. Optional in-player controls, comparison slider, snapshot and performance HUD stay hidden until you turn them on, and the controls hide while you watch. Keyboard shortcuts switch enhancement, comparison and engine, and the toolbar badge shows when a video is being enhanced.
 
 YOU CONTROL WEBSITE ACCESS
-WebScaly has no website access by default. Before you allow a website, the popup tells you what WebScaly uses there: the website address and its video frames, on your device only. Click Allow on this website, then Allow in Chrome. If a page uses an embedded player, approve that player's website too. Remove access whenever you want.
+WebScaly has no website access by default. A short Setup page after installation lets you choose: allow all websites once, so turning WebScaly on for a website takes one click with no further Chrome prompts, or let Chrome ask for each website for the most control. Either way, WebScaly runs only on websites you turn on. Before you turn one on, the popup tells you what WebScaly uses there: the website address and its video frames, on your device only. If a page uses an embedded player, turn that player's website on too. Turn websites off, or switch back to asking for each website, whenever you want.
 
 YOUR VIDEOS STAY ON YOUR DEVICE
 No accounts, tracking, analytics, cloud processing or automatic uploads. Website addresses, video frames and settings are used locally to provide enhancement. Snapshots are saved only when you ask, to your own downloads. The developer does not receive your browsing activity or videos.
+
+YOUR LANGUAGE
+The interface follows Chrome's language: English, German, Spanish, French, Italian, Japanese, Korean, Portuguese, Romanian, Russian and Chinese (Simplified and Traditional). You can choose another one in Settings.
 
 WHEN DIRECT ACCESS IS RESTRICTED
 The optional compatibility player lets you explicitly share your source tab and select the video area for local enhancement. Audio remains in the original tab. Nothing is recorded or uploaded.

@@ -61,7 +61,7 @@ export async function collectSource() {
     "playwright.mjs","serve.mjs","gpu-check.mjs","ui-capture.mjs","store-capture.mjs","site-check.mjs","make-fixtures.mjs"];
   const roots = ["README.md","LICENSE","THIRD_PARTY_NOTICES.md","PRIVACY.md","SUPPORT.md","SECURITY.md","CONTRIBUTING.md",
     "CHANGELOG.md","CHROMEWEBSTORE.md","package.json","package-lock.json","tsconfig.json","tsconfig.lint.json","vite.config.ts",
-    "playwright.config.ts","popup.html","options.html","ui-frame.html","lab.html","benchmark.html","viewer.html",".gitignore",".gitattributes"];
+    "playwright.config.ts","popup.html","options.html","setup.html","ui-frame.html","lab.html","benchmark.html","viewer.html",".gitignore",".gitattributes"];
   const docs = ["ARCHITECTURE","COMPATIBILITY","DELIVERY","DESIGN","LOCAL_VIDEO_ENHANCEMENT","PERFORMANCE","PLAN","RESEARCH","REVIEW","TESTING","UPGRADE"].map(n=>`docs/${n}.md`);
   for (const name of [...roots,...scripts.map(n=>"scripts/"+n),...docs,
     ...["README","PRIVACY","PERMISSIONS","LISTING"].map(n=>`docs/store/${n}.md`),
@@ -74,7 +74,7 @@ export async function collectSource() {
   return source;
 }
 export const runtimeNames = new Set([
-  "manifest.json","BUILD.json","content.js","background.js","popup.html","options.html","ui-frame.html","viewer.html",
+  "manifest.json","BUILD.json","content.js","background.js","popup.html","options.html","setup.html","ui-frame.html","viewer.html",
   "lab.html","benchmark.html","LICENSE.txt","THIRD_PARTY_NOTICES.md"
 ]);
 export function runtimeAllowed(name) {

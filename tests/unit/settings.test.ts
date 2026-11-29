@@ -12,7 +12,7 @@ import {
   profileFor,
   siteLabel,
   siteOrigin,
-} from "../../src/shared/settings";
+  ALGORITHMS, PREFERENCES, QUALITIES, normalizePreferences, TUNING, LEGACY_PICTURE, expandPicture, tuned, upgradePicture } from "../../src/shared/settings";
 describe("least-privilege site matching", () => {
   const site = {
     origin: "https://example.com",
@@ -111,7 +111,7 @@ describe("settings and import", () => {
     };
     const imported = normalizeConfiguration(JSON.parse(JSON.stringify(source)));
     imported.sites[0].settings.strength = 0.2;
-    expect(imported.sites[1].settings.strength).toBe(0.35);
+    expect(imported.sites[1].settings.strength).toBe(DEFAULTS.strength);
     expect(source.sites[0].settings.strength).toBe(0.8);
   });
   it("rejects unsupported versions and filters dangerous imported scopes", () => {
@@ -134,7 +134,7 @@ describe("0.4 settings model", () => {
     expect(s).toMatchObject({
       algorithm: "anime4k",
       strength: 0.5,
-      deband: 0,
+      deband: DEFAULTS.deband,
       vibrance: 0,
       contrast: 0,
       brightness: 0,
@@ -149,7 +149,7 @@ describe("0.4 settings model", () => {
   });
   it("normalizes device preferences and keeps them out of picture presets", () => {
     const c = normalizeConfiguration({ version: 2, preferences: { paused: true, batterySaver: "yes" } });
-    expect(c.preferences).toEqual({ paused: true, batterySaver: false, welcomed: false });
+    expect(c.preferences).toEqual({ language: "default", levels: PREFERENCES.levels, paused: true, batterySaver: false, welcomed: false });
     expect(normalizeConfiguration({ version: 2 }).preferences.paused).toBe(false);
     const picture = pictureOf({ ...DEFAULTS, hud: true, enabled: false, algorithm: "fsrcnnx" });
     expect(picture).not.toHaveProperty("hud");
@@ -191,5 +191,48 @@ describe("0.4 settings model", () => {
       presets: [{ name: "  Night  ", settings: DEFAULTS }, { name: "Night", settings: DEFAULTS }, { name: " ", settings: DEFAULTS }],
     });
     expect(c.presets.map((p) => p.name)).toEqual(["Night"]);
+  });
+});
+
+describe("0.6 picture levels", () => {
+  it("raise sharpening, denoise and deband from Fast to Quality for every engine", () => {
+    for (const engine of ALGORITHMS) {
+      const [fast, balanced, quality] = QUALITIES.map((q) => TUNING[engine][q]);
+      for (const k of ["strength", "denoise", "deband"] as const) {
+        expect(fast[k], `${engine} ${k}`).toBeLessThanOrEqual(balanced[k]);
+        expect(balanced[k], `${engine} ${k}`).toBeLessThanOrEqual(quality[k]);
+      }
+      // Stronger than the 0.5 default (0.35) everywhere; FSRCNNX is capped lower by its edge ringing (gpu-quality.ts).
+      expect(quality.strength, engine).toBeGreaterThan(0.35);
+      if (engine !== "fsrcnnx") expect(quality.strength, engine).toBeGreaterThanOrEqual(0.75);
+    }
+  });
+  it("default to the Quality level and a much stronger picture than 0.5", () => {
+    expect(DEFAULTS).toMatchObject(tuned("spatial", "quality"));
+    expect(DEFAULTS.strength).toBeGreaterThanOrEqual(0.85);
+    expect(PREFERENCES.levels).toEqual({ spatial: "quality", anime4k: "quality", fsrcnnx: "quality" });
+  });
+  it("apply an engine's level when the engine or quality changes, but never over explicit detail values", () => {
+    const levels = { spatial: "quality", anime4k: "balanced", fsrcnnx: "fast" } as const;
+    expect(expandPicture(DEFAULTS, { algorithm: "anime4k" }, levels)).toEqual(tuned("anime4k", "balanced"));
+    expect(expandPicture(DEFAULTS, { algorithm: "fsrcnnx" }, levels)).toEqual(tuned("fsrcnnx", "fast"));
+    expect(expandPicture(DEFAULTS, { quality: "fast" })).toEqual({ quality: "fast", ...TUNING.spatial.fast, algorithm: "spatial" });
+    // Same engine, same quality, other keys or presets: unchanged.
+    expect(expandPicture(DEFAULTS, { algorithm: "spatial" })).toEqual({ algorithm: "spatial" });
+    expect(expandPicture(DEFAULTS, { hud: true })).toEqual({ hud: true });
+    const preset = { algorithm: "anime4k" as const, quality: "fast" as const, strength: 0.2 };
+    expect(expandPicture(DEFAULTS, preset, levels)).toEqual(preset);
+  });
+  it("upgrade only profiles still at the old 0.5 defaults", () => {
+    const legacy = normalizeSettings({ ...DEFAULTS, ...LEGACY_PICTURE, algorithm: "anime4k", vibrance: 0.2 });
+    expect(upgradePicture(legacy)).toEqual({ ...legacy, ...tuned("anime4k", "quality") });
+    const tunedByHand = { ...legacy, denoise: 0.13 };
+    expect(upgradePicture(tunedByHand)).toBe(tunedByHand);
+    expect(upgradePicture(DEFAULTS)).toBe(DEFAULTS);
+  });
+  it("normalize engine levels and keep old configurations readable", () => {
+    expect(normalizePreferences({}).levels).toEqual(PREFERENCES.levels);
+    expect(normalizePreferences({ levels: { anime4k: "fast", spatial: "ultra", fsrcnnx: 3 } }).levels)
+      .toEqual({ spatial: "quality", anime4k: "fast", fsrcnnx: "quality" });
   });
 });

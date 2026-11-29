@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — WebScaly
 
-Last updated: 2026-11-16. Published version: 0.4.1. Next release: 0.5.0, prepared and not yet uploaded. Status: published on the Chrome Web Store.
+Last updated: 2026-11-29. Published version: 0.4.1. 0.5.0 was submitted for review; 0.6.0 is prepared and not yet uploaded (uploading it replaces the pending 0.5.0 submission). Status: published on the Chrome Web Store.
 
 **Live listing:** [WebScaly on the Chrome Web Store](https://chromewebstore.google.com/detail/webscaly/hdcnniaagmhkocoeahemlpgjecgpchfa). This is the recommended installation method. Source and development releases are available on [GitHub](https://github.com/Lorcuz/WebScaly).
 
@@ -35,7 +35,7 @@ CHOOSE YOUR ENHANCEMENT
 Spatial Detail: light, works on any video.
 Anime4K: restores line art and flat colour in animation.
 FSRCNNX: reconstructs finer detail in camera footage with 2× upscaling.
-Every engine is followed by a high-quality scaler (bicubic or Lanczos) and adaptive sharpening at your screen size.
+Every engine is followed by a high-quality scaler (bicubic or Lanczos) and adaptive sharpening at your screen size. The difference shows from the start: each engine begins at its Quality level, which sets sharpening, denoise and deband together, and Setup lets you choose where each engine starts.
 
 FINE-TUNE THE PICTURE
 Adjust sharpening, denoise, deband, vibrance, contrast and brightness. Keep different settings for different websites, or apply a built-in preset: Anime, Live action, Low-res rescue or Battery friendly. A live before/after preview in Settings shows the effect on generated test footage.
@@ -47,10 +47,13 @@ A QUIET, COMPACT INTERFACE
 The popup shows the engine, resolution and speed at a glance. Optional in-player controls, comparison slider, snapshot and performance HUD stay hidden until you turn them on, and the controls hide while you watch. Keyboard shortcuts switch enhancement, comparison and engine, and the toolbar badge shows when a video is being enhanced.
 
 YOU CONTROL WEBSITE ACCESS
-WebScaly has no website access by default. Before you allow a website, the popup tells you what WebScaly uses there: the website address and its video frames, on your device only. Click Allow on this website, then Allow in Chrome. If a page uses an embedded player, approve that player's website too. Remove access whenever you want.
+WebScaly has no website access by default. A short Setup page after installation lets you choose: allow all websites once, so turning WebScaly on for a website takes one click with no further Chrome prompts, or let Chrome ask for each website for the most control. Either way, WebScaly runs only on websites you turn on. Before you turn one on, the popup tells you what WebScaly uses there: the website address and its video frames, on your device only. If a page uses an embedded player, turn that player's website on too. Turn websites off, or switch back to asking for each website, whenever you want.
 
 YOUR VIDEOS STAY ON YOUR DEVICE
 No accounts, tracking, analytics, cloud processing or automatic uploads. Website addresses, video frames and settings are used locally to provide enhancement. Snapshots are saved only when you ask, to your own downloads. The developer does not receive your browsing activity or videos.
+
+YOUR LANGUAGE
+The interface follows Chrome's language: English, German, Spanish, French, Italian, Japanese, Korean, Portuguese, Romanian, Russian and Chinese (Simplified and Traditional). You can choose another one in Settings.
 
 WHEN DIRECT ACCESS IS RESTRICTED
 The optional compatibility player lets you explicitly share your source tab and select the video area for local enhancement. Audio remains in the original tab. Nothing is recorded or uploaded.
@@ -94,7 +97,7 @@ Saves enhancement settings, approved website origins and presets on the user's d
 
 **scripting**
 
-Loads the bundled video-enhancement content script only on websites with matching user approval and Chrome permission. The script finds accessible video elements, enhances their decoded frames and attaches optional player tools. Registrations and active processing are removed when access is revoked.
+Loads the bundled video-enhancement content script only on websites the user turned on, with matching Chrome permission. The script finds accessible video elements, enhances their decoded frames and attaches optional player tools. Registrations and active processing are removed when access is revoked.
 
 **activeTab**
 
@@ -102,7 +105,7 @@ Temporarily reads the active website address when the user opens WebScaly from t
 
 **Optional host permissions — http://*/* and https://*/***
 
-Users can choose any ordinary HTTP or HTTPS video website. These optional declarations allow a request for the specific origin, or explicitly selected subdomain scope, after Add/Allow. No host is granted at installation. Both the parent page and an embedded player must be approved; revoking either stops processing for that page. No cookies, private form data or video content are sent to the developer.
+Users can choose any ordinary HTTP or HTTPS video website. These optional declarations allow a request for the specific origin, or explicitly selected subdomain scope, after Add/Allow. On the Setup page shown after installation (and in Settings) the user can instead choose "Allow on all websites", which requests both patterns once so that turning WebScaly on for a website needs no further Chrome prompt; "Ask for each website" removes that access again. No host is granted at installation. Even with access to all websites, the content script is registered only for websites the user turned on, and nothing runs on other pages. Both the parent page and an embedded player must be turned on; turning either off stops processing for that page. No cookies, private form data or video content are sent to the developer.
 
 **Web-accessible resource — `ui-frame.html` on http/https pages**
 
@@ -130,7 +133,7 @@ The dashboard answers must match this table. Check them whenever this page or th
 | Authentication information | No | No accounts, password/cookie collection or sign-in. |
 | Personal communications | No | Not read by the extension. |
 | Location | No | No geolocation collection. |
-| Web history | Yes — local website-address handling | Reads current/approved page and player origins to enforce access; stores approved origins locally. It does not keep a browsing-history log or upload URLs. |
+| Web history | Yes — local website-address handling | Reads current/approved page and player origins to enforce access; stores approved origins locally. With the optional access to all websites (Setup), Chrome also exposes open tabs' addresses; WebScaly only compares them with the websites the user turned on when access or that list changes. It does not keep a browsing-history log or upload URLs. |
 | User activity | No | No behavioral tracking, analytics or interaction history. |
 | Website content | Yes — local video processing | Decoded video frames or explicitly shared tab images are used locally for enhancement, then discarded; a small thumbnail is analysed locally to suggest an engine. A snapshot is saved to the user's downloads only when they ask. Nothing is uploaded or recorded. |
 
@@ -150,7 +153,7 @@ For a future extension update, use a version newer than the one published on the
 
 A repository documentation update does not require a new extension version or store package. Publish future code changes and their corresponding source on GitHub, and update store screenshots, listing text and privacy disclosures when the shipped behavior changes.
 
-Suggested reviewer notes: "WebScaly has no website access on installation. A Getting started page opens once after install. Open an ordinary video page, click the extension, choose Allow on this website and Allow; enhancement starts automatically. Embedded players need their own approval in addition to the parent page. Before approval the popup states that the website address and video frames are used on the device only. Player Controls/Compare/HUD are off by default. Copy-protected video is detected and left untouched (shown as Protected). The compatibility player requires an explicit Chrome tab-sharing choice. Local processing can be restricted by protected media or pixel-access rules. The bundled compliance archive contains LGPL corresponding source and rebuild instructions."
+Suggested reviewer notes: "WebScaly has no website access on installation. A Setup page opens once after install. It offers 'Ask for each website' (Chrome's prompt per website, as before) or 'Allow on all websites', which requests the declared optional http/https host permissions once; either way the content script is registered only for websites the user turns on, so nothing runs elsewhere. Open an ordinary video page, click the extension, choose Allow on this website and Allow (or Turn on for this website after allowing all websites); enhancement starts automatically. Embedded players need their own approval in addition to the parent page. Before approval the popup states that the website address and video frames are used on the device only. Player Controls/Compare/HUD are off by default. Copy-protected video is detected and left untouched (shown as Protected). The compatibility player requires an explicit Chrome tab-sharing choice. Local processing can be restricted by protected media or pixel-access rules. The bundled compliance archive contains LGPL corresponding source and rebuild instructions."
 
 Use Chrome 121+ with a supported graphics context. No login is required. The supplied local test results do not certify every website, physical GPU or Chrome version. See docs/COMPATIBILITY.md for passed, partial and unverified outcomes. Native browser denial/restart recovery and physical AMD/Intel qualification remain manual validation limits.
 
@@ -158,7 +161,8 @@ Use Chrome 121+ with a supported graphics context. No login is required. The sup
 
 | Version | Release prepared | Changes | Distribution |
 | --- | --- | --- | --- |
-| 0.5.0 | 2026-11-16 | Quality and reliability: in-place resize and fullscreen, WebGL recovery, lower GPU and memory use, background-tab release, per-website invalidation, clearer popup states and the disclosure next to Allow. No new permissions. See CHANGELOG.md. | Not uploaded |
+| 0.6.0 | 2026-11-29 | Setup page after installation (website access: ask for each website, or allow all websites once through the existing optional host permissions), a much sharper default picture with per-engine quality levels, and the interface in 13 languages. No new permissions. See CHANGELOG.md. | Not uploaded |
+| 0.5.0 | 2026-11-16 | Quality and reliability: in-place resize and fullscreen, WebGL recovery, lower GPU and memory use, background-tab release, per-website invalidation, clearer popup states and the disclosure next to Allow. No new permissions. See CHANGELOG.md. | Submitted for review · [GitHub release](https://github.com/Lorcuz/WebScaly/releases/tag/v0.5.0) |
 | 0.4.1 | 2026-11-07 | Reliability release: overlay alignment, native captions over the enhanced picture, small-player controls, website-address validation, authorization and service-worker recovery, safer profile imports, cross-frame messaging and packaging fixes. No new permissions. | [Current GitHub release](https://github.com/Lorcuz/WebScaly/releases/tag/v0.4.1) |
 | 0.4.0 | 2026-10-20 | New image pipeline (quality scalers, adaptive sharpening, deband, colour), adaptive performance, skip-sharp, battery saver, pause, snapshots, hold-original, content suggestions, keyboard shortcuts, toolbar badge, built-in presets, redesigned popup/settings/player controls in the original palette, many reliability and performance fixes. No new permissions. | [GitHub release](https://github.com/Lorcuz/WebScaly/releases/tag/v0.4.0) |
 | 0.3.1 | 2026-10-13 | GitHub repository link and icon in About; refreshed UI screenshots and corresponding source. | [Current GitHub release](https://github.com/Lorcuz/WebScaly/releases/tag/v0.3.1) |

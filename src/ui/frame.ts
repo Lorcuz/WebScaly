@@ -1,6 +1,13 @@
 import "@fontsource/inter/latin-500.css";
 import "@fontsource/inter/latin-600.css";
+import "@fontsource/inter/latin-ext-500.css";
+import "@fontsource/inter/latin-ext-600.css";
+import "@fontsource/inter/cyrillic-500.css";
+import "@fontsource/inter/cyrillic-600.css";
 import "./frame.css";
+import { subscribeLocale, t } from "../shared/i18n";
+import { localizeTree } from "../shared/i18n-dom";
+import { startLanguage } from "./i18n-page";
 const params = new URLSearchParams(location.hash.slice(1)),
   token = params.get("token"),
   role = params.get("role"),
@@ -29,18 +36,19 @@ if (
     );
   if (role === "toolbar") {
     root.className = "toolbar";
-    root.innerHTML = `<button id="toggle" class="power" aria-label="Enhance this video" title="Turn enhancement on or off for this video.">${ICONS.power}<span>WebScaly</span></button>
+    // Text comes from data-t keys (localizeTree), so a language change relabels without rebuilding.
+    root.innerHTML = `<button id="toggle" class="power" data-t-aria-label="toolbar_enhance" data-t-title="toolbar_enhance_help">${ICONS.power}<span>WebScaly</span></button>
       <span class="sep" aria-hidden="true"></span>
-      <select id="engine" aria-label="Engine" title="Spatial Detail is lightest; Anime4K suits animation; FSRCNNX restores fine detail.">
-        <option value="spatial">Spatial</option><option value="anime4k">Anime4K</option><option value="fsrcnnx">FSRCNNX</option></select>
-      <select id="quality" aria-label="Video quality" title="Fast is lightest; Quality uses the sharpest upscaling.">
-        <option value="fast">Fast</option><option value="balanced">Balanced</option><option value="quality">Quality</option></select>
+      <select id="engine" data-t-aria-label="toolbar_engine" data-t-title="toolbar_engine_help">
+        <option value="spatial" data-t="engine_spatial_short"></option><option value="anime4k">Anime4K</option><option value="fsrcnnx">FSRCNNX</option></select>
+      <select id="quality" data-t-aria-label="toolbar_quality" data-t-title="toolbar_quality_help">
+        <option value="fast" data-t="quality_fast"></option><option value="balanced" data-t="quality_balanced"></option><option value="quality" data-t="quality_quality"></option></select>
       <span class="sep" aria-hidden="true"></span>
-      <button id="compare" class="icon" aria-label="Compare" title="Original and enhanced, side by side.">${ICONS.compare}</button>
-      <button id="original" class="icon" aria-label="Hold to show original" title="Press and hold to see the original video.">${ICONS.original}</button>
-      <button id="hud" class="text" title="Live performance numbers.">HUD</button>
-      <button id="snapshot" class="icon" aria-label="Save snapshot" title="Save the current enhanced frame as an image.">${ICONS.snapshot}</button>
-      <button id="fullscreen" class="icon" aria-label="Fullscreen with enhancement" title="Fullscreen that keeps the enhanced picture.">${ICONS.fullscreen}</button>`;
+      <button id="compare" class="icon" data-t-aria-label="toolbar_compare" data-t-title="toolbar_compare_help">${ICONS.compare}</button>
+      <button id="original" class="icon" data-t-aria-label="toolbar_original" data-t-title="toolbar_original_help">${ICONS.original}</button>
+      <button id="hud" class="text" data-t="toolbar_hud" data-t-title="toolbar_hud_help"></button>
+      <button id="snapshot" class="icon" data-t-aria-label="toolbar_snapshot" data-t-title="toolbar_snapshot_help">${ICONS.snapshot}</button>
+      <button id="fullscreen" class="icon" data-t-aria-label="toolbar_fullscreen" data-t-title="toolbar_fullscreen_help">${ICONS.fullscreen}</button>`;
     for (const action of ["toggle", "compare", "hud", "snapshot", "fullscreen"])
       document
         .getElementById(action)!
@@ -73,7 +81,7 @@ if (
   } else {
     root.className = "compare";
     root.innerHTML =
-      '<label class="comparison"><span>Original</span><input id="split" aria-label="Original enhanced split" type="range" min="0" max="100" step="1"><span class="after">Enhanced</span></label>';
+      '<label class="comparison"><span data-t="overlay_original"></span><input id="split" data-t-aria-label="toolbar_split" type="range" min="0" max="100" step="1"><span class="after" data-t="overlay_enhanced"></span></label>';
     const input = document.querySelector<HTMLInputElement>("input")!;
     const paint = () =>
       input.style.setProperty("--progress", `${input.value}%`);
@@ -151,5 +159,16 @@ if (
     const fullscreen = document.getElementById("fullscreen");
     fullscreen?.setAttribute("aria-pressed", String(e.data.fullscreen === true));
   });
-  send("ready");
+  // Labels follow the interface language; the controls announce themselves once they are labelled.
+  const relabel = () => {
+    localizeTree(root);
+    document.title = t("toolbar_title");
+    if (lastAvailable) fitTo(lastAvailable);
+  };
+  localizeTree(root);
+  void startLanguage({ pages: false }).catch(() => {}).then(() => {
+    relabel();
+    subscribeLocale(relabel);
+    send("ready");
+  });
 }

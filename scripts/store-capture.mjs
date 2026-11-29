@@ -54,7 +54,7 @@ const manifest=JSON.parse(await readFile(resolve(extension,"manifest.json"),"utf
 manifest.host_permissions=["http://127.0.0.1/*"];
 await writeFile(resolve(extension,"manifest.json"),JSON.stringify(manifest));
 const context=await chromium.launchPersistentContext(await mkdtemp(resolve("test-results/store-profile-")),{
- channel:"chromium",headless:true,viewport:{width:1280,height:800},args:[`--disable-extensions-except=${extension}`,`--load-extension=${extension}`]
+ channel:"chromium",headless:true,viewport:{width:1280,height:800},args:[`--disable-extensions-except=${extension}`,`--load-extension=${extension}`, "--lang=en-US"]
 });
 async function save(page,name){const bytes=await page.screenshot({animations:"disabled"});await sharp(bytes).flatten({background:"#0d141a"}).removeAlpha().png().toFile(`${folder}/${name}`);}
 // UI captures are taken at 2x so text stays crisp inside the framed layouts.
@@ -83,7 +83,7 @@ function shot({eyebrow,title,sub,body,foot=""}){
 const heroCredit="Hero © 2018 Blender Foundation, Daniel Martínez Lara, CC BY 4.0";
 try{
 const worker=context.serviceWorkers()[0]??await context.waitForEvent("serviceworker"),id=new URL(worker.url()).host;
-const settings={enabled:true,algorithm:"fsrcnnx",quality:"quality",scale:"2",maxHeight:1440,strength:.35,denoise:.12,deband:.2,vibrance:0,contrast:0,brightness:0,skipAbove:0,adaptive:true,hud:true,comparison:true,split:.5,controls:true};
+const settings={enabled:true,algorithm:"fsrcnnx",quality:"quality",scale:"2",maxHeight:1440,strength:.55,denoise:.2,deband:.3,vibrance:0,contrast:0,brightness:0,skipAbove:0,adaptive:true,hud:true,comparison:true,split:.5,controls:true};
 await worker.evaluate(async(config)=>chrome.storage.local.set({webscalyConfig:config}),{version:2,defaults:{...settings,controls:false,comparison:false,hud:false},sites:[{origin:"http://127.0.0.1",subdomains:false,settings}],presets:[],preferences:{paused:false,batterySaver:false,welcomed:true}});
 const page=await context.newPage(); await page.goto(base+"/demo.html");await page.getByRole("button",{name:"Play demo",exact:true}).click();
 await page.locator('webscaly-player[data-state="active"]').waitFor();
@@ -129,7 +129,7 @@ await render(shot({eyebrow:"Settings",title:"Tune it once for each website.",
  body:framed("settings.png",1120,620),foot:"Actual WebScaly settings page. The preview plays WebScaly's own generated test card."}),"02-settings-1280x800.png");
 
 // 3. Popup with the three steps.
-const steps=[["Approve a site","Chrome asks once. Access starts off for every website."],["Pick an engine and quality","Spatial Detail, Anime4K or FSRCNNX, tuned for what you watch."],["Watch the live readout","Resolution, frame rate and GPU time, right in the popup."]];
+const steps=[["Choose website access","Allow all websites once, or approve each one. WebScaly runs only where you turn it on."],["Pick an engine and quality","Spatial Detail, Anime4K or FSRCNNX, tuned for what you watch."],["Watch the live readout","Resolution, frame rate and GPU time, right in the popup."]];
 await render(shot({eyebrow:"Popup",title:"Everything within one click.",
  sub:"Engine, quality and live speed at a glance, with presets, fine-tuning and player tools.",
  body:`<div style="display:flex;align-items:center;justify-content:space-between;width:1120px">

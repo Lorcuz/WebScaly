@@ -2,24 +2,43 @@ import { attachHelp } from "../ui/help";
 import "@fontsource/inter/latin-400.css";
 import "@fontsource/inter/latin-500.css";
 import "@fontsource/inter/latin-600.css";
+import "@fontsource/inter/latin-ext-400.css";
+import "@fontsource/inter/latin-ext-500.css";
+import "@fontsource/inter/latin-ext-600.css";
+import "@fontsource/inter/cyrillic-400.css";
+import "@fontsource/inter/cyrillic-500.css";
+import "@fontsource/inter/cyrillic-600.css";
 import "../ui/styles.css";
 import "./viewer.css";
 import { VideoRenderer } from "../core/renderer";
-import { DEFAULTS, type Settings } from "../shared/settings";
+import { DEFAULTS, expandPicture, LEVELS, type EngineLevels, type Settings } from "../shared/settings";
+import { readConfiguration } from "../shared/storage";
 import type { Crop } from "../core/crop";
+import { msg, subscribeLocale, t, text, type Msg } from "../shared/i18n";
+import { localizeTree } from "../shared/i18n-dom";
+import { statusText } from "../shared/status-text";
+import { errorText } from "../ui/i18n";
+import { startLanguage } from "../ui/i18n-page";
+import type { Diagnostics } from "../shared/player-status";
+
+// The language is resolved before anything is drawn, so the page never flashes English.
+await startLanguage().catch(() => {});
+// Default quality level per engine (Setup), applied when the engine menu changes here.
+// Kept current below: a change in Setup while this page is open applies to the next engine choice.
+let levels: EngineLevels = await readConfiguration().then((c) => c.preferences.levels, () => LEVELS);
 
 const root = document.querySelector<HTMLDivElement>("#root")!;
 root.innerHTML = `<main class="viewer" data-step="1">
-  <header class="viewer-head"><img src="./icons/32.png" width="28" height="28" alt=""><h1>WebScaly</h1><span class="label">Compatibility player</span></header>
-  <p id="source" class="lede">For players that block direct frame access: share the playing tab with this page and WebScaly enhances the shared picture locally.</p>
+  <header class="viewer-head"><img src="./icons/32.png" width="28" height="28" alt=""><h1>WebScaly</h1><span class="label" data-t="viewer_label"></span></header>
+  <p id="source" class="lede"></p>
   <ol class="viewer-steps">
-    <li data-step="1"><span class="n" aria-hidden="true">1</span><div><strong>Share the playing tab</strong><p>Chrome asks which tab. Only the picture is shared; sound stays in the original tab. Nothing is recorded or uploaded.</p></div><button id="share" class="btn primary">Choose video tab</button></li>
-    <li data-step="2"><span class="n" aria-hidden="true">2</span><div><strong>Select the video area</strong><p>Drag a rectangle over the video to leave out page borders and player controls.</p></div><button id="crop" class="btn" disabled>Select video area</button></li>
-    <li data-step="3"><span class="n" aria-hidden="true">3</span><div><strong>Enhance</strong><p>Pick an engine and start. Keep the source tab playing; control playback there.</p></div><div class="step-controls"><label class="field"><span class="visually-hidden">Enhancement algorithm</span><select id="algorithm" class="select" aria-label="Enhancement algorithm"><option value="spatial">Spatial Detail</option><option value="anime4k">Anime4K</option><option value="fsrcnnx">FSRCNNX</option></select></label><button id="enhance" class="btn" disabled>Enhance whole picture</button></div></li>
+    <li data-step="1"><span class="n" aria-hidden="true">1</span><div><strong data-t="viewer_step1_title"></strong><p data-t="viewer_step1_text"></p></div><button id="share" class="btn primary" data-t="viewer_share" data-t-data-help="viewer_help_share"></button></li>
+    <li data-step="2"><span class="n" aria-hidden="true">2</span><div><strong data-t="viewer_step2_title"></strong><p data-t="viewer_step2_text"></p></div><button id="crop" class="btn" disabled data-t="viewer_crop" data-t-data-help="viewer_help_crop"></button></li>
+    <li data-step="3"><span class="n" aria-hidden="true">3</span><div><strong data-t="viewer_step3_title"></strong><p data-t="viewer_step3_text"></p></div><div class="step-controls"><label class="field"><span class="visually-hidden" data-t="viewer_algorithm"></span><select id="algorithm" class="select" data-t-aria-label="viewer_algorithm" data-t-data-help="viewer_help_algorithm"><option value="spatial" data-t="engine_spatial"></option><option value="anime4k">Anime4K</option><option value="fsrcnnx">FSRCNNX</option></select></label><button id="enhance" class="btn" disabled data-t-data-help="viewer_help_enhance"></button></div></li>
   </ol>
-  <p id="status" role="status" aria-live="polite">Select a tab to begin.</p>
-  <div class="capture-preview"><video muted playsinline aria-label="Shared tab preview"></video><div id="selection" hidden></div><button id="exit-fullscreen" class="btn">Exit fullscreen</button></div>
-  <div class="viewer-bar"><button id="fullscreen" class="btn" disabled>Fullscreen</button><button id="stop" class="btn quiet" disabled>Stop sharing</button><span class="muted">Tab sharing captures displayed pixels, not the original encoded resolution. Protected video may stay black.</span></div>
+  <p id="status" role="status" aria-live="polite"></p>
+  <div class="capture-preview"><video muted playsinline data-t-aria-label="viewer_preview_label"></video><div id="selection" hidden></div><button id="exit-fullscreen" class="btn" data-t="viewer_exit_fullscreen"></button></div>
+  <div class="viewer-bar"><button id="fullscreen" class="btn" disabled data-t="viewer_fullscreen" data-t-data-help="viewer_help_fullscreen"></button><button id="stop" class="btn quiet" disabled data-t="viewer_stop" data-t-data-help="viewer_help_stop"></button><span class="muted" data-t="viewer_capture_note"></span></div>
 </main>`;
 const video = root.querySelector<HTMLVideoElement>("video")!;
 const preview = root.querySelector<HTMLDivElement>(".capture-preview")!;
@@ -40,13 +59,26 @@ let stream: MediaStream | undefined,
   anchor: { x: number; y: number } | undefined,
   previousCrop: Crop | undefined;
 let settings: Settings = { ...DEFAULTS, enabled: true, scale: "2" };
+/** What the status line says, kept as a message (or a renderer status) so it follows the language. */
+let said: Msg | Diagnostics | string | (() => string) = msg("viewer_status_begin");
+let lede: Msg = msg("viewer_lede");
+const saidText = () =>
+  typeof said === "string" ? said : typeof said === "function" ? said() : "state" in said ? statusText(said) : text(said);
 /** Status line; errors get their own style and role so they are not mistaken for progress. */
-function say(text: string, tone: "info" | "error" = "info") {
-  status.textContent = text;
+function say(message: Msg | Diagnostics | string | (() => string), tone: "info" | "error" = "info") {
+  said = typeof message === "object" && "state" in message ? { ...message } : message;
+  status.textContent = saidText();
   status.dataset.tone = tone;
 }
 /** Enhance works on the whole shared picture until an area is selected; the label says which. */
-const enhanceLabel = () => (enhance.textContent = crop ? "Enhance selected area" : "Enhance whole picture");
+const enhanceLabel = () => (enhance.textContent = crop ? t("viewer_enhance_area") : t("viewer_enhance_whole"));
+function relabel() {
+  document.title = t("viewer_title");
+  localizeTree(root);
+  enhanceLabel();
+  root.querySelector("#source")!.textContent = text(lede);
+  status.textContent = saidText();
+}
 const sourceTab = Number(new URLSearchParams(location.search).get("source"));
 if (chrome?.runtime?.id && sourceTab > 0) {
   share.disabled = true;
@@ -55,8 +87,7 @@ if (chrome?.runtime?.id && sourceTab > 0) {
     .then((result) => {
       if (!result?.ok) {
         share.disabled = true;
-        status.textContent =
-          result?.error ?? "Approve the source website first.";
+        say(result?.errorKey ? msg(result.errorKey, result.errorParams) : result?.error ?? msg("viewer_approve_source"));
         return;
       }
       settings = {
@@ -66,15 +97,15 @@ if (chrome?.runtime?.id && sourceTab > 0) {
         comparison: false,
         hud: false,
       };
-      root.querySelector("#source")!.textContent =
-        `Source website: ${new URL(result.value.origin).hostname}. Share its playing tab and WebScaly enhances the picture locally.`;
+      lede = msg("viewer_source", { host: new URL(result.value.origin).hostname });
+      root.querySelector("#source")!.textContent = text(lede);
       (root.querySelector("#algorithm") as HTMLSelectElement).value =
         settings.algorithm;
       share.disabled = false;
     })
     .catch(() => {
       share.disabled = true;
-      status.textContent = "Reload WebScaly and open this player again.";
+      say(msg("viewer_reload"));
     });
 }
 function stop() {
@@ -94,7 +125,7 @@ function stop() {
   selecting = false;
   anchor = undefined;
   preview.classList.remove("selecting");
-  say("Tab sharing stopped.");
+  say(msg("viewer_stopped"));
   step(1);
   // The control that had focus may now be disabled; keep keyboard users at the start of the flow.
   if (document.activeElement instanceof HTMLButtonElement && document.activeElement.disabled) share.focus();
@@ -121,7 +152,7 @@ share.addEventListener("click", async () => {
     if (expected !== sharingEpoch) return;
     const track = stream.getVideoTracks()[0];
     if (track.getSettings().displaySurface !== "browser")
-      throw new Error("Choose a Chrome tab rather than a window or screen.");
+      throw Object.assign(new Error("Choose a Chrome tab rather than a window or screen."), { key: "error_choose_tab" });
     track.addEventListener("ended", stop, { once: true });
     video.srcObject = stream;
     await video.play();
@@ -135,12 +166,13 @@ share.addEventListener("click", async () => {
       stopButton.disabled =
       fullscreen.disabled =
         false;
-    say("Sharing locally. Select the video area, or enhance the whole picture.");
+    say(msg("viewer_sharing"));
     step(2);
     cropButton.focus();
   } catch (error) {
     stop();
-    say(`Tab sharing was not started. ${(error as Error).message}`, "error");
+    // A formatter, so the message follows a later language change (raw browser errors stay as they are).
+    say(() => t("viewer_not_started", { error: errorText(error) }), "error");
   }
 });
 cropButton.addEventListener("click", async () => {
@@ -151,7 +183,7 @@ cropButton.addEventListener("click", async () => {
   previousCrop = crop;
   selection.hidden = true;
   preview.classList.add("selecting");
-  say("Drag from one corner of the video to the opposite corner. Escape cancels.");
+  say(msg("viewer_drag"));
 });
 // Escape leaves area selection and keeps the previous area (or the whole picture).
 document.addEventListener("keydown", (e) => {
@@ -163,16 +195,16 @@ document.addEventListener("keydown", (e) => {
   selection.hidden = true;
   enhanceLabel();
   preview.classList.remove("selecting");
-  say(crop ? "Selection cancelled. The previous area is kept." : "Selection cancelled. The whole picture is used.");
+  say(msg(crop ? "viewer_cancel_kept" : "viewer_cancel_whole"));
 });
 fullscreen.addEventListener("click", () => {
   void preview.requestFullscreen().catch((error) => {
-    status.textContent = (error as Error).message;
+    say((error as Error).message, "error");
   });
 });
 root.querySelector("#exit-fullscreen")!.addEventListener("click", () => {
   void document.exitFullscreen().catch((error) => {
-    status.textContent = (error as Error).message;
+    say((error as Error).message, "error");
   });
 });
 function position(event: PointerEvent) {
@@ -214,15 +246,11 @@ preview.addEventListener("pointerup", () => {
     crop = previousCrop;
     selection.hidden = true;
     enhanceLabel();
-    say(
-      previousCrop
-        ? "Area is too small, so the previous area is kept. Select a larger video area to change it."
-        : "Area is too small. Select a larger video area.",
-      "error",
-    );
+    say(msg(previousCrop ? "viewer_too_small_kept" : "viewer_too_small"), "error");
   } else {
     enhanceLabel();
-    say("Video area selected. Choose Enhance selected area.");
+    // Built when shown, so the quoted button name follows a language change too.
+    say(() => t("viewer_selected", { button: t("viewer_enhance_area") }));
     step(3);
     enhance.focus();
   }
@@ -241,11 +269,11 @@ async function enable() {
     {
       crop,
       // Keep the status line in step with the renderer (failures included), not just its first state.
-      onState: (d) => say(d.message, d.state === "unavailable" ? "error" : "info"),
+      onState: (d) => say(d, d.state === "unavailable" ? "error" : "info"),
     },
   );
   await renderer.start();
-  say(renderer.diagnostics.message, renderer.diagnostics.state === "unavailable" ? "error" : "info");
+  say(renderer.diagnostics, renderer.diagnostics.state === "unavailable" ? "error" : "info");
 }
 enhance.addEventListener("click", () => {
   void enable();
@@ -254,7 +282,7 @@ stopButton.addEventListener("click", stop);
 root.querySelector("#algorithm")!.addEventListener("change", (e) => {
   settings = {
     ...settings,
-    algorithm: (e.target as HTMLSelectElement).value as Settings["algorithm"],
+    ...expandPicture(settings, { algorithm: (e.target as HTMLSelectElement).value as Settings["algorithm"] }, levels),
   };
   void enable();
 });
@@ -270,7 +298,7 @@ async function validateSource() {
     if (!r?.ok) {
       stop();
       share.disabled = true;
-      say("Source website access was removed.", "error");
+      say(msg("viewer_access_removed"), "error");
     }
   } catch {
     stop();
@@ -279,7 +307,9 @@ async function validateSource() {
 }
 if (globalThis.chrome?.runtime?.id) {
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && changes.webscalyConfig) void validateSource();
+    if (area !== "local" || !changes.webscalyConfig) return;
+    void readConfiguration().then((c) => (levels = c.preferences.levels), () => {});
+    void validateSource();
   });
   chrome.permissions.onRemoved.addListener(() => {
     void validateSource();
@@ -288,22 +318,8 @@ if (globalThis.chrome?.runtime?.id) {
 
 if (globalThis.chrome?.runtime?.id && !(sourceTab > 0)) {
   share.disabled = true;
-  status.textContent =
-    "Open this player from the popup on an approved video tab.";
+  say(msg("viewer_open_from_popup"));
 }
-const hints: Record<string, string> = {
-  share:
-    "Share the playing video tab. Use this when direct frame access is blocked.",
-  crop: "Select the video area. Use it to exclude page borders and controls.",
-  enhance: "Enhance the selected area locally. Keep the original tab playing.",
-  fullscreen:
-    "Fullscreen enlarges this viewer. Use the source tab to control playback.",
-  stop: "Stop sharing ends capture immediately. Use it when finished.",
-  algorithm:
-    "Spatial is light, Anime4K restores animation, and FSRCNNX reconstructs fine detail.",
-};
-for (const [id, text] of Object.entries(hints)) {
-  const e = document.getElementById(id);
-  if (e) e.dataset.help = text;
-}
+relabel();
+subscribeLocale(relabel);
 attachHelp(root);

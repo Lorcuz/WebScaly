@@ -13,8 +13,10 @@ WebScaly is a Chrome extension that enhances accessible web video on websites yo
 - **Smart playback:** adaptive performance steps down when the graphics card falls behind instead of stuttering, already-sharp videos can be left untouched, battery saver applies while unplugged, and the popup suggests the engine that suits the content without switching by itself.
 - **Player tools:** optional compact controls, comparison slider, hold-to-show-original, snapshots and a performance HUD, all hidden until you turn them on.
 - **Shortcuts and status:** keyboard shortcuts for on/off, comparison, engine and pause, and a per-tab badge on the toolbar icon.
-- **Website access:** off by default. You allow each website yourself; an embedded player needs approval for its own website and for the page that hosts it.
+- **Setup and website access:** a short Setup page after installation. Website access is off by default: let Chrome ask for each website, or allow all websites once so turning WebScaly on is one click. Either way WebScaly runs only on websites you turn on; an embedded player needs its own website and the page that hosts it.
+- **Strong defaults:** the Quality level with strong sharpening, denoise and deband from the start; Fast, Balanced and Quality set all three for each engine, and Setup chooses where each engine starts.
 - **Compatibility player:** when direct access is restricted, share a source tab yourself and select its video area for local enhancement. Audio stays in that tab.
+- **Your language:** the interface follows Chrome's language: English, German, Spanish, French, Italian, Japanese, Korean, Portuguese (Brazil and Portugal), Romanian, Russian and Chinese (Simplified and Traditional). Settings → Behavior → Language picks another one; the change applies at once, including on the video.
 
 Processing follows decoded frames at their native cadence. WebScaly does not generate intermediate frames or increase the source frame rate.
 
@@ -46,7 +48,7 @@ All pictures below are WebScaly's own output, captured from a 360p or 540p strea
 
 ![Identical regions of the same frame, enlarged 2×: original on the left, Anime4K on the right](docs/media/detail-hero-crowd-1920.png)
 
-Both engines were set to Quality. Real-life frames come from the 360p encode of "4K Nature Cinematography" by Aliioss Film ([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)); animation frames come from the 540p encode of Hero, © 2018 Blender Foundation, Daniel Martínez Lara ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Frames are cropped, resized and enhanced, and no endorsement is implied. Enhancement changes the appearance of a stream; it does not recover the original master, and results depend on the source and your graphics hardware. [More comparisons and full credits](docs/media/README.md).
+Captured with WebScaly 0.6.0 at its default settings: each engine at its Quality level, with that level's sharpening, denoise and deband. Real-life frames come from the 360p encode of "4K Nature Cinematography" by Aliioss Film ([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)); animation frames come from the 540p encode of Hero, © 2018 Blender Foundation, Daniel Martínez Lara ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Frames are cropped, resized and enhanced, and no endorsement is implied. Enhancement changes the appearance of a stream; it does not recover the original master, and results depend on the source and your graphics hardware. [More comparisons and full credits](docs/media/README.md).
 
 ## Privacy
 
@@ -70,7 +72,7 @@ GitHub, email, Discord and PayPal are optional services you can choose to open; 
 | `activeTab` | Read the current website's address when you open WebScaly or press a shortcut, so the popup can offer **Allow on this website**. |
 | `scripting` | Run WebScaly's bundled enhancement script only on websites you approved. |
 | `storage` | Keep your settings, approvals and presets on your device. |
-| Optional `http://*/*`, `https://*/*` | Ask Chrome for access to one website at a time, only after you choose **Allow**. Nothing is granted at installation. |
+| Optional `http://*/*`, `https://*/*` | Ask Chrome for access to one website at a time after you choose **Allow**, or to all websites at once only if you choose **Allow on all websites** in Setup. Nothing is granted at installation. |
 
 WebScaly does not download or run remote code. Keyboard shortcuts use Chrome's `commands` key, which is not a permission.
 
@@ -80,11 +82,11 @@ WebScaly does not download or run remote code. Keyboard shortcuts use Chrome's `
 
 Use **Chrome 121 or newer**. Install the published extension from the [official WebScaly Chrome Web Store page](https://chromewebstore.google.com/detail/webscaly/hdcnniaagmhkocoeahemlpgjecgpchfa):
 
-1. Click **Add to Chrome** and confirm the installation.
-2. Open a video website, click WebScaly and choose **Allow on this website** → **Allow**.
-3. Choose an engine. If the video is embedded, approve its player website from the popup too. Press **Alt+Shift+E** to switch enhancement off and on.
+1. Click **Add to Chrome** and confirm the installation. Setup opens (version 0.6.0 and later): choose how Chrome handles website access and the quality each engine starts at.
+2. Open a video website, click WebScaly and choose **Allow on this website** → **Allow** (or **Turn on for this website** if you allowed all websites in Setup).
+3. Choose an engine. If the video is embedded, turn on its player website from the popup too. Press **Alt+Shift+E** to switch enhancement off and on.
 
-Chrome updates store installations automatically. Website access starts off; approve only the websites you want to enhance.
+Chrome updates store installations automatically. Website access starts off; WebScaly enhances only the websites you turn on. Settings → Setup opens Setup again.
 
 The approval completes even when Chrome closes the popup. The settings gear opens the full settings for your current video profile, including a live before/after preview. Technical options have short help on hover or keyboard focus; Escape dismisses it.
 

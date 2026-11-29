@@ -31,6 +31,7 @@ export default defineConfig({
       input: {
         popup: resolve("popup.html"),
         options: resolve("options.html"),
+        setup: resolve("setup.html"),
         controls: resolve("ui-frame.html"),
         lab: resolve("lab.html"),
         benchmark: resolve("benchmark.html"),
