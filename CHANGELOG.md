@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Code scanning
-- Captions drawn over the enhanced picture: when a cue has no browser conversion, the fallback that strips WebVTT markup now also removes any "<" or ">" left by an unclosed or nested tag (CodeQL `js/incomplete-multi-character-sanitization`). The text was already set only as plain text, never parsed as HTML, so this was not exploitable.
+- Captions drawn over the enhanced picture: when a cue has no browser conversion, the fallback that strips WebVTT markup now reads the text one character at a time, so no "<" or ">" survives an unclosed or nested tag (CodeQL `js/incomplete-multi-character-sanitization`). The text was already set only as plain text, never parsed as HTML, so this was not exploitable.
 
 ## 0.6.0 — 29 November 2026
 
