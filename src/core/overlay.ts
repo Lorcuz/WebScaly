@@ -6,6 +6,7 @@ import { adaptiveText } from "../shared/status-text";
 import type { Diagnostics } from "../shared/player-status";
 import interMedium from "@fontsource/inter/files/inter-latin-500-normal.woff2";
 import interSemibold from "@fontsource/inter/files/inter-latin-600-normal.woff2";
+import { cueText } from "./cue-text";
 export type { Diagnostics } from "../shared/player-status";
 
 const FONT = "WebScaly Inter";
@@ -536,10 +537,7 @@ export class PlayerOverlay {
           (track.kind === "captions" || track.kind === "subtitles")
         )
           for (const cue of Array.from(track.activeCues ?? [])) {
-            const c = cue as VTTCue,
-              text =
-                c.getCueAsHTML?.().textContent ??
-                String(c.text ?? "").replace(/<[^>]*>/g, "");
+            const text = cueText(cue as VTTCue);
             if (text.trim()) lines.push(text.trim());
           }
     const text = lines.join("\n");
