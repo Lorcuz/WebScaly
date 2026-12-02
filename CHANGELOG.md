@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Code scanning
+- Captions drawn over the enhanced picture: when a cue has no browser conversion, the fallback that strips WebVTT markup now also removes any "<" or ">" left by an unclosed or nested tag (CodeQL `js/incomplete-multi-character-sanitization`). The text was already set only as plain text, never parsed as HTML, so this was not exploitable.
+
 ## 0.6.0 — 29 November 2026
 
 A clearer first start, a much sharper picture by default and the interface in 13 languages. No new permissions: access to all websites is optional and is requested only if you choose it.
