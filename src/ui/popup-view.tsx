@@ -3,13 +3,17 @@ import {
   IconActivity,
   IconAdjustmentsHorizontal,
   IconCamera,
+  IconChevronDown,
   IconCpu,
   IconEye,
   IconLayoutColumns,
   IconPlayerPause,
   IconPlayerPlay,
   IconSettings,
+  IconRefresh,
   IconShieldCheck,
+  IconSparkles,
+  IconX,
 } from "@tabler/icons-react";
 import {
   BUILTIN_PRESETS,
@@ -17,7 +21,9 @@ import {
   expandPicture,
   hostLabel,
   hostPattern,
+  lowerQuality,
   pictureOf,
+  pairedPlayers,
   profileFor,
   siteOrigin,
   type Algorithm,
@@ -30,7 +36,6 @@ import { adaptiveText, statusText } from "../shared/status-text";
 import type { Diagnostics, PlayerStatus } from "../shared/player-status";
 import { useStore } from "./state";
 import {
-  Disclosure,
   Feedback,
   Segmented,
   Shortcut,
@@ -70,6 +75,8 @@ export function lightOf(status: PlayerStatus | null | undefined, paused: boolean
 const ms = (v: number) => (v < 10 ? formatNumber(v, 1) : formatNumber(Math.round(v), 0));
 const matches = (settings: Settings, picture: Partial<Settings>) =>
   PICTURE_KEYS.every((k) => picture[k] === undefined || picture[k] === settings[k]);
+/** The one-click presets of the popup; the others stay in Settings → Presets. */
+export const POPUP_PRESETS = ["anime", "live", "stream"] as const;
 function firstSentence(text: string) {
   const sentence = text.split(/(?<=\.)\s/)[0];
   return sentence.length > 150 ? sentence.slice(0, 147) + "…" : sentence;
@@ -83,6 +90,7 @@ export function Popup() {
   const all = store.allSites === true;
   const [keys, setKeys] = useState<Record<string, string>>({});
   const [confirming, setConfirming] = useState(false);
+  const [tuning, setTuning] = useState(false);
   useEffect(() => {
     void shortcuts().then(setKeys);
   }, []);
@@ -113,16 +121,47 @@ export function Popup() {
   const target = selected?.origin;
   const renderer: Diagnostics | undefined =
     status?.renderers.find((r) => r.state === "active") ?? status?.renderers[0];
-  const embeds = status?.embeds.filter((e) => !e.approved).slice(0, 2) ?? [];
+  // Players remembered for this page from an earlier two-step approval show their step before the page's
+  // frames are discovered, but only while their access is missing (checked live against Chrome's grants).
+  const remembered = current && checked
+    ? pairedPlayers(config.pairs, current.origin).filter((player) => {
+        const profile = profileFor(player + "/", config);
+        return !profile || !grants?.has(hostPattern(profile));
+      })
+    : [];
+  const embeds = [
+    ...new Set([...(status?.embeds.filter((e) => !e.approved).map((e) => e.origin) ?? []), ...remembered]),
+  ].slice(0, 2);
+  // The live status card is left out when the page itself plays nothing and the video is in a player that
+  // still needs access: the step card explains that state, and its full explanation then fits the popup.
+  const stageShown = allowed && !paused && !(embeds.length > 0 && !renderer && !status?.videos && settings.enabled);
   const editable = allowed && !!target;
   const set = (patch: Partial<Settings>, delay = 0) => store.patch(target, patch, delay);
-  const hint = renderer?.state === "active" ? renderer.hint : "";
-  const suggestion: { engine: Algorithm; text: Key } | null =
-    hint === "animation" && settings.algorithm !== "anime4k"
-      ? { engine: "anime4k", text: "popup_suggest_animation" }
-      : hint === "live" && settings.algorithm === "anime4k"
-        ? { engine: "fsrcnnx", text: "popup_suggest_live" }
-        : null;
+  const levels = config.preferences.levels;
+  // Every picture change goes through expandPicture, so each engine keeps its own values.
+  const choose = (patch: Partial<Settings>) => set(expandPicture(settings, patch, levels));
+  // The enhancing player of the profile shown here (an embedded player runs another website's profile).
+  // Frames answer in any order, so every active player is searched, not only the first one.
+  const running = status?.renderers.find(
+    (r) => r.state === "active" && (!r.origin || profileFor(r.origin, config)?.origin === selected?.origin),
+  );
+  // Battery saver runs a lighter level than the one saved: the selector shows the level that actually runs.
+  const quality = (running?.adaptiveSteps?.length ? running.picture?.quality : undefined) ?? settings.quality;
+  // A sustained slowdown is offered, never applied; "Don't show again" turns the offer off everywhere. The
+  // next step is lighter than what runs: under battery saver (Fast, at most 1080p) that is a lower size limit,
+  // and the saved quality is left alone.
+  const runs =
+    running?.adaptiveSteps?.length && running.picture
+      ? { ...settings, quality: running.picture.quality, maxHeight: running.picture.maxHeight }
+      : settings;
+  const lighter = lowerQuality(runs);
+  const slowdown = editable && !!running?.slowdown && config.preferences.slowdownPrompt && !!lighter;
+  // One banner at a time keeps the popup within Chrome's 600 px: a slowdown comes before an engine suggestion.
+  // Hidden at once after "Switch", before the next status report clears it.
+  const recommend = editable && !slowdown && running?.recommend !== settings.algorithm ? running?.recommend : undefined;
+  // Allowed, on and not paused, yet no player is attached: a reload lets WebScaly find a video that was
+  // already playing (an embedded player that still needs access is explained by its own card instead).
+  const reloadable = editable && settings.enabled && !paused && !!status && !status.renderers.length;
   const openSettings = () => {
     const query = new URLSearchParams();
     if (tab.id !== undefined) query.set("tab", String(tab.id));
@@ -242,11 +281,34 @@ export function Popup() {
         )}
       </section>
 
-      {allowed && !paused && (
+      {checked && current && embeds.length > 0 && (
+        <EmbedSteps
+          host={host}
+          pageAllowed={allowed}
+          // With the live status shown as well, one player at a time keeps the popup within Chrome's 600 px;
+          // the next one appears once the first is allowed.
+          embeds={embeds.slice(0, stageShown ? 1 : 2)}
+          // A slowdown offer or an engine suggestion needs the room: the page's own step, already done (the access
+          // row above says so), is left out.
+          pageStep={!(stageShown && allowed && (slowdown || !!recommend))}
+          all={all}
+          explain={!stageShown}
+          busy={busy || !isExtension}
+          // Called straight from the click: Chrome's permission prompt needs the user's gesture.
+          allowPage={() => void store.approve(current.origin, current.subdomains, current.settings)}
+          allowPlayer={(origin) => void store.approve(origin, false, settings, current.origin)}
+        />
+      )}
+
+      {stageShown && (
         <Stage
           status={status}
           renderer={renderer}
           enabled={settings.enabled}
+          slowdown={slowdown}
+          lower={() => lighter && set(lighter)}
+          never={() => void store.preferences({ slowdownPrompt: false })}
+          reload={reloadable && tab.id !== undefined ? () => void chrome.tabs.reload(tab.id!) : undefined}
           openViewer={() =>
             void chrome.tabs.create({
               url: chrome.runtime.getURL(`viewer.html?source=${tab.id}`),
@@ -254,21 +316,6 @@ export function Popup() {
           }
         />
       )}
-
-      {allowed &&
-        embeds.map((e) => (
-          <div className="embed" key={e.origin}>
-            <span>{rich(all ? "popup_embed_all" : "popup_embed", { host: <strong>{hostLabel(e.origin)}</strong> })}</span>
-            <button
-              className="btn small"
-              aria-label={t(all ? "popup_embed_turn_on_label" : "popup_embed_allow_label", { host: hostLabel(e.origin) })}
-              disabled={busy}
-              onClick={() => void store.approve(e.origin, false, settings)}
-            >
-              {all ? t("popup_embed_turn_on") : t("popup_embed_allow")}
-            </button>
-          </div>
-        ))}
 
       {!allowed && checked && (
         <ul className="explain" aria-label={t("popup_explain_region")}>
@@ -287,6 +334,26 @@ export function Popup() {
         </ul>
       )}
       {allowed && (<>
+      {recommend && (
+        <div className="recommend" role="status" aria-label={t("popup_recommend_region")}>
+          <IconSparkles size={16} stroke={1.8} aria-hidden="true" />
+          <span>
+            {rich(running?.hint === "live" ? "popup_recommend_live" : "popup_recommend_animation", {
+              engine: <strong>{engineName(recommend)}</strong>,
+            })}
+          </span>
+          <button className="btn small primary" onClick={() => choose({ algorithm: recommend })}>
+            {t("popup_recommend_switch")}
+          </button>
+          <button
+            className="iconbtn small"
+            aria-label={t("popup_recommend_dismiss")}
+            onClick={() => void tabAction(tab.id, "dismiss-suggestion").then(() => store.refreshStatus())}
+          >
+            <IconX size={14} stroke={2} aria-hidden="true" />
+          </button>
+        </div>
+      )}
       <section className="picture" aria-label={t("popup_picture_region")}>
         <span className="label">{t("popup_engine")}</span>
         <Segmented
@@ -295,97 +362,104 @@ export function Popup() {
           options={engineOptions()}
           disabled={!editable}
           help={t("help_engines")}
-          onChange={(algorithm) => set(expandPicture(settings, { algorithm }, config.preferences.levels))}
+          onChange={(algorithm) => choose({ algorithm })}
         />
         <span className="label">{t("popup_quality")}</span>
         <Segmented
           label={t("popup_quality")}
-          value={settings.quality}
+          value={quality}
           options={qualityOptions()}
           disabled={!editable}
           help={t("popup_quality_help")}
-          onChange={(quality) => set(expandPicture(settings, { quality }))}
+          onChange={(quality) => choose({ quality })}
         />
         {selected && current && selected.origin !== current.origin && (
           <span className="player-note">{t("popup_player_settings", { host: hostLabel(selected.origin) })}</span>
         )}
       </section>
-      {suggestion && editable && (
-        <div className="suggestion">
-          <span>{rich(suggestion.text, { engine: <strong>{engineName(suggestion.engine)}</strong> })}</span>
-          <button
-            className="btn small"
-            onClick={() => set(expandPicture(settings, { algorithm: suggestion.engine }, config.preferences.levels))}
-          >
-            {t("popup_use_engine", { engine: engineName(suggestion.engine) })}
-          </button>
+
+      <div className="preset-row" role="group" aria-label={t("popup_presets")}>
+        {POPUP_PRESETS.map((id) => {
+          const preset = BUILTIN_PRESETS.find((p) => p.id === id)!;
+          return (
+            <button
+              key={id}
+              aria-pressed={matches(settings, preset.picture)}
+              disabled={!editable}
+              data-help={t(`preset_${id}_desc` as Key)}
+              onClick={() => choose(preset.picture)}
+            >
+              {t(`popup_pill_${id}` as Key)}
+            </button>
+          );
+        })}
+        {/* "Custom" is highlighted after a manual change (no one-click preset matches) and opens fine-tuning. */}
+        <button
+          className="tune"
+          data-current={!POPUP_PRESETS.some((id) => matches(settings, BUILTIN_PRESETS.find((p) => p.id === id)!.picture))}
+          aria-expanded={tuning}
+          aria-controls="fine-tune"
+          data-help={t("popup_fine_tune_help")}
+          onClick={() => setTuning(!tuning)}
+        >
+          <span>{t("popup_pill_custom")}</span>
+          <IconChevronDown size={14} stroke={1.8} aria-hidden="true" />
+        </button>
+      </div>
+      {tuning && (
+        <div id="fine-tune" className="fine-tune" role="group" aria-label={t("popup_fine_tune")}>
+          {config.presets.length > 0 && (
+            <div className="chips" role="group" aria-label={t("popup_presets")}>
+              {config.presets.slice(0, 3).map((p) => (
+                <button
+                  key={p.name}
+                  className="chip"
+                  aria-pressed={matches(settings, pictureOf(p.settings))}
+                  disabled={!editable}
+                  onClick={() => choose(pictureOf(p.settings))}
+                >
+                  {p.name}
+                </button>
+              ))}
+            </div>
+          )}
+          <Slider
+            label={t("picture_sharpening")}
+            value={settings.strength}
+            disabled={!editable}
+            onChange={(strength) => set({ strength }, 150)}
+          />
+          <Slider
+            label={t("picture_denoise")}
+            value={settings.denoise}
+            disabled={!editable}
+            onChange={(denoise) => set({ denoise }, 150)}
+          />
+          <Slider
+            label={t("picture_deband")}
+            value={settings.deband}
+            disabled={!editable}
+            help={t("popup_deband_help")}
+            onChange={(deband) => set({ deband }, 150)}
+          />
+          <Slider
+            label={t("picture_deblock")}
+            value={settings.deblock}
+            disabled={!editable}
+            help={t("popup_deblock_help")}
+            onChange={(deblock) => set({ deblock }, 150)}
+          />
+          <Slider
+            label={t("picture_vibrance")}
+            value={settings.vibrance}
+            min={-1}
+            max={1}
+            disabled={!editable}
+            format={(v) => `${v > 0 ? "+" : ""}${Math.round(v * 100)}`}
+            onChange={(vibrance) => set({ vibrance }, 150)}
+          />
         </div>
       )}
-
-      <Disclosure
-        summary={t("popup_fine_tune")}
-        value={
-          [...BUILTIN_PRESETS.map((p) => ({ name: t(`preset_${p.id}_name` as Key), picture: p.picture as Partial<Settings> })), ...config.presets.map((p) => ({ name: p.name, picture: pictureOf(p.settings) }))].find((p) => matches(settings, p.picture))?.name ??
-          t("popup_fine_tune_summary", { sharpen: Math.round(settings.strength * 100), deband: Math.round(settings.deband * 100) })
-        }
-      >
-        <div className="block" role="group" aria-label={t("popup_presets")}>
-          <span className="label">{t("popup_presets")}</span>
-          <div className="chips">
-            {BUILTIN_PRESETS.map((p) => (
-              <button
-                key={p.id}
-                className="chip"
-                aria-pressed={matches(settings, p.picture)}
-                disabled={!editable}
-                data-help={t(`preset_${p.id}_desc` as Key)}
-                onClick={() => set(p.picture)}
-              >
-                {t(`preset_${p.id}_name` as Key)}
-              </button>
-            ))}
-            {config.presets.slice(0, 3).map((p) => (
-              <button
-                key={p.name}
-                className="chip"
-                aria-pressed={matches(settings, pictureOf(p.settings))}
-                disabled={!editable}
-                onClick={() => set(pictureOf(p.settings))}
-              >
-                {p.name}
-              </button>
-            ))}
-          </div>
-        </div>
-        <Slider
-          label={t("picture_sharpening")}
-          value={settings.strength}
-          disabled={!editable}
-          onChange={(strength) => set({ strength }, 150)}
-        />
-        <Slider
-          label={t("picture_denoise")}
-          value={settings.denoise}
-          disabled={!editable}
-          onChange={(denoise) => set({ denoise }, 150)}
-        />
-        <Slider
-          label={t("picture_deband")}
-          value={settings.deband}
-          disabled={!editable}
-          help={t("popup_deband_help")}
-          onChange={(deband) => set({ deband }, 150)}
-        />
-        <Slider
-          label={t("picture_vibrance")}
-          value={settings.vibrance}
-          min={-1}
-          max={1}
-          disabled={!editable}
-          format={(v) => `${v > 0 ? "+" : ""}${Math.round(v * 100)}`}
-          onChange={(vibrance) => set({ vibrance }, 150)}
-        />
-      </Disclosure>
 
       <section className="tools" aria-label={t("popup_tools_region")}>
         <div className="toggles" role="group" aria-label={t("popup_toggles_region")}>
@@ -479,15 +553,117 @@ function Header({ light, children }: { light: Light; children?: React.ReactNode 
   );
 }
 
+/**
+ * A player embedded from another website needs its own access: Chrome approves each website separately.
+ * The card lists both websites in order, with what each still needs, so the second prompt is expected.
+ */
+function EmbedSteps({
+  host,
+  pageAllowed,
+  embeds,
+  pageStep,
+  all,
+  explain,
+  busy,
+  allowPage,
+  allowPlayer,
+}: {
+  host: string;
+  pageAllowed: boolean;
+  embeds: string[];
+  /** Show step 1 (this page); left out once it is done and the popup needs the room. */
+  pageStep: boolean;
+  all: boolean;
+  /** Show why as a paragraph; when the popup is full (live status shown), it is the title's tooltip instead. */
+  explain: boolean;
+  busy: boolean;
+  allowPage: () => void;
+  allowPlayer: (origin: string) => void;
+}) {
+  const why = t(all ? "popup_embed_steps_why_all" : "popup_embed_steps_why");
+  return (
+    <section className="embed-steps" aria-labelledby="embed-steps-title">
+      {explain ? (
+        <>
+          <h2 id="embed-steps-title">{t("popup_embed_steps_title")}</h2>
+          <p>{why}</p>
+        </>
+      ) : (
+        // Same explanation on hover and keyboard focus, described to screen readers.
+        <h2 id="embed-steps-title" className="hint-text" tabIndex={0} data-help={why}>
+          {t("popup_embed_steps_title")}
+        </h2>
+      )}
+      <ol aria-label={t("popup_embed_steps_region")}>
+        {pageStep && (
+        <li data-done={pageAllowed}>
+          <span className="step-n" aria-hidden="true">1</span>
+          <span className="step-site">
+            <strong title={host}>{host}</strong>
+            <small>{t("popup_embed_step_page")}</small>
+          </span>
+          {pageAllowed ? (
+            <span className="pill ok">{all ? t("popup_turned_on") : t("popup_allowed")}</span>
+          ) : (
+            <button
+              className="btn small"
+              aria-label={t(all ? "popup_embed_turn_on_label" : "popup_embed_allow_label", { host })}
+              disabled={busy}
+              onClick={allowPage}
+            >
+              {all ? t("popup_embed_turn_on") : t("popup_embed_allow")}
+            </button>
+          )}
+        </li>
+        )}
+        {embeds.map((origin, i) => {
+          const name = hostLabel(origin);
+          return (
+            <li key={origin} data-done={false}>
+              <span className="step-n" aria-hidden="true">{i + 2}</span>
+              <span className="step-site">
+                <strong title={name}>{name}</strong>
+                <small>
+                  <span>{t("popup_embed_step_player")}</span>
+                  <span className="step-status">{t(all ? "popup_embed_not_on" : "popup_embed_needs")}</span>
+                </small>
+              </span>
+              <button
+                className="btn small primary"
+                aria-label={t(all ? "popup_embed_turn_on_label" : "popup_embed_allow_label", { host: name })}
+                // The player's website is approved after the page, in this order.
+                disabled={busy || !pageAllowed}
+                onClick={() => allowPlayer(origin)}
+              >
+                {all ? t("popup_embed_turn_on") : t("popup_embed_allow")}
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}
+
 function Stage({
   status,
   renderer,
   enabled,
+  slowdown,
+  lower,
+  never,
+  reload,
   openViewer,
 }: {
   status: PlayerStatus | null | undefined;
   renderer?: Diagnostics;
   enabled: boolean;
+  /** Offer "Lower quality" / "Don't show again" (a sustained slowdown on the profile shown). */
+  slowdown: boolean;
+  lower: () => void;
+  never: () => void;
+  /** Present when no player is attached: reloading the page lets WebScaly find a video already playing. */
+  reload?: () => void;
   openViewer: () => void;
 }) {
   if (status === undefined)
@@ -502,10 +678,18 @@ function Stage({
     return (
       <section className="stage" aria-label={t("popup_live_region")}>
         <div className="stat">
-          <span className="label engine">
-            {renderer.backend} · {engine}
-            {renderer.quality ? ` ${qualityName(renderer.quality)}` : ""}
-          </span>
+          {slowdown ? (
+            // The slowdown takes the engine line (the selectors below show the engine), so the offer adds only
+            // its buttons and the popup stays within Chrome's 600 px.
+            <span className="label note" id="slowdown-text">
+              {t("popup_slowdown_text")}
+            </span>
+          ) : (
+            <span className="label engine">
+              {renderer.backend} · {engine}
+              {renderer.quality ? ` ${qualityName(renderer.quality)}` : ""}
+            </span>
+          )}
         </div>
         <div className="stat">
           <span className="big">{renderer.resolution}</span>
@@ -535,7 +719,19 @@ function Stage({
         >
           <i className={share > 85 ? "hot" : ""} style={{ width: `${share}%` }} />
         </div>
-        {renderer.adaptive && <p className="note">{adaptiveText(renderer)}</p>}
+        {slowdown ? (
+          // In place of the battery note, so the card grows as little as possible.
+          <div className="slowdown" role="group" aria-label={t("popup_slowdown_region")} aria-describedby="slowdown-text">
+            <button className="btn small primary" onClick={lower}>
+              {t("popup_slowdown_lower")}
+            </button>
+            <button className="btn quiet small" onClick={never}>
+              {t("popup_slowdown_never")}
+            </button>
+          </div>
+        ) : (
+          renderer.adaptive && <p className="note">{adaptiveText(renderer)}</p>
+        )}
       </section>
     );
   }
@@ -543,11 +739,11 @@ function Stage({
     // Each reason gets its own explanation; the compatibility player only helps with cross-origin frames.
     const [title, text] =
       renderer.reason === "protected"
-        ? [t("popup_protected_title"), t("popup_protected_text")]
+        ? [t("popup_protected_title"), t("popup_protected_note")]
         : renderer.reason === "graphics"
           ? [t("popup_graphics_title"), firstSentence(statusText(renderer))]
           : renderer.reason === "cross-origin"
-            ? [t("popup_cross_origin_title"), t("popup_cross_origin_text")]
+            ? [t("popup_cross_origin_title"), t("popup_cross_origin_note")]
             : [t("popup_stopped_title"), `${firstSentence(statusText(renderer))} ${t("popup_retry_hint")}`];
     return (
       <section
@@ -556,6 +752,7 @@ function Stage({
       >
         <span className="label">{title}</span>
         <p>{text}</p>
+        {/* Only cross-origin frames can be helped by sharing the tab; protected (DRM) video never is. */}
         {renderer.reason === "cross-origin" && (
           <div>
             <button className="btn small" onClick={openViewer}>
@@ -575,11 +772,25 @@ function Stage({
           ? [t("popup_preparing_title"), statusText(renderer)]
           : status?.videos
             ? [t("popup_starting_title"), t("popup_starting_text")]
-            : [t("popup_no_video_title"), t("popup_no_video_text")];
+            : status?.previews
+              ? [t("popup_preview_title"), t("popup_preview_text")]
+              : [t("popup_no_video_title"), t("popup_no_player_text")];
+  // Only when the page shows no video at all: not for previews alone (a reload would not help) and not while a
+  // found player is starting.
+  const offerReload = !!reload && enabled && !renderer && !status?.videos && !status?.previews;
   return (
     <section className="stage dark" aria-label={t("popup_status_region")}>
       <span className="label">{title}</span>
       <p>{text}</p>
+      {offerReload && (
+        <div className="reload">
+          <p>{t("popup_reload_hint")}</p>
+          <button className="btn small" onClick={reload}>
+            <IconRefresh size={14} stroke={1.9} aria-hidden="true" />
+            {t("popup_reload")}
+          </button>
+        </div>
+      )}
     </section>
   );
 }

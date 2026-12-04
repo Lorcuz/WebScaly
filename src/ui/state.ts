@@ -40,7 +40,7 @@ export interface Store {
   reportError: (text: string) => void;
   patch: (target: Target, patch: Partial<Settings>, delay?: number) => void;
   run: (task: () => Promise<Configuration | void>, success?: string) => Promise<boolean>;
-  approve: (url: string, subdomains: boolean, settings?: Settings) => Promise<boolean>;
+  approve: (url: string, subdomains: boolean, settings?: Settings, pairWith?: string) => Promise<boolean>;
   preferences: (patch: Partial<Preferences>) => Promise<boolean>;
   refreshStatus: () => void;
 }
@@ -261,9 +261,9 @@ export function useStore(poll: number): Store {
     [reportError, settle],
   );
   const approve = useCallback(
-    (url: string, subdomains: boolean, settings?: Settings) =>
+    (url: string, subdomains: boolean, settings?: Settings, pairWith?: string) =>
       run(() =>
-        approveSite(url, subdomains, settings ?? configRef.current!.defaults),
+        approveSite(url, subdomains, settings ?? configRef.current!.defaults, pairWith),
       ),
     [run],
   );

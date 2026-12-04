@@ -3,6 +3,7 @@ import {
   EMPTY,
   normalizePreferences,
   normalizeSettings,
+  prunePairs,
   siteOrigin,
   type Configuration,
   type SiteProfile,
@@ -72,6 +73,7 @@ export function normalizeConfiguration(input: unknown): Configuration {
     defaults: migrate(value.defaults),
     sites,
     presets,
+    pairs: prunePairs(value.pairs, sites),
     preferences: normalizePreferences(value.preferences),
   };
 }
@@ -106,5 +108,7 @@ export function mergeConfiguration(
     defaults: takeDefaults ? incoming.defaults : current.defaults,
     sites,
     presets,
+    // Remembered page/player pairs stay on this device; a file never adds any.
+    pairs: current.pairs,
   });
 }

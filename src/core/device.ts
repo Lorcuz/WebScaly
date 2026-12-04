@@ -1,3 +1,5 @@
+import { forgetPipelines } from "./pipeline-cache";
+
 export interface DeviceContext {
   device: GPUDevice;
   adapter: GPUAdapter;
@@ -23,7 +25,11 @@ export function holdDevice(): () => void {
       if (holders > 0 || !pending) return;
       const current = pending;
       pending = undefined;
-      void current.then(({ device }) => device.destroy(), () => {});
+      void current.then(({ device }) => {
+        // Compiled pipelines go with the device (they are never valid on a later one).
+        forgetPipelines(device);
+        device.destroy();
+      }, () => {});
     }, RELEASE_AFTER_MS);
   };
 }
@@ -60,6 +66,7 @@ export function gpuDevice(): Promise<DeviceContext> {
     });
     // Only forget this device; a newer one may already be cached after a release.
     void device.lost.then(() => {
+      forgetPipelines(device);
       if (pending === request) pending = undefined;
     });
     return { device, adapter };

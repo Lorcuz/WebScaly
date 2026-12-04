@@ -13,6 +13,8 @@ export interface Settings {
   strength: number;
   denoise: number;
   deband: number;
+  /** Edge-aware cleanup of compression blocks and ringing before upscaling (0 = off). */
+  deblock: number;
   vibrance: number;
   contrast: number;
   brightness: number;
@@ -22,9 +24,18 @@ export interface Settings {
   comparison: boolean;
   split: number;
   controls: boolean;
+  /**
+   * Each other engine's own quality and detail values on this profile, restored when that engine is chosen
+   * again (added in 0.7; absent in older files). The engine in use keeps its values in the fields above.
+   */
+  engines?: EngineMemory;
 }
+/** Picture values that belong to one engine: switching engines keeps each engine's own. */
+export const ENGINE_KEYS = ["quality", "strength", "denoise", "deband", "deblock"] as const;
+export type EngineTuning = Pick<Settings, (typeof ENGINE_KEYS)[number]>;
+export type EngineMemory = Partial<Record<Algorithm, EngineTuning>>;
 /** Interface languages. "default" follows Chrome's own display language. */
-export const LOCALES = ["en", "de", "es", "fr", "it", "ja", "ko", "pt-BR", "pt-PT", "ro", "ru", "zh-CN", "zh-TW"] as const;
+export const LOCALES = ["en", "de", "es", "fr", "it", "ja", "ko", "pl", "pt-BR", "pt-PT", "ro", "ru", "tr", "zh-CN", "zh-TW"] as const;
 export type Locale = (typeof LOCALES)[number];
 export type Language = "default" | Locale;
 export const LANGUAGES: readonly Language[] = ["default", ...LOCALES];
@@ -36,6 +47,8 @@ export interface Preferences {
   paused: boolean;
   batterySaver: boolean;
   welcomed: boolean;
+  /** Offer "Lower quality" when playback genuinely falls behind; "Don't show again" turns it off. */
+  slowdownPrompt: boolean;
 }
 export interface SiteProfile {
   origin: string;
@@ -46,11 +59,21 @@ export interface Preset {
   name: string;
   settings: Settings;
 }
+/**
+ * A page and the embedded player's website, both approved from the popup's two-step card. Remembered so the
+ * card can show the player's step on a later visit before the page's frames are discovered.
+ */
+export interface OriginPair {
+  page: string;
+  player: string;
+}
 export interface Configuration {
   version: 2;
   defaults: Settings;
   sites: SiteProfile[];
   presets: Preset[];
+  /** Optional in stored and imported files (added in 0.7); normalized to a list. */
+  pairs: OriginPair[];
   preferences: Preferences;
 }
 export const ALGORITHMS: readonly Algorithm[] = ["spatial", "anime4k", "fsrcnnx"];
@@ -100,19 +123,55 @@ export const LEVELS: EngineLevels = { spatial: "quality", anime4k: "quality", fs
 export function tuned(algorithm: Algorithm, quality: Quality): Pick<Settings, "algorithm" | "quality"> & Tuning {
   return { algorithm, quality, ...TUNING[algorithm][quality] };
 }
+/** The engine-specific values of the engine in use. */
+export function engineTuning(s: EngineTuning): EngineTuning {
+  return { quality: s.quality, strength: s.strength, denoise: s.denoise, deband: s.deband, deblock: s.deblock };
+}
+/** An engine's own defaults: its default level (Setup) with that level's detail settings, Deblock off. */
+export function engineDefaults(algorithm: Algorithm, levels: EngineLevels = LEVELS): EngineTuning {
+  return engineTuning({ ...tuned(algorithm, levels[algorithm] ?? "quality"), deblock: 0 });
+}
 /**
- * Choosing an engine applies its default level (Setup); choosing a quality level applies that level's
- * detail settings. A patch that already sets detail values (a preset, an import) is kept as it is.
+ * Choosing an engine brings back that engine's own values from the last time it was used on this profile (or
+ * its defaults, see engineDefaults) and remembers the values of the engine being left. Choosing a quality level
+ * applies that level's detail settings. A patch that already sets detail values (a preset, an import) is kept
+ * as it is, and still remembers the engine it replaces.
  */
 export function expandPicture(current: Settings, patch: Partial<Settings>, levels: EngineLevels = LEVELS): Partial<Settings> {
-  if (patch.strength !== undefined || patch.denoise !== undefined || patch.deband !== undefined) return patch;
   const algorithm = patch.algorithm ?? current.algorithm;
-  if (patch.algorithm !== undefined && patch.algorithm !== current.algorithm)
-    return { ...patch, ...tuned(algorithm, patch.quality ?? levels[algorithm] ?? "quality") };
+  const switching = patch.algorithm !== undefined && patch.algorithm !== current.algorithm;
+  // The engine being left keeps its values; the engine chosen is in use, so its memory entry is dropped.
+  const engines = (): EngineMemory => {
+    const memory: EngineMemory = { ...current.engines, [current.algorithm]: engineTuning(current) };
+    delete memory[algorithm];
+    return memory;
+  };
+  if (patch.strength !== undefined || patch.denoise !== undefined || patch.deband !== undefined || patch.deblock !== undefined)
+    return switching ? { ...patch, engines: engines() } : patch;
+  if (switching) {
+    const own = current.engines?.[algorithm] ?? engineDefaults(algorithm, levels);
+    return {
+      ...patch,
+      ...own,
+      // A level chosen together with the engine (the viewer, a command) wins over the remembered one.
+      ...(patch.quality !== undefined && patch.quality !== own.quality ? tuned(algorithm, patch.quality) : {}),
+      engines: engines(),
+    };
+  }
   if (patch.quality !== undefined && patch.quality !== current.quality)
     return { ...patch, ...tuned(algorithm, patch.quality) };
   return patch;
 }
+/**
+ * "Lower quality" after a slowdown: the next lighter quality level (with its detail settings), then the next
+ * lower size limit. Null when nothing lighter is left (Fast at 360p).
+ */
+export function lowerQuality(s: Settings): Partial<Settings> | null {
+  if (s.quality !== "fast") return expandPicture(s, { quality: s.quality === "quality" ? "balanced" : "fast" });
+  const height = HEIGHT_STEPS.find((h) => h < s.maxHeight);
+  return height ? { maxHeight: height } : null;
+}
+const HEIGHT_STEPS = [1440, 1080, 720, 480, 360];
 /** The picture settings shipped before 0.6.0; profiles still at exactly these get the new defaults. */
 export const LEGACY_PICTURE = { quality: "balanced", strength: 0.35, denoise: 0.12, deband: 0 } as const;
 export function upgradePicture(settings: Settings, levels: EngineLevels = LEVELS): Settings {
@@ -128,6 +187,8 @@ export const DEFAULTS: Settings = {
   scale: "auto",
   maxHeight: 1080,
   ...TUNING.spatial.quality,
+  // Off by default: output stays identical to earlier versions until a user or preset turns it on.
+  deblock: 0,
   vibrance: 0,
   contrast: 0,
   brightness: 0,
@@ -144,14 +205,49 @@ export const PREFERENCES: Preferences = {
   paused: false,
   batterySaver: false,
   welcomed: false,
+  slowdownPrompt: true,
 };
 export const EMPTY: Configuration = {
   version: 2,
   defaults: DEFAULTS,
   sites: [],
   presets: [],
+  pairs: [],
   preferences: PREFERENCES,
 };
+/** At most this many remembered pairs are kept (the newest). */
+export const MAX_PAIRS = 100;
+/**
+ * Remembered page/player pairs that are still valid: both origins well-formed and different, each covered by
+ * a website profile (a removed or replaced website takes its pairs with it), no duplicates, newest last.
+ */
+export function prunePairs(input: unknown, sites: SiteProfile[]): OriginPair[] {
+  const pairs: OriginPair[] = [];
+  for (const raw of Array.isArray(input) ? input : []) {
+    const pair = raw as Partial<OriginPair> | null;
+    if (!pair || typeof pair.page !== "string" || typeof pair.player !== "string") continue;
+    let page: string, player: string;
+    try {
+      page = siteOrigin(pair.page);
+      player = siteOrigin(pair.player);
+    } catch {
+      continue;
+    }
+    if (page === player || !profileFor(page, { sites }) || !profileFor(player, { sites })) continue;
+    const at = pairs.findIndex((p) => p.page === page && p.player === player);
+    if (at >= 0) pairs.splice(at, 1);
+    pairs.push({ page, player });
+  }
+  return pairs.slice(-MAX_PAIRS);
+}
+/** Adds (or refreshes) a pair; pruning against the website profiles happens on normalization. */
+export function rememberPair(pairs: readonly OriginPair[], page: string, player: string): OriginPair[] {
+  return [...pairs.filter((p) => !(p.page === page && p.player === player)), { page, player }];
+}
+/** Players remembered for a page. */
+export function pairedPlayers(pairs: readonly OriginPair[] | undefined, page: string): string[] {
+  return (pairs ?? []).filter((p) => p.page === page).map((p) => p.player);
+}
 /** Picture keys describe how video looks; presets never change player tools or activation. */
 export const PICTURE_KEYS = [
   "algorithm",
@@ -161,6 +257,7 @@ export const PICTURE_KEYS = [
   "strength",
   "denoise",
   "deband",
+  "deblock",
   "vibrance",
   "contrast",
   "brightness",
@@ -185,6 +282,7 @@ export const BUILTIN_PRESETS: readonly {
     description: "Clean line art and flat colour; smooths banding.",
     picture: {
       ...tuned("anime4k", "quality"),
+      deblock: 0,
       scale: "auto",
       maxHeight: 1440,
       vibrance: 0.1,
@@ -198,8 +296,29 @@ export const BUILTIN_PRESETS: readonly {
     description: "Learned detail for film and camera footage.",
     picture: {
       ...tuned("fsrcnnx", "quality"),
+      deblock: 0,
       scale: "auto",
       maxHeight: 1440,
+      vibrance: 0,
+      contrast: 0,
+      brightness: 0,
+    },
+  },
+  {
+    id: "stream",
+    name: "Compressed stream",
+    description: "Cleans blocks, ringing and banding from low-bitrate streams; sharpens gently.",
+    // Deblocking and denoise run before the network, so FSRCNNX learns from cleaner input; sharpening stays
+    // below the Quality level so cleaned flat areas are not roughened again.
+    picture: {
+      algorithm: "fsrcnnx",
+      quality: "balanced",
+      scale: "auto",
+      maxHeight: 1080,
+      strength: 0.35,
+      denoise: 0.35,
+      deband: 0.45,
+      deblock: 0.6,
       vibrance: 0,
       contrast: 0,
       brightness: 0,
@@ -217,6 +336,7 @@ export const BUILTIN_PRESETS: readonly {
       strength: 0.55,
       denoise: 0.4,
       deband: 0.4,
+      deblock: 0.35,
       vibrance: 0.05,
       contrast: 0.05,
       brightness: 0,
@@ -228,6 +348,7 @@ export const BUILTIN_PRESETS: readonly {
     description: "Light spatial detail with a 1080p limit.",
     picture: {
       ...tuned("spatial", "fast"),
+      deblock: 0,
       scale: "auto",
       maxHeight: 1080,
       vibrance: 0,
@@ -247,18 +368,40 @@ const bounded = (x: unknown, min: number, max: number, fallback: number) =>
     : fallback;
 const flag = (x: unknown, fallback: boolean) =>
   typeof x === "boolean" ? x : fallback;
+/** Remembered values of the engines not in use; invalid entries are dropped, values are kept in range. */
+function normalizeEngines(input: unknown, active: Algorithm): EngineMemory | undefined {
+  if (!input || typeof input !== "object") return undefined;
+  const memory: EngineMemory = {};
+  for (const algorithm of ALGORITHMS) {
+    const e = (input as Record<string, unknown>)[algorithm] as Partial<EngineTuning> | null | undefined;
+    if (algorithm === active || !e || typeof e !== "object") continue;
+    const quality = choices(e.quality, QUALITIES, LEVELS[algorithm]),
+      level = TUNING[algorithm][quality];
+    memory[algorithm] = {
+      quality,
+      strength: bounded(e.strength, 0, 1, level.strength),
+      denoise: bounded(e.denoise, 0, 1, level.denoise),
+      deband: bounded(e.deband, 0, 1, level.deband),
+      deblock: bounded(e.deblock, 0, 1, 0),
+    };
+  }
+  return Object.keys(memory).length ? memory : undefined;
+}
 export function normalizeSettings(input: unknown): Settings {
   const s =
     input && typeof input === "object" ? (input as Partial<Settings>) : {};
+  const algorithm = choices(s.algorithm, ALGORITHMS, DEFAULTS.algorithm),
+    engines = normalizeEngines(s.engines, algorithm);
   return {
     enabled: flag(s.enabled, DEFAULTS.enabled),
-    algorithm: choices(s.algorithm, ALGORITHMS, DEFAULTS.algorithm),
+    algorithm,
     quality: choices(s.quality, QUALITIES, DEFAULTS.quality),
     scale: choices(s.scale, SCALES, DEFAULTS.scale),
     maxHeight: Math.round(bounded(s.maxHeight, 240, 2160, DEFAULTS.maxHeight)),
     strength: bounded(s.strength, 0, 1, DEFAULTS.strength),
     denoise: bounded(s.denoise, 0, 1, DEFAULTS.denoise),
     deband: bounded(s.deband, 0, 1, DEFAULTS.deband),
+    deblock: bounded(s.deblock, 0, 1, DEFAULTS.deblock),
     vibrance: bounded(s.vibrance, -1, 1, DEFAULTS.vibrance),
     contrast: bounded(s.contrast, -1, 1, DEFAULTS.contrast),
     brightness: bounded(s.brightness, -1, 1, DEFAULTS.brightness),
@@ -268,6 +411,8 @@ export function normalizeSettings(input: unknown): Settings {
     comparison: flag(s.comparison, false),
     split: bounded(s.split, 0, 1, 0.5),
     controls: flag(s.controls, false),
+    // Only written when there is something to remember, so older files and exports stay unchanged.
+    ...(engines ? { engines } : {}),
   };
 }
 export function normalizePreferences(input: unknown): Preferences {
@@ -284,6 +429,7 @@ export function normalizePreferences(input: unknown): Preferences {
     paused: flag(p.paused, false),
     batterySaver: flag(p.batterySaver, false),
     welcomed: flag(p.welcomed, false),
+    slowdownPrompt: flag(p.slowdownPrompt, true),
   };
 }
 export function siteOrigin(input: string): string {

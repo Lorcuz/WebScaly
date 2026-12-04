@@ -1,5 +1,7 @@
 import depthToSpaceWGSL from './shaders/depthToSpace.wgsl';
 import { Anime4KPipeline, DepthToSpacePipelineDescriptor } from '../../interfaces';
+// WebScaly: compiled pipelines are shared per device (see src/core/pipeline-cache.ts).
+import { cachedStage } from '../../../../../core/pipeline-cache';
 
 export class DepthToSpace implements Anime4KPipeline {
   outputTexture: GPUTexture;
@@ -42,57 +44,64 @@ export class DepthToSpace implements Anime4KPipeline {
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
     });
 
-    // module
-    const shaderModule = device.createShaderModule({
-      label: `${name}: depthToSpace Module`,
-      code: depthToSpaceWGSL,
-    });
+    // WebScaly: module, layout and pipeline are compiled once per device; texture and bind group stay per stage.
+    const { layout: bindGroupLayout, pipeline } = cachedStage(device, 'depthToSpace', () => {
+      // module
+      const shaderModule = device.createShaderModule({
+        label: `${name}: depthToSpace Module`,
+        code: depthToSpaceWGSL,
+      });
 
-    // bindGroupLayout
-    const bindGroupLayout = device.createBindGroupLayout({
-      label: `${name}depth to space bind group layout`,
-      entries: [
-        {
-          binding: 0,
-          visibility: GPUShaderStage.COMPUTE,
-          texture: {},
-        },
-        {
-          binding: 1,
-          visibility: GPUShaderStage.COMPUTE,
-          texture: {},
-        },
-        {
-          binding: 2,
-          visibility: GPUShaderStage.COMPUTE,
-          texture: {},
-        },
-        {
-          binding: 3,
-          visibility: GPUShaderStage.COMPUTE,
-          storageTexture: {
-            access: 'write-only',
-            format: 'rgba16float',
+      // bindGroupLayout
+      const layout = device.createBindGroupLayout({
+        label: `${name}depth to space bind group layout`,
+        entries: [
+          {
+            binding: 0,
+            visibility: GPUShaderStage.COMPUTE,
+            texture: {},
           },
-        },
-      ],
-    });
+          {
+            binding: 1,
+            visibility: GPUShaderStage.COMPUTE,
+            texture: {},
+          },
+          {
+            binding: 2,
+            visibility: GPUShaderStage.COMPUTE,
+            texture: {},
+          },
+          {
+            binding: 3,
+            visibility: GPUShaderStage.COMPUTE,
+            storageTexture: {
+              access: 'write-only',
+              format: 'rgba16float',
+            },
+          },
+        ],
+      });
 
-    // pipelinelayout
-    const pipelinelayout = device.createPipelineLayout({
-      label: 'depth to space pipeline layout',
-      bindGroupLayouts: [bindGroupLayout],
-    });
+      // pipelinelayout
+      const pipelinelayout = device.createPipelineLayout({
+        label: 'depth to space pipeline layout',
+        bindGroupLayouts: [layout],
+      });
 
-    // pipeline
-    this.pipeline = device.createComputePipeline({
-      label: 'depth to space pipeline',
-      layout: pipelinelayout,
-      compute: {
-        module: shaderModule,
-        entryPoint: 'computeMain',
-      },
+      // pipeline
+      return {
+        layout,
+        pipeline: device.createComputePipeline({
+          label: 'depth to space pipeline',
+          layout: pipelinelayout,
+          compute: {
+            module: shaderModule,
+            entryPoint: 'computeMain',
+          },
+        }),
+      };
     });
+    this.pipeline = pipeline;
 
     // bindGroup
     this.bindGroup = device.createBindGroup({

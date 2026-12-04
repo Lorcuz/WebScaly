@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { Settings } from "../../src/shared/settings";
 import {
   BUILTIN_PRESETS,
   DEFAULTS,
@@ -12,7 +13,8 @@ import {
   profileFor,
   siteLabel,
   siteOrigin,
-  ALGORITHMS, PREFERENCES, QUALITIES, normalizePreferences, TUNING, LEGACY_PICTURE, expandPicture, tuned, upgradePicture } from "../../src/shared/settings";
+  ALGORITHMS, PREFERENCES, QUALITIES, normalizePreferences, TUNING, LEGACY_PICTURE, expandPicture, tuned, upgradePicture,
+  engineDefaults, engineTuning, lowerQuality } from "../../src/shared/settings";
 describe("least-privilege site matching", () => {
   const site = {
     origin: "https://example.com",
@@ -149,7 +151,7 @@ describe("0.4 settings model", () => {
   });
   it("normalizes device preferences and keeps them out of picture presets", () => {
     const c = normalizeConfiguration({ version: 2, preferences: { paused: true, batterySaver: "yes" } });
-    expect(c.preferences).toEqual({ language: "default", levels: PREFERENCES.levels, paused: true, batterySaver: false, welcomed: false });
+    expect(c.preferences).toEqual({ language: "default", levels: PREFERENCES.levels, paused: true, batterySaver: false, welcomed: false, slowdownPrompt: true });
     expect(normalizeConfiguration({ version: 2 }).preferences.paused).toBe(false);
     const picture = pictureOf({ ...DEFAULTS, hud: true, enabled: false, algorithm: "fsrcnnx" });
     expect(picture).not.toHaveProperty("hud");
@@ -157,9 +159,32 @@ describe("0.4 settings model", () => {
     expect(picture.algorithm).toBe("fsrcnnx");
   });
   it("ships complete built-in presets that survive normalization", () => {
-    expect(BUILTIN_PRESETS.map((p) => p.id)).toEqual(["anime", "live", "rescue", "battery"]);
+    expect(BUILTIN_PRESETS.map((p) => p.id)).toEqual(["anime", "live", "stream", "rescue", "battery"]);
+    // Compressed stream cleans blocks hardest; only Low-res rescue also deblocks.
+    const deblock = Object.fromEntries(BUILTIN_PRESETS.map((p) => [p.id, p.picture.deblock]));
+    expect(deblock.stream).toBeGreaterThan(deblock.rescue);
+    expect(deblock).toMatchObject({ anime: 0, live: 0, battery: 0 });
     for (const preset of BUILTIN_PRESETS)
       expect(normalizeSettings({ ...DEFAULTS, ...preset.picture })).toMatchObject(preset.picture);
+  });
+  it("adds Deblock without changing older files: absent means off, values are bounded", () => {
+    const { deblock: _, ...older } = DEFAULTS;
+    for (const version of [1, 2]) {
+      const c = normalizeConfiguration({
+        version,
+        defaults: older,
+        sites: [{ origin: "https://example.com", subdomains: false, settings: { ...older, deband: 0.4 } }],
+        presets: [{ name: "Old", settings: older }],
+      });
+      for (const s of [c.defaults, c.sites[0].settings, c.presets[0].settings]) expect(s.deblock).toBe(0);
+      expect(c.sites[0].settings.deband).toBe(0.4);
+    }
+    expect(normalizeSettings({ ...DEFAULTS, deblock: 3 }).deblock).toBe(1);
+    expect(normalizeSettings({ ...DEFAULTS, deblock: -1 }).deblock).toBe(0);
+    expect(normalizeSettings({ ...DEFAULTS, deblock: "lots" as never }).deblock).toBe(0);
+    expect(pictureOf({ ...DEFAULTS, deblock: 0.5 }).deblock).toBe(0.5);
+    // A manual Deblock change keeps the rest of the picture as it is.
+    expect(expandPicture(DEFAULTS, { deblock: 0.5 })).toEqual({ deblock: 0.5 });
   });
   it("merges imports without dropping existing sites and lets the file win per origin", () => {
     const current = normalizeConfiguration({
@@ -214,14 +239,17 @@ describe("0.6 picture levels", () => {
   });
   it("apply an engine's level when the engine or quality changes, but never over explicit detail values", () => {
     const levels = { spatial: "quality", anime4k: "balanced", fsrcnnx: "fast" } as const;
-    expect(expandPicture(DEFAULTS, { algorithm: "anime4k" }, levels)).toEqual(tuned("anime4k", "balanced"));
-    expect(expandPicture(DEFAULTS, { algorithm: "fsrcnnx" }, levels)).toEqual(tuned("fsrcnnx", "fast"));
+    // An engine never used on this profile starts from its own defaults; the engine left is remembered.
+    const left = { engines: { spatial: engineTuning(DEFAULTS) } };
+    expect(expandPicture(DEFAULTS, { algorithm: "anime4k" }, levels)).toEqual({ ...tuned("anime4k", "balanced"), deblock: 0, ...left });
+    expect(expandPicture(DEFAULTS, { algorithm: "fsrcnnx" }, levels)).toEqual({ ...tuned("fsrcnnx", "fast"), deblock: 0, ...left });
     expect(expandPicture(DEFAULTS, { quality: "fast" })).toEqual({ quality: "fast", ...TUNING.spatial.fast, algorithm: "spatial" });
     // Same engine, same quality, other keys or presets: unchanged.
     expect(expandPicture(DEFAULTS, { algorithm: "spatial" })).toEqual({ algorithm: "spatial" });
     expect(expandPicture(DEFAULTS, { hud: true })).toEqual({ hud: true });
     const preset = { algorithm: "anime4k" as const, quality: "fast" as const, strength: 0.2 };
-    expect(expandPicture(DEFAULTS, preset, levels)).toEqual(preset);
+    expect(expandPicture(DEFAULTS, preset, levels)).toEqual({ ...preset, ...left });
+    expect(expandPicture(DEFAULTS, { quality: "fast" as const, strength: 0.2 }, levels)).toEqual({ quality: "fast", strength: 0.2 });
   });
   it("upgrade only profiles still at the old 0.5 defaults", () => {
     const legacy = normalizeSettings({ ...DEFAULTS, ...LEGACY_PICTURE, algorithm: "anime4k", vibrance: 0.2 });
@@ -234,5 +262,76 @@ describe("0.6 picture levels", () => {
     expect(normalizePreferences({}).levels).toEqual(PREFERENCES.levels);
     expect(normalizePreferences({ levels: { anime4k: "fast", spatial: "ultra", fsrcnnx: 3 } }).levels)
       .toEqual({ spatial: "quality", anime4k: "fast", fsrcnnx: "quality" });
+  });
+});
+
+describe("per-engine settings", () => {
+  const levels = PREFERENCES.levels;
+  const choose = (s: Settings, patch: Partial<Settings>) => normalizeSettings({ ...s, ...expandPicture(s, patch, levels) });
+  it("each engine keeps its own tuning on a profile: switching away and back restores it", () => {
+    let s: Settings = normalizeSettings({ ...DEFAULTS, strength: 0.42, denoise: 0.11, deblock: 0.3 });
+    s = choose(s, { algorithm: "anime4k" });
+    expect(s).toMatchObject({ algorithm: "anime4k", ...engineDefaults("anime4k") });
+    expect(s.engines).toEqual({ spatial: { quality: "quality", strength: 0.42, denoise: 0.11, deband: DEFAULTS.deband, deblock: 0.3 } });
+    s = normalizeSettings({ ...s, strength: 0.66, deblock: 0.5 });
+    s = choose(s, { algorithm: "spatial" });
+    expect(s).toMatchObject({ algorithm: "spatial", strength: 0.42, denoise: 0.11, deblock: 0.3 });
+    expect(s.engines).toEqual({ anime4k: { ...engineDefaults("anime4k"), strength: 0.66, deblock: 0.5 } });
+    s = choose(s, { algorithm: "anime4k" });
+    expect(s).toMatchObject({ strength: 0.66, deblock: 0.5 });
+    expect(Object.keys(s.engines ?? {})).toEqual(["spatial"]);
+    // Colour, size and behaviour are shared by every engine.
+    expect(choose({ ...s, vibrance: 0.4, maxHeight: 720 }, { algorithm: "fsrcnnx" })).toMatchObject({ vibrance: 0.4, maxHeight: 720 });
+  });
+  it("a quality chosen together with the engine wins over the remembered one", () => {
+    const s = choose(DEFAULTS, { algorithm: "anime4k" });
+    expect(choose(s, { algorithm: "spatial", quality: "fast" })).toMatchObject(tuned("spatial", "fast"));
+  });
+  it("a preset applies its values to its own engine and remembers the engine it replaces", () => {
+    const s = normalizeSettings({ ...DEFAULTS, strength: 0.42 });
+    const after = choose(s, { algorithm: "fsrcnnx", quality: "balanced", strength: 0.35, denoise: 0.35, deband: 0.45, deblock: 0.6 });
+    expect(after).toMatchObject({ algorithm: "fsrcnnx", strength: 0.35, deblock: 0.6 });
+    expect(after.engines?.spatial?.strength).toBe(0.42);
+    expect(choose(after, { algorithm: "spatial" }).strength).toBe(0.42);
+  });
+  it("restores an engine's defaults from its Setup level, with Deblock off", () => {
+    expect(engineDefaults("fsrcnnx", { ...levels, fsrcnnx: "fast" })).toEqual({ quality: "fast", ...TUNING.fsrcnnx.fast, deblock: 0 });
+    expect(engineDefaults("spatial")).not.toHaveProperty("algorithm");
+  });
+  it("normalizes remembered engines and reads older files that have none", () => {
+    const { engines: _, ...older } = normalizeSettings(DEFAULTS);
+    expect(normalizeSettings(older)).not.toHaveProperty("engines");
+    expect(normalizeConfiguration({ version: 2, defaults: older }).defaults).not.toHaveProperty("engines");
+    const s = normalizeSettings({
+      ...DEFAULTS,
+      engines: {
+        spatial: { quality: "fast", strength: 0.1 }, // the engine in use: dropped
+        anime4k: { quality: "ultra", strength: 9, denoise: "x", deblock: -1 },
+        fsrcnnx: null,
+        bogus: { quality: "fast" },
+      },
+    } as never);
+    expect(s.engines).toEqual({
+      anime4k: { quality: "quality", strength: 1, denoise: TUNING.anime4k.quality.denoise, deband: TUNING.anime4k.quality.deband, deblock: 0 },
+    });
+    expect(normalizeSettings({ ...DEFAULTS, engines: "nope" } as never)).not.toHaveProperty("engines");
+  });
+});
+
+describe("lower quality after a slowdown", () => {
+  it("steps to the next lighter level, then lower size limits, then stops", () => {
+    expect(lowerQuality({ ...DEFAULTS, quality: "quality" })).toEqual({ quality: "balanced", ...TUNING.spatial.balanced, algorithm: "spatial" });
+    expect(lowerQuality({ ...DEFAULTS, quality: "balanced" })).toMatchObject({ quality: "fast" });
+    expect(lowerQuality({ ...DEFAULTS, quality: "fast", maxHeight: 2160 })).toEqual({ maxHeight: 1440 });
+    expect(lowerQuality({ ...DEFAULTS, quality: "fast", maxHeight: 1080 })).toEqual({ maxHeight: 720 });
+    expect(lowerQuality({ ...DEFAULTS, quality: "fast", maxHeight: 900 })).toEqual({ maxHeight: 720 });
+    expect(lowerQuality({ ...DEFAULTS, quality: "fast", maxHeight: 360 })).toBeNull();
+    expect(lowerQuality({ ...DEFAULTS, quality: "fast", maxHeight: 240 })).toBeNull();
+  });
+  it("keeps Deblock and the remembered engines", () => {
+    const s = normalizeSettings({ ...expandPicture(DEFAULTS, { algorithm: "anime4k" }), ...DEFAULTS, algorithm: "anime4k", deblock: 0.4 });
+    const lower = lowerQuality(s)!;
+    expect(lower).not.toHaveProperty("deblock");
+    expect(lower).not.toHaveProperty("engines");
   });
 });

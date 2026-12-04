@@ -1,6 +1,8 @@
 import vertexWGSL from './shaders/vertex.wgsl';
 import { Anime4KPipeline, OverlayPipelineDescriptor } from '../../interfaces';
 import overlay2WGSL from './shaders/overlay2.wgsl';
+// WebScaly: compiled pipelines are shared per device (see src/core/pipeline-cache.ts).
+import { cachedStage } from '../../../../../core/pipeline-cache';
 
 /**
  * Render Pipeline:
@@ -54,61 +56,69 @@ export class Overlay implements Anime4KPipeline {
       | GPUTextureUsage.STORAGE_BINDING,
     });
 
-    // modules
-    const vertexModule = device.createShaderModule({
-      label: `${name}: vertex module`,
-      code: vertexWGSL,
-    });
-    const fragmentModule = device.createShaderModule({
-      label: `${name}: fragment module`,
-      code: fragmentWGSL,
-    });
-
-    // BindGroupLayout
-    const bindGroupLayoutEntries: GPUBindGroupLayoutEntry[] = [];
-    bindGroupLayoutEntries.push({
-      binding: 0,
-      visibility: GPUShaderStage.FRAGMENT,
-      sampler: {},
-    });
-    for (let i = 1; i <= inputLength; i += 1) {
-      bindGroupLayoutEntries.push({
-        binding: i,
-        visibility: GPUShaderStage.FRAGMENT,
-        texture: {},
+    // WebScaly: modules, layout and pipeline are compiled once per device; texture, sampler and bind group
+    // stay per stage.
+    const { layout: bindGroupLayout, pipeline } = cachedStage(device, `overlay:${inputLength}:${fragmentWGSL}`, () => {
+      // modules
+      const vertexModule = device.createShaderModule({
+        label: `${name}: vertex module`,
+        code: vertexWGSL,
       });
-    }
-    const bindGroupLayout = device.createBindGroupLayout({
-      label: `${name}: bind group layout`,
-      entries: bindGroupLayoutEntries,
-    });
+      const fragmentModule = device.createShaderModule({
+        label: `${name}: fragment module`,
+        code: fragmentWGSL,
+      });
 
-    // PipelineLayout
-    const pipelineLayout = device.createPipelineLayout({
-      label: `${name}: pipeline layout`,
-      bindGroupLayouts: [bindGroupLayout],
-    });
+      // BindGroupLayout
+      const bindGroupLayoutEntries: GPUBindGroupLayoutEntry[] = [];
+      bindGroupLayoutEntries.push({
+        binding: 0,
+        visibility: GPUShaderStage.FRAGMENT,
+        sampler: {},
+      });
+      for (let i = 1; i <= inputLength; i += 1) {
+        bindGroupLayoutEntries.push({
+          binding: i,
+          visibility: GPUShaderStage.FRAGMENT,
+          texture: {},
+        });
+      }
+      const layout = device.createBindGroupLayout({
+        label: `${name}: bind group layout`,
+        entries: bindGroupLayoutEntries,
+      });
 
-    // Pipeline
-    this.pipeline = device.createRenderPipeline({
-      layout: pipelineLayout,
-      vertex: {
-        module: vertexModule,
-        entryPoint: 'vert_main',
-      },
-      fragment: {
-        module: fragmentModule,
-        entryPoint: 'main',
-        targets: [
-          {
-            format: 'rgba16float',
+      // PipelineLayout
+      const pipelineLayout = device.createPipelineLayout({
+        label: `${name}: pipeline layout`,
+        bindGroupLayouts: [layout],
+      });
+
+      // Pipeline
+      return {
+        layout,
+        pipeline: device.createRenderPipeline({
+          layout: pipelineLayout,
+          vertex: {
+            module: vertexModule,
+            entryPoint: 'vert_main',
           },
-        ],
-      },
-      primitive: {
-        topology: 'triangle-list',
-      },
+          fragment: {
+            module: fragmentModule,
+            entryPoint: 'main',
+            targets: [
+              {
+                format: 'rgba16float',
+              },
+            ],
+          },
+          primitive: {
+            topology: 'triangle-list',
+          },
+        }),
+      };
     });
+    this.pipeline = pipeline;
 
     // Sampler
     const sampler = device.createSampler({

@@ -54,7 +54,7 @@ const context = await chromium.launchPersistentContext(
   },
 );
 const report = {
-  version: "0.6.0",
+  version: "0.7.0",
   anonymous: true,
   testOnlyGrants: true,
   cases: [],

@@ -2,6 +2,7 @@ import {
   normalizePreferences,
   normalizeSettings,
   PREFERENCES,
+  type Algorithm,
   type Preferences,
   type SiteProfile,
 } from "../shared/settings-core";
@@ -22,7 +23,8 @@ declare global {
     | { activate: () => void; destroy: () => void }
     | undefined;
 }
-type BadgeState = "active" | "unavailable" | "paused" | "idle";
+/** "suggest": enhancing, and a better-suited engine is suggested for the video (the badge reads ON*). */
+type BadgeState = "active" | "suggest" | "unavailable" | "paused" | "idle";
 // Settings changes arrive through storage events; the worker is only asked to
 // re-authorize after a refresh broadcast, page restore, or this long interval.
 const AUTH_TTL = 30_000;
@@ -40,7 +42,10 @@ else {
     // ceiling: the heartbeat checks them round-robin within a time budget, and forgets a host once its root
     // is known or it leaves the document.
     shadowHosts = new Set<Element>(),
-    hostQueue: Element[] = [];
+    hostQueue: Element[] = [],
+    // Engine suggestions dismissed in the popup, per video and source: renderers are recreated by scans
+    // (and the toggle), so this lives here, not in a renderer. A new source suggests again.
+    dismissed = new WeakMap<HTMLVideoElement, { source: string; engine: Algorithm }>();
   let revision = 0,
     // Counts configuration changes seen in storage; see authorize().
     configEpoch = 0,
@@ -273,10 +278,30 @@ else {
       /* Battery status is unavailable in this frame. */
     }
   }
+  // A stream without a URL (srcObject) is identified by the object itself, so a new stream is a new source.
+  const streams = new WeakMap<object, string>();
+  let streamCount = 0;
+  const sourceOf = (v: HTMLVideoElement) => {
+    const stream = v.srcObject;
+    if (stream) {
+      let id = streams.get(stream);
+      if (!id) streams.set(stream, (id = `stream:${++streamCount}`));
+      return id;
+    }
+    return v.currentSrc || v.src || "";
+  };
+  /** The renderer's engine suggestion, unless it was dismissed for this video and source. */
+  function suggestion(v: HTMLVideoElement, r: VideoRenderer): Algorithm | undefined {
+    const engine = r.diagnostics.recommend,
+      seen = dismissed.get(v);
+    return engine && !(seen && seen.engine === engine && seen.source === sourceOf(v)) ? engine : undefined;
+  }
   function badge(): BadgeState {
     if (!active || !site) return "idle";
     const states = [...renderers.values()].map((r) => r.diagnostics.state);
     if (prefs.paused) return usable().length ? "paused" : "idle";
+    // The suggestion only marks "ON": a paused or failing state never shows it (see the worker's badge).
+    if ([...renderers].some(([v, r]) => r.diagnostics.state === "active" && suggestion(v, r))) return "suggest";
     if (states.includes("active")) return "active";
     if (states.includes("unavailable")) return "unavailable";
     return "idle";
@@ -316,9 +341,24 @@ else {
     heartbeat = undefined;
     report(true);
   }
+  /**
+   * Enhancement was turned back on (Enhance, or the global pause lifted): a video that kept playing in the
+   * meantime is picked up at once. Every known root (the document and each open shadow root) is walked again
+   * and the page is scanned now instead of waiting for a new media event.
+   */
+  function rescan() {
+    if (!active || dead) return;
+    discoveryEpoch++;
+    if (!roots.has(document)) discover(document);
+    for (const root of [...roots]) discover(root);
+    clearTimeout(timer);
+    timer = undefined;
+    void scan().catch(() => deactivate());
+  }
   /** Whether renderers should exist at all (a disabled site keeps them only for its toolbar). */
   const wanted = () =>
     !!site && !prefs.paused && (site.settings.enabled || site.settings.controls);
+  const enhancing = () => !!site && !prefs.paused && site.settings.enabled;
   async function scan() {
     if (!active || dead) return;
     if (!chrome.runtime?.id) {
@@ -374,7 +414,7 @@ else {
             patch,
           });
         },
-        { onState: () => report(), levels: () => prefs.levels },
+        { onState: () => report(), levels: () => prefs.levels, prompt: () => prefs.slowdownPrompt },
       );
       renderers.set(video, r);
       r.setBattery(batteryActive());
@@ -496,6 +536,14 @@ else {
           .catch(() => r.toast({ key: "toast_snapshot_unavailable" }));
       if (m.action === "original" && typeof m.value === "boolean")
         r.setOriginal(m.value);
+      // The popup's × on an engine suggestion: hidden (and the badge back to ON) for these videos' sources.
+      if (m.action === "dismiss-suggestion") {
+        for (const [v, renderer] of renderers) {
+          const engine = suggestion(v, renderer);
+          if (engine) dismissed.set(v, { source: sourceOf(v), engine });
+        }
+        report(true);
+      }
       // Toasts arrive as message keys and are shown in this page's interface language.
       const toast = m.value as { key?: unknown; params?: unknown } | undefined;
       if (m.action === "toast" && typeof toast?.key === "string" && toast.key.startsWith("toast_"))
@@ -535,7 +583,8 @@ else {
         origin: globalThis.origin,
         videos: usable().length,
         hiddenVideos: [...videos].filter((v) => !visible(v)).length,
-        renderers: [...renderers.values()].map((r) => r.diagnostics),
+        previews: [...videos].filter((v) => !renderers.has(v) && visible(v) && preview(v)).length,
+        renderers: [...renderers].map(([v, r]) => ({ ...r.diagnostics, recommend: suggestion(v, r) })),
         embeds,
         paused: prefs.paused,
       });
@@ -562,6 +611,8 @@ else {
       deactivate();
       return;
     }
+    const was = wanted(),
+      wasEnhancing = enhancing();
     site = {
       origin,
       subdomains: profile.subdomains === true,
@@ -571,6 +622,8 @@ else {
     setLocale(resolveLocale(prefs.language));
     void watchBattery();
     apply();
+    // Enhance turning on rescans even when the toolbar alone already kept the page watched.
+    if ((!was && wanted()) || (!wasEnhancing && enhancing())) rescan();
   };
   chrome.storage.onChanged.addListener(storage);
   function destroy() {

@@ -1,9 +1,71 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 — 4 December 2026
+
+One-click picture presets, a Deblock filter, a draggable comparison split with a loupe, an engine suggestion, per-engine settings, no more automatic quality drops, and Polish and Turkish for 15 interface languages. No new permissions; settings, approvals and presets carry over.
+
+### Polish and Turkish
+- The interface is now available in Polish and Turkish, for 15 languages in total. Chrome in Polish or Turkish selects them automatically, and Settings → Behavior → Language lists them as Polski and Türkçe.
+- Like the other new translations, they have not yet been reviewed by native speakers; corrections are welcome (see [src/locales/README.md](src/locales/README.md)).
+
+### Clearer popup when a video is not enhanced
+- When a page plays its video in a player from another website, the popup shows a two-step card: this page and the player's website, what each still needs, and an Allow (or Turn on) button for the player. It explains that Chrome approves each website separately and that access stays limited to those websites. Ad and tracking frames are still never listed: only visible players that allow fullscreen are. When the page is also enhancing a video of its own, the explanation moves to the card title (on hover and keyboard focus) and one player is listed at a time, so the popup stays within Chrome's 600 px.
+- Copy-protected (DRM) video is explained neutrally: browser extensions cannot enhance it, and it keeps playing normally. The compatibility player is offered only for players that block frame access, never for protected video.
+- A page with only small muted previews (such as thumbnails that play on hover) now says so, instead of the general "no playing video" message.
+
+### Compatibility player
+- Selecting a video area now starts enhancing that area at once; there is no second click on Enhance. While you drag, the original picture is shown. Escape, or an area that is too small, keeps the previous area and turns enhancement back on only if it was on before.
+
+### Smoother fullscreen with Anime4K
+- Anime4K compiles its 2× stage once per graphics device and reuses it: entering and leaving fullscreen, or resizing the player across the working size, no longer recompiles about 10–19 GPU pipelines each time (measured over three fullscreen cycles: Balanced 30 → 9 pipelines, Fast and Quality 57 → 9 and 57 → 18). The compiled pipelines are released with the device (after 15 seconds without a video, after the background-tab release, or when the device is lost).
+
+### One-click picture presets in the popup
+- The popup has three preset buttons, Anime, Live action and Compressed, plus Custom. Custom lights up after any manual change and opens the sliders (and up to three of your own presets) underneath.
+- New built-in preset **Compressed stream** (FSRCNNX, Balanced): cleans blocks, ringing and banding from low-bitrate streams and sharpens gently.
+
+### Deblock
+- A new Deblock slider (popup fine-tuning and Settings → Enhancement) smooths the square blocks and the ringing around edges that heavy compression leaves. It is edge-aware: block borders are only corrected where the step is small and the area around it is flat, so real edges stay sharp. It runs in the prefilter, before upscaling, on WebGPU and WebGL 2.
+- Off in the existing presets and in every existing profile; 35% in Low-res rescue and 60% in Compressed stream. Settings files from earlier versions import unchanged, with Deblock off.
+
+### Comparison split and loupe
+- The comparison line has a pill-shaped handle you can drag on the video itself, or focus and move with the arrow keys (Shift for bigger steps, Home and End for the edges). "Original" and "Enhanced" badges sit on either side of a high-contrast line, in your interface language; a badge fades out when its side is too narrow, so it is never cut off. Only the handle takes the pointer; clicks anywhere else still reach the website's player, and the arrow keys never reach it.
+- A loupe button on the on-video toolbar magnifies the picture under the pointer at 2× or 4×, then turns off. It only changes shader parameters, so it costs nothing extra while off and never rebuilds the pipeline.
+
+### Lighter on the graphics card
+- FSRCNNX and the shared capture, prefilter, scale and presentation pipelines are now compiled once per graphics device and reused. A new source resolution, a return from a background tab or switching back to FSRCNNX no longer recompiles them (measured: 14, 15 and 15 pipelines → 0). A pipeline is stored only after Chrome's validation and out-of-memory checks pass, and the cache is dropped with the device (15 seconds without a video, or device loss) and after a failed setup.
+- A video paused for 30 seconds gives back its working textures and hides the enhanced picture, while the compiled pipelines stay ready; play, a seek, a snapshot or the loupe brings it back at once.
+- Picture-in-Picture: while the video plays in Chrome's Picture-in-Picture window, WebScaly stops drawing on the page and the popup says "Paused in Picture-in-Picture". It resumes when the video returns; a long session releases the pipeline, like a background tab.
+- WebGL 2 (used when WebGPU is unavailable) now works in two passes, cleaning the picture (deblock, denoise and deband) before upscaling, sharpening and grading it. WebGL 1 keeps the single pass. Every WebGL object is deleted on a resolution change and when enhancement stops, and a lost context is rebuilt from scratch when Chrome restores it.
+
+### Wide colour
+- On a Display P3 screen, videos that declare wide-gamut primaries (BT.2020 or P3) are shown in Display P3. Everything else, including ordinary web video, stays sRGB exactly as before. This widens the colour range only; it is not HDR.
+
+### Players from another website
+- When you allow a page and then its embedded player from the two-step card, WebScaly remembers that the two belong together. On a later visit the card shows the player's step right away if its access is missing, before the page's frames are found. The pair is forgotten when either website is removed or Chrome's access to either is revoked (also while the player's prompt is still open). Pairs stay on this device: configuration exports leave them out and imports never add any.
+
+### No more automatic quality drops
+- WebScaly no longer lowers quality, size or engine by itself. When playback keeps falling behind because the graphics card cannot keep up, the popup says so and offers **Lower quality** (the next lighter level, then a lower size limit) and **Don't show again**; the video shows a short notice. Settings → Behavior → Suggest lowering quality turns the offer back on.
+- The check is much harder to fool: frames skipped while the graphics card is far below its budget (dragging a slider, a pipeline rebuild, a busy page) no longer count, every adjustment starts a short grace period, and only a sustained overload is reported. Settings → Enhancement calls it "Slowdown check".
+- With battery saver active, the popup's Quality selector shows the level that actually runs (Fast).
+
+### Engine suggestion
+- When the content clearly suits another engine (Anime4K for animation, FSRCNNX for camera footage on Anime4K), a highlighted banner above the Engine selector says so with a **Switch** button and a × that hides it for that video. The toolbar badge reads ON* on lavender meanwhile, so it stands out from the mint ON; a pause (II) or an error (!) still takes precedence. The estimate needs consistent evidence and does not flip back and forth, and it never suggests an engine that cannot run (Anime4K and FSRCNNX need WebGPU).
+
+### Each engine keeps its own settings
+- Every website profile now remembers sharpening, denoise, deband, deblock and quality per engine: switching to another engine and back restores what you had. An engine you have not used on a profile starts at its Setup level. Presets still apply their own values to their engine.
+- Settings → Enhancement has **Restore [engine] defaults** for the engine in use. Settings files from earlier versions load unchanged.
+
+### Videos found again after turning WebScaly back on
+- Turning enhancement off and on again scans the page (including open shadow roots) at once, so a video that is already playing is picked up immediately. If the popup still finds no video, it suggests reloading the page and has a **Reload page** button for that tab.
+
+### Copy diagnostics
+- Settings → Diagnostics and About have a Copy diagnostics button. It puts a short plain-text summary on the clipboard: versions, browser and platform, interface language, graphics backend and adapter, the preset, engine, quality, deblock, deband, sharpening and denoise in use, colour space, source, working and output resolution, frame rates, why a video is not enhanced, whether a slowdown was detected and which engine is suggested. It never includes website addresses, tab titles, browsing history or file paths, and nothing is sent anywhere. It replaces the raw JSON report copy.
 
 ### Code scanning
 - Captions drawn over the enhanced picture: when a cue has no browser conversion, the fallback that strips WebVTT markup now reads the text one character at a time, so no "<" or ">" survives an unclosed or nested tag (CodeQL `js/incomplete-multi-character-sanitization`). The text was already set only as plain text, never parsed as HTML, so this was not exploitable.
+
+### Store listing
+- The description lists all 15 languages and states the licenses exactly: WebScaly-authored code under the MIT License, the FSRCNNX weights and derived shaders under LGPL-3.0-or-later.
 
 ## 0.6.0 — 29 November 2026
 

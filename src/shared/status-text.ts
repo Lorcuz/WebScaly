@@ -5,13 +5,8 @@ import type { Diagnostics } from "./player-status";
 export function statusText(d: Diagnostics): string {
   return d.messageKey ? t(d.messageKey, d.messageParams) : d.message;
 }
-/** The load-reduction note (battery saver, adaptive steps) in the current language. */
+/** The load-reduction note (battery saver) in the current language. */
 export function adaptiveText(d: Diagnostics): string {
   if (!d.adaptiveSteps?.length) return d.adaptive ?? "";
-  return d.adaptiveSteps
-    .map((step, i, all) => {
-      const label = t(step.key, step.params);
-      return i === all.length - 1 && d.adaptiveLast ? t("note_adaptive", { step: label }) : label;
-    })
-    .join(" · ");
+  return d.adaptiveSteps.map((step) => t(step.key, step.params)).join(" · ");
 }

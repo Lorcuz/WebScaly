@@ -1,4 +1,5 @@
 import { checkedShader, texture } from "./device";
+import { cachedPipeline, forgetPipelines } from "./pipeline-cache";
 import prefilterWGSL from "./shaders/prefilter.wgsl?raw";
 import scaleWGSL from "./shaders/scale.wgsl?raw";
 import presentWGSL from "./shaders/present.wgsl?raw";
@@ -147,10 +148,13 @@ class FsrcEngine implements UpscalingEngine {
         return t;
       };
       // Plan every pass first (textures and bind-group entries, in order), then compile all pipelines at once.
-      const plans: { code: string; entries: GPUBindGroupEntry[]; width: number; height: number; label: string }[] = [];
+      // Each pass has a fixed shader, so its pipeline is compiled once per device (src/core/pipeline-cache.ts)
+      // and a rebuild for a new source size, a return from the background or an engine switch reuses it.
+      const plans: { key: string; code: string; entries: GPUBindGroupEntry[]; width: number; height: number; label: string }[] = [];
       const [, allocated] = scoped(device, "FSRCNNX surfaces", () => {
         const luma = make(input.width, input.height, "FSRCNNX luma");
         plans.push({
+          key: "fsrcnnx:luma",
           code: lumaShader,
           entries: [
             { binding: 0, resource: input.createView() },
@@ -178,6 +182,7 @@ class FsrcEngine implements UpscalingEngine {
             return t;
           });
           plans.push({
+            key: `fsrcnnx:pass:${i}`,
             code: header + sections[i],
             entries: [...inputs, ...outputs].map((t, binding) => ({ binding, resource: t.createView() })),
             width: w,
@@ -188,6 +193,7 @@ class FsrcEngine implements UpscalingEngine {
         }
         engine.output = make(final.width, final.height, "FSRCNNX RGB", format);
         plans.push({
+          key: `fsrcnnx:chroma:${format}`,
           code: chromaShader.replace("FORMAT", format),
           entries: [
             { binding: 0, resource: input.createView() },
@@ -201,12 +207,13 @@ class FsrcEngine implements UpscalingEngine {
         });
       });
       const pipelines = await Promise.all(
-        plans.map(async (p) =>
-          device.createComputePipelineAsync({
-            label: p.label,
-            layout: "auto",
-            compute: { module: await checkedShader(device, p.code, p.label), entryPoint: "main" },
-          }),
+        plans.map((p) =>
+          cachedPipeline(
+            device,
+            p.key,
+            () => checkedShader(device, p.code, p.label),
+            (module) => device.createComputePipelineAsync({ label: p.label, layout: "auto", compute: { module, entryPoint: "main" } }),
+          ),
         ),
       );
       await allocated;
@@ -329,7 +336,8 @@ export class Enhancement {
       });
     this.preParams = uniform(16);
     this.scaleParams = uniform(16);
-    this.presentParams = uniform(32);
+    // Picture settings (6 floats) followed by the loupe (4 floats), padded to 48 bytes.
+    this.presentParams = uniform(48);
     this.sampler = device.createSampler({
       magFilter: "linear",
       minFilter: "linear",
@@ -337,31 +345,31 @@ export class Enhancement {
   }
   async initialize(format: GPUTextureFormat, upscale: boolean) {
     await this.allocated;
-    const [prefilter, scale, present] = await Promise.all([
-      checkedShader(this.device, prefilterWGSL, "Prefilter"),
-      checkedShader(this.device, scaleWGSL, "Scale"),
-      checkedShader(this.device, presentWGSL, "Presentation"),
-    ]);
+    const device = this.device;
+    const compute = (key: string, code: string, label: string) =>
+      cachedPipeline(
+        device,
+        key,
+        () => checkedShader(device, code, label),
+        (module) => device.createComputePipelineAsync({ label, layout: "auto", compute: { module, entryPoint: "main" } }),
+      );
     [this.prePipeline, this.scalePipeline, this.presentPipeline] =
       await Promise.all([
-        this.device.createComputePipelineAsync({
-          layout: "auto",
-          compute: { module: prefilter, entryPoint: "main" },
-        }),
-        this.device.createComputePipelineAsync({
-          layout: "auto",
-          compute: { module: scale, entryPoint: "main" },
-        }),
-        this.device.createRenderPipelineAsync({
-          layout: "auto",
-          vertex: { module: present, entryPoint: "vert" },
-          fragment: {
-            module: present,
-            entryPoint: "frag",
-            targets: [{ format }],
-          },
-          primitive: { topology: "triangle-list" },
-        }),
+        compute("core:prefilter", prefilterWGSL, "Prefilter"),
+        compute("core:scale", scaleWGSL, "Scale"),
+        cachedPipeline(
+          device,
+          `core:present:${format}`,
+          () => checkedShader(device, presentWGSL, "Presentation"),
+          (module) =>
+            device.createRenderPipelineAsync({
+              label: "Presentation",
+              layout: "auto",
+              vertex: { module, entryPoint: "vert" },
+              fragment: { module, entryPoint: "frag", targets: [{ format }] },
+              primitive: { topology: "triangle-list" },
+            }),
+        ),
       ]);
     this.preGroup = this.device.createBindGroup({
       layout: this.prePipeline.getBindGroupLayout(0),
@@ -376,7 +384,11 @@ export class Enhancement {
         new AnimeEngine(this.device, this.pre, upscale, this.settings.quality),
       );
       this.neural = engine;
-      await checked;
+      // A pipeline created inside a failed scope may be invalid: never reuse it from the cache.
+      await checked.catch((e) => {
+        forgetPipelines(this.device);
+        throw e;
+      });
     }
     if (this.settings.algorithm === "fsrcnnx" && (upscale || this.variant.fsrcnnxAtNative !== "skip"))
       this.neural = await FsrcEngine.create(this.device, this.pre, this.variant.fsrcnnxOutput);
@@ -387,8 +399,9 @@ export class Enhancement {
   /**
    * Adapts to a new display size without rebuilding the pipeline: only the display-size surface and the
    * bindings that read it change. Anime4K additionally adds or drops its 2× stage when the display crosses
-   * the working size; compiled pipelines, working surfaces and the other networks are kept. The returned
-   * promise rejects if an allocation failed.
+   * the working size: the stage's textures are created or released, while its compiled pipelines come from
+   * the per-device cache (src/core/pipeline-cache.ts), so only the first crossing compiles them. Working
+   * surfaces and the other networks are kept. The returned promise rejects if an allocation failed.
    */
   resize(output: readonly [number, number]): Promise<void> {
     const upscale = output[0] > this.work.width || output[1] > this.work.height;
@@ -403,7 +416,10 @@ export class Enhancement {
         old?.destroy();
       }
     });
-    return checked;
+    return checked.catch((e) => {
+      forgetPipelines(this.device);
+      throw e;
+    });
   }
   get outputSize(): readonly [number, number] {
     return this.output;
@@ -445,7 +461,7 @@ export class Enhancement {
   update(s: Settings, compare = s.comparison) {
     this.settings = s;
     const queue = this.device.queue;
-    queue.writeBuffer(this.preParams, 0, new Float32Array([s.denoise, s.deband, 0, 0]));
+    queue.writeBuffer(this.preParams, 0, new Float32Array([s.denoise, s.deband, s.deblock, 0]));
     queue.writeBuffer(this.scaleParams, 0, new Uint32Array([SCALE_MODES[s.quality], 0, 0, 0]));
     queue.writeBuffer(
       this.presentParams,
@@ -457,10 +473,16 @@ export class Enhancement {
         s.vibrance,
         s.contrast,
         s.brightness,
-        0,
-        0,
       ]),
     );
+  }
+  /**
+   * The inspection loupe: centre in 0–1 canvas coordinates, radius as a fraction of the canvas height and a
+   * zoom factor (≤ 1 turns it off). Only these four uniforms change; no pipeline, texture or binding does.
+   */
+  loupe(x: number, y: number, radius: number, zoom: number) {
+    if (this.destroyed) return;
+    this.device.queue.writeBuffer(this.presentParams, 24, new Float32Array([x, y, radius, zoom]));
   }
   /** Copies a same-size RGBA8 texture into the working frame (benchmarks and validation). */
   load(encoder: GPUCommandEncoder, source: GPUTexture) {
@@ -494,11 +516,13 @@ export class Enhancement {
   async thumbnail(): Promise<{ data: Uint8Array; stride: number } | null> {
     if (this.destroyed) return null;
     if (!this.hint) {
-      const module = await checkedShader(this.device, hintWGSL, "Content hint");
-      const pipeline = await this.device.createComputePipelineAsync({
-        layout: "auto",
-        compute: { module, entryPoint: "main" },
-      });
+      const device = this.device;
+      const pipeline = await cachedPipeline(
+        device,
+        "core:hint",
+        () => checkedShader(device, hintWGSL, "Content hint"),
+        (module) => device.createComputePipelineAsync({ label: "Content hint", layout: "auto", compute: { module, entryPoint: "main" } }),
+      );
       if (this.destroyed) return null;
       const target = this.device.createTexture({
         size: [...HINT_SIZE],

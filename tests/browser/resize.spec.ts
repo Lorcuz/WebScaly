@@ -278,20 +278,73 @@ test("Anime4K adds and drops its 2x stage in place when fullscreen crosses the w
   });
   expect((await stages()).n).toBe(1);
   await watch(page);
-  await page.click("#fullscreen-player");
-  await page.waitForFunction(() => !!document.fullscreenElement);
-  await settle(page);
-  expect(await stages()).toEqual({ n: 2, restore: true });
-  const inside = await sizes(page);
-  expect(inside.canvas).toEqual([1920, 1080]);
+  const compiled = () => page.evaluate(() => window.watch.pipelines);
+  // Pipelines compiled by each transition: only the first entry into fullscreen compiles the 2x stage;
+  // leaving and entering again reuse the per-device cache (0.6.0 compiled 10 on every entry).
+  const perTransition: number[] = [];
+  let before = await compiled();
+  for (let cycle = 0; cycle < 3; cycle++) {
+    await page.click("#fullscreen-player");
+    await page.waitForFunction(() => !!document.fullscreenElement);
+    await settle(page);
+    expect(await stages()).toEqual({ n: 2, restore: true });
+    if (cycle === 0) {
+      const inside = await sizes(page);
+      expect(inside.canvas).toEqual([1920, 1080]);
+      expect(await centreBrightness(page)).toBeGreaterThan(12);
+    }
+    perTransition.push((await compiled()) - before);
+    before = await compiled();
+    await page.evaluate(() => document.exitFullscreen());
+    await page.waitForFunction(() => !document.fullscreenElement);
+    await settle(page);
+    expect(await stages()).toEqual({ n: 1, restore: true });
+    perTransition.push((await compiled()) - before);
+    before = await compiled();
+  }
+  console.log(`Anime4K Balanced pipelines compiled per fullscreen transition: ${JSON.stringify(perTransition)}`);
+  expect(perTransition[0]).toBeGreaterThan(0);
+  expect(perTransition.slice(1)).toEqual([0, 0, 0, 0, 0]);
+  // Still the same renderer, with the full picture after each crossing.
   expect(await centreBrightness(page)).toBeGreaterThan(12);
-  await page.evaluate(() => document.exitFullscreen());
-  await page.waitForFunction(() => !document.fullscreenElement);
-  await settle(page);
-  expect(await stages()).toEqual({ n: 1, restore: true });
   const w = await report(page);
   expect((await sizes(page)).canvas).toEqual([1280, 720]);
   expect(w).toMatchObject({ restarts: 0, hidden: 0, bad: 0, states: ["active"], engines: 1 });
+  expect(errors).toEqual([]);
+});
+
+test("Anime4K's cached pipelines are released with their device and rebuilt on the next one", async ({ page }) => {
+  const errors = await open(page);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.evaluate(() => window.harness.resizePlayer(640));
+  await page.evaluate(() => window.harness.stream(1280, 30));
+  await page.evaluate(() => window.harness.start({ algorithm: "anime4k", quality: "fast" }));
+  await active(page);
+  await settle(page);
+  // The page loads the same module instance the renderer uses (same Vite URL).
+  const cached = () =>
+    page.evaluate(async () => {
+      // A URL for the dev server, not a path TypeScript resolves.
+      const url: string = "/src/core/pipeline-cache.ts";
+      const { cachedPipelineCount } = (await import(/* @vite-ignore */ url)) as typeof import("../../src/core/pipeline-cache");
+      const r = window.harness.renderer as any;
+      (window as any).seen ??= [];
+      if (r.device && !(window as any).seen.includes(r.device)) (window as any).seen.push(r.device);
+      return (window as any).seen.map((d: GPUDevice) => cachedPipelineCount(d));
+    });
+  expect((await cached())[0]).toBeGreaterThan(0);
+  // A lost device (driver reset, GPU process restart) drops its cache at once. This renderer then continues
+  // on WebGL; the next renderer gets a new device, which compiles its own pipelines instead of reusing objects
+  // from the lost one.
+  await page.evaluate(() => (window.harness.renderer as any).device.destroy());
+  await expect.poll(async () => (await cached())[0], { timeout: 10000 }).toBe(0);
+  await active(page);
+  await page.evaluate(() => window.harness.start({ algorithm: "anime4k", quality: "fast" }));
+  await active(page);
+  await expect.poll(async () => (await cached()).length, { timeout: 10000 }).toBe(2);
+  const [lost, current] = await cached();
+  expect(lost).toBe(0);
+  expect(current).toBeGreaterThan(0);
   expect(errors).toEqual([]);
 });
 
@@ -472,5 +525,71 @@ test("GPU errors from one renderer's failed resize do not stop another renderer 
   expect(states).not.toContain("unavailable");
   expect(await page.evaluate(() => (window as any).other.diagnostics.state)).toBe("active");
   await page.evaluate(() => (window as any).other.dispose());
+  expect(errors).toEqual([]);
+});
+
+test("FSRCNNX pipelines compile once per device and are reused after a resolution change, a background release and an engine switch", async ({ page }) => {
+  test.setTimeout(120000);
+  const errors = await open(page);
+  await page.evaluate(() => window.harness.stream(640, 30));
+  await page.evaluate(() => window.harness.start({ algorithm: "fsrcnnx", quality: "quality" }));
+  await active(page);
+  await page.waitForFunction(() => !!(window.harness.renderer as any)?.enhancement?.hint, undefined, { timeout: 10000 });
+  await page.waitForTimeout(500);
+  // Each step must still run FSRCNNX: a fallback to Spatial Detail would also compile nothing.
+  const fsrcnnx = async () => expect(await page.evaluate(() => window.harness.renderer!.diagnostics.algorithm)).toBe("fsrcnnx");
+  await fsrcnnx();
+  await page.evaluate(() => {
+    const d = (window.harness.renderer as any).device;
+    (window as any).compiles = 0;
+    (window as any).countedDevice = d;
+    for (const m of ["createComputePipelineAsync", "createComputePipeline", "createRenderPipelineAsync", "createRenderPipeline"]) {
+      const f = d[m].bind(d);
+      d[m] = (...a: unknown[]) => {
+        (window as any).compiles++;
+        return f(...a);
+      };
+    }
+  });
+  const take = () =>
+    page.evaluate(() => {
+      const n = (window as any).compiles;
+      (window as any).compiles = 0;
+      return n as number;
+    });
+  // New source resolution: a full rebuild of the renderer.
+  await page.evaluate(() => window.harness.resizeSource(960));
+  await expect.poll(() => page.evaluate(() => window.harness.renderer!.diagnostics.source?.join("x")), { timeout: 15000 }).toBe("960x540");
+  await active(page);
+  await page.waitForTimeout(800);
+  expect(await take()).toBe(0);
+  await fsrcnnx();
+  // Background release and return within the device's idle grace period.
+  await page.evaluate(() => (((window.harness.renderer as any).constructor as { hiddenReleaseMs: number }).hiddenReleaseMs = 400));
+  const setHidden = (h: boolean) =>
+    page.evaluate((h) => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => h });
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (h ? "hidden" : "visible") });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, h);
+  await setHidden(true);
+  await expect.poll(() => page.evaluate(() => !!(window.harness.renderer as any).enhancement)).toBe(false);
+  await setHidden(false);
+  await active(page);
+  await page.waitForTimeout(800);
+  expect(await take()).toBe(0);
+  expect(await page.evaluate(() => (window.harness.renderer as any).device === (window as any).countedDevice)).toBe(true);
+  await fsrcnnx();
+  // Switching away and back to FSRCNNX.
+  for (const algorithm of ["spatial", "fsrcnnx"]) {
+    await page.evaluate(async (algorithm) => {
+      const r = window.harness.renderer as any;
+      await r.configure({ ...r.settings, algorithm });
+    }, algorithm);
+    await active(page);
+    await page.waitForTimeout(500);
+  }
+  expect(await take()).toBe(0);
+  await fsrcnnx();
   expect(errors).toEqual([]);
 });

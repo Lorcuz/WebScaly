@@ -1,6 +1,6 @@
 # WebScaly Privacy Policy
 
-Last updated: 29 November 2026. Applies to WebScaly 0.4.1 and later versions, including 0.6.0. This update describes the optional access to all websites and the interface language added in 0.6.0; nothing else changed in how data is handled.
+Last updated: 4 December 2026. Applies to WebScaly 0.4.1 and later versions, including 0.7.0. This update describes the remembered embedded players and Copy diagnostics added in 0.7.0; nothing else changed in how data is handled.
 
 WebScaly enhances video on your device, on websites you approve. It does not send your videos or browsing activity to the developer, run analytics, sell data or use cloud processing. You do not need an account.
 
@@ -9,8 +9,9 @@ WebScaly enhances video on your device, on websites you approve. It does not sen
 - **Website addresses and permissions.** WebScaly reads the current website after you open its popup or press a WebScaly keyboard shortcut, stores the website origins you approve and checks parent/embedded-player addresses to enforce your choices. It does not keep a log of your browsing history. Temporary tab and frame context may contain page addresses while the browser session is running.
 - **Video content.** Decoded video frames and video dimensions are used locally for enhancement and comparison. Every few seconds a small thumbnail of the frame is analysed on your device to suggest an engine (for example, Anime4K for animation); it is discarded immediately. Frames are not uploaded or recorded. Audio and playback remain with the website.
 - **Snapshots.** When you choose Snapshot, the current enhanced frame is saved as a PNG through Chrome's normal download, on your device only. WebScaly never takes snapshots on its own.
-- **Settings.** Enhancement preferences, the interface language, approved sites and presets are saved in the extension's local browser storage. They are not synced to a WebScaly account or a remote server.
-- **Diagnostics.** Current player state, processing timings, errors and browser/GPU capabilities can be displayed locally to help troubleshoot. Copy report places them on your clipboard only when you ask. WebScaly does not send diagnostic reports automatically.
+- **Settings.** Enhancement preferences (including each engine's own picture settings), the interface language, approved sites and presets are saved in the extension's local browser storage. They are not synced to a WebScaly account or a remote server.
+- **Remembered embedded players.** When you allow a page and then its embedded player, WebScaly stores the two website origins as a pair (at most 100 pairs) in local extension storage, so the popup can show the player's step on your next visit. A pair is forgotten when either website is removed or its access is revoked. Pairs are not included in configuration exports.
+- **Diagnostics.** Current player state, processing timings, errors and browser/GPU capabilities can be displayed locally to help troubleshoot. Copy diagnostics places a short plain-text summary on your clipboard only when you ask; it leaves out website addresses, tab titles, browsing history and file paths. WebScaly does not send diagnostic reports automatically.
 - **Battery state.** If you turn on Battery saver, WebScaly checks whether the device is charging so it can use lighter processing while unplugged. The charging state is not stored.
 - **Interface language.** WebScaly reads Chrome's display language to show its interface in the same language, unless you choose another one in Settings. It is used only on your device.
 - **Toolbar badge and shortcuts.** The per-tab badge reflects whether a video in that tab is being enhanced. Keyboard shortcuts are handled by Chrome and act only on the current tab.
@@ -27,7 +28,7 @@ The optional compatibility player asks you to select a tab through Chrome's shar
 
 ## Storage, retention and your controls
 
-Preferences, presets and approved site origins remain in local extension storage until you change/remove them or uninstall WebScaly. Session approval intents and tab/frame context are stored in session storage and cleared when the browser session ends. Temporary rendering frames and buffers are discarded as processing stops and resources are released; WebScaly keeps no video archive.
+Preferences, presets, approved site origins and remembered player pairs remain in local extension storage until you change/remove them or uninstall WebScaly. Session approval intents and tab/frame context are stored in session storage and cleared when the browser session ends. Temporary rendering frames and buffers are discarded as processing stops and resources are released; WebScaly keeps no video archive.
 
 You can edit settings and remove website access in the interface. A configuration export is a local JSON file that includes your chosen settings and approved sites; you control whether to share or delete that file. Uninstalling removes the extension's storage, but does not delete files you exported yourself.
 

@@ -1,10 +1,11 @@
-import { beforeEach, it, expect, vi } from "vitest";
+import { beforeEach, describe, it, expect, vi } from "vitest";
 import {
   DEFAULTS,
   EMPTY,
   normalizeConfiguration,
 } from "../../src/shared/settings";
-import { invalidates, isBroad, permissionCovers } from "../../src/shared/permissions";
+import { invalidates, isBroad, permissionCovers, withoutRevoked } from "../../src/shared/permissions";
+import { MAX_PAIRS, pairedPlayers, prunePairs, rememberPair } from "../../src/shared/settings";
 import { LEGACY_PICTURE, tuned } from "../../src/shared/settings";
 let listener: any,
   local: Record<string, any>,
@@ -461,9 +462,32 @@ it("combines frame reports into one per-tab toolbar badge", async () => {
   await send({ type: "webscaly:report", state: "active" });
   expect(chrome.action.setBadgeText).toHaveBeenCalledTimes(3);
 });
+it("marks an engine suggestion as ON*, which a pause or an error still replaces", async () => {
+  const chrome = (globalThis as any).chrome;
+  const report = async (state: string, frame = 0) => {
+    await send({ type: "webscaly:report", state }, content("https://example.com", 4, frame));
+    await new Promise((r) => setTimeout(r, 0));
+  };
+  await report("suggest");
+  expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({ tabId: 4, text: "ON*" });
+  // Its own colour, far from the mint of plain ON.
+  expect(chrome.action.setBadgeBackgroundColor).toHaveBeenLastCalledWith({ tabId: 4, color: "#c4a5ff" });
+  // Another frame enhancing without a suggestion still shows the suggestion mark.
+  await report("active", 1);
+  expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({ tabId: 4, text: "ON*" });
+  // Switching engines (or the ×) clears it: the frame reports plain ON again.
+  await report("active");
+  expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({ tabId: 4, text: "ON" });
+  expect(chrome.action.setBadgeBackgroundColor).toHaveBeenLastCalledWith({ tabId: 4, color: "#79dfbd" });
+  await report("idle", 1);
+  await report("paused");
+  expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({ tabId: 4, text: "II" });
+  await report("unavailable");
+  expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({ tabId: 4, text: "!" });
+});
 it("stores preference patches from settings pages only", async () => {
   await send({ type: "webscaly:preferences", patch: { batterySaver: true, extra: 1 } });
-  expect(local.webscalyConfig.preferences).toEqual({ language: "default", levels: { spatial: "quality", anime4k: "quality", fsrcnnx: "quality" }, paused: false, batterySaver: true, welcomed: false });
+  expect(local.webscalyConfig.preferences).toEqual({ language: "default", levels: { spatial: "quality", anime4k: "quality", fsrcnnx: "quality" }, paused: false, batterySaver: true, welcomed: false, slowdownPrompt: true });
   expect(
     (await send({ type: "webscaly:preferences", patch: { paused: true } }, content())).ok,
   ).toBe(false);
@@ -790,6 +814,20 @@ it("a Setup level retunes that engine's profiles and is refused from a web page"
   const page = await send({ type: "webscaly:levels", algorithm: "anime4k", quality: "fast" }, { id: "test", url: "https://evil.test/", frameId: 0, tab: { id: 1 } });
   expect(page.ok).toBe(false);
   expect(local.webscalyConfig.preferences.levels.anime4k).toBe("balanced");
+  // Remembered values of that engine are retuned too (Deblock kept); other engines' memories are untouched.
+  local.webscalyConfig.sites = [{
+    origin: "https://film.test", subdomains: false,
+    settings: { ...DEFAULTS, algorithm: "fsrcnnx", engines: {
+      anime4k: { quality: "quality", strength: 0.9, denoise: 0.2, deband: 0.2, deblock: 0.4 },
+      spatial: { quality: "fast", strength: 0.3, denoise: 0.1, deband: 0.1, deblock: 0 },
+    } },
+  }];
+  await send({ type: "webscaly:levels", algorithm: "anime4k", quality: "fast" }, setupPage);
+  const memory = local.webscalyConfig.sites[0].settings.engines;
+  const { algorithm: _, ...fast } = tuned("anime4k", "fast");
+  expect(memory.anime4k).toEqual({ ...fast, deblock: 0.4 });
+  expect(memory.spatial).toEqual({ quality: "fast", strength: 0.3, denoise: 0.1, deband: 0.1, deblock: 0 });
+  expect(local.webscalyConfig.sites[0].settings.algorithm).toBe("fsrcnnx");
 });
 it("the cycle-engine shortcut applies the next engine's level", async () => {
   scopes.add("https://site.test/*");
@@ -842,4 +880,120 @@ it("the 0.6 upgrade never writes over the configuration when it cannot be read",
   chromeApi.storage.local.get = get;
   expect(set.mock.calls.filter(([v]: any[]) => "webscalyConfig" in v)).toEqual([]);
   expect(local.webscalyConfig).toEqual(before);
+});
+
+describe("remembered page/player pairs", () => {
+  const page = "https://parent.test", player = "https://example.com";
+  const site = (origin: string, subdomains = false) => ({ origin, subdomains, settings: DEFAULTS });
+  async function pairApproved() {
+    approved(page);
+    gesture = true;
+    const result = send({ type: "webscaly:approve", origin: player, settings: DEFAULTS, pairWith: page + "/watch?v=1" });
+    gesture = false;
+    allow(true);
+    expect((await result).ok).toBe(true);
+  }
+  it("are kept only when both websites have a profile, deduplicated, newest last and capped", () => {
+    const sites = [site(page), site(player), site("https://video.test", true)];
+    expect(
+      prunePairs(
+        [
+          { page, player },
+          { page: page + "/watch?x", player: player + "/embed" }, // same pair, normalized to origins
+          { page, player: page }, // a page paired with itself
+          { page, player: "https://unknown.test" }, // no profile
+          { page: "javascript:alert(1)", player }, // not a website
+          { page, player: "https://cdn.video.test" }, // covered by a subdomain profile
+          null,
+          "x",
+        ],
+        sites,
+      ),
+    ).toEqual([
+      { page, player },
+      { page, player: "https://cdn.video.test" },
+    ]);
+    const many = Array.from({ length: MAX_PAIRS + 5 }, (_, i) => ({ page, player: `https://p${i}.video.test` }));
+    const kept = prunePairs(many, sites);
+    expect(kept).toHaveLength(MAX_PAIRS);
+    expect(kept.at(-1)!.player).toBe(`https://p${MAX_PAIRS + 4}.video.test`);
+    expect(rememberPair([{ page, player }, { page: player, player: page }], page, player)).toEqual([
+      { page: player, player: page },
+      { page, player },
+    ]);
+    expect(pairedPlayers([{ page, player }, { page: player, player: page }], page)).toEqual([player]);
+    expect(pairedPlayers(undefined, page)).toEqual([]);
+  });
+  it("load from older files as an empty list", () => {
+    expect(normalizeConfiguration({ version: 2, sites: [site(page)] }).pairs).toEqual([]);
+    expect(normalizeConfiguration({ version: 2, sites: [site(page), site(player)], pairs: "x" }).pairs).toEqual([]);
+  });
+  it("a revocation drops only the pairs it covers; without a list nothing can be matched", () => {
+    const pairs = [{ page, player }, { page, player: "https://other.test" }];
+    expect(withoutRevoked(pairs, ["https://example.com/*"])).toEqual([{ page, player: "https://other.test" }]);
+    expect(withoutRevoked(pairs, ["https://*.parent.test/*"])).toEqual([]);
+    expect(withoutRevoked(pairs, undefined)).toEqual(pairs);
+  });
+  it("are remembered when the player is approved from the two-step card", async () => {
+    await pairApproved();
+    expect(local.webscalyConfig.pairs).toEqual([{ page, player }]);
+    expect(session.webscalyApprovalIntents).toEqual({});
+  });
+  it("are not remembered when the page itself has no profile", async () => {
+    gesture = true;
+    const result = send({ type: "webscaly:approve", origin: player, settings: DEFAULTS, pairWith: "https://elsewhere.test" });
+    gesture = false;
+    allow(true);
+    expect((await result).ok).toBe(true);
+    expect(local.webscalyConfig.sites.map((s: any) => s.origin)).toEqual([player]);
+    expect(local.webscalyConfig.pairs).toEqual([]);
+  });
+  it("are not remembered when access to the page was revoked while the player's prompt was open", async () => {
+    approved(page);
+    gesture = true;
+    const result = send({ type: "webscaly:approve", origin: player, settings: DEFAULTS, pairWith: page });
+    gesture = false;
+    scopes.delete(page + "/*");
+    allow(true);
+    expect((await result).ok).toBe(true);
+    expect(local.webscalyConfig.pairs).toEqual([]);
+  });
+  it("survive a worker restart between the prompt and the grant", async () => {
+    approved(page);
+    session.webscalyApprovalIntents = {
+      pending: { id: "pending", origin: player, subdomains: false, settings: DEFAULTS, created: Date.now(), pairWith: page },
+    };
+    scopes.add(player + "/*");
+    vi.resetModules();
+    await import("../../src/extension/background");
+    await send({ type: "webscaly:read" });
+    expect(local.webscalyConfig.pairs).toEqual([{ page, player }]);
+  });
+  it("are forgotten when either website is removed", async () => {
+    await pairApproved();
+    await send({ type: "webscaly:remove", origin: player });
+    expect(local.webscalyConfig.pairs).toEqual([]);
+    await pairApproved();
+    await send({ type: "webscaly:remove", origin: page });
+    expect(local.webscalyConfig.pairs).toEqual([]);
+  });
+  it("are forgotten when Chrome revokes either website", async () => {
+    await pairApproved();
+    const chrome = (globalThis as any).chrome;
+    for (const [fn] of chrome.permissions.onRemoved.addListener.mock.calls) fn({ origins: [player + "/*"] });
+    await send({ type: "webscaly:ping" });
+    await send({ type: "webscaly:defaults", settings: DEFAULTS }); // queued behind the revocation
+    expect(local.webscalyConfig.pairs).toEqual([]);
+    expect(local.webscalyConfig.sites.map((s: any) => s.origin)).toEqual([page, player]);
+  });
+  it("are never taken from an imported file, and a replace import prunes those of dropped websites", async () => {
+    await pairApproved();
+    const file = { ...EMPTY, sites: [site(page), site(player), site("https://new.test")], pairs: [{ page, player: "https://new.test" }] };
+    await send({ type: "webscaly:import", config: file });
+    expect(local.webscalyConfig.pairs).toEqual([{ page, player }]);
+    await send({ type: "webscaly:import", config: file, mode: "replace" });
+    expect(local.webscalyConfig.pairs).toEqual([{ page, player }]);
+    await send({ type: "webscaly:import", config: { ...file, sites: [site(page)] }, mode: "replace" });
+    expect(local.webscalyConfig.pairs).toEqual([]);
+  });
 });

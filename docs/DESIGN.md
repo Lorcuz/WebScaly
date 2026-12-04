@@ -235,7 +235,7 @@ A cool dark slate palette with one mint signal and two reserved state colours.
 - **Mint Wash** (accent-soft) and **Mint Hairline** (accent-line): the tinted fill and border of selected chips, pressed tool buttons, suggestion strips and step numerals. The wash is about 9% mint; it reads as "selected", never as a coloured panel.
 
 ### Secondary
-- **Warm Sand** (warn): warnings and pause only. Paused status dot, pressed pause button, GPU budget bar above 85% of the frame budget, adaptive-performance notes, preview labels, the notice strip (on a #2b281f well with a #514933 hairline).
+- **Warm Sand** (warn): warnings and pause only. Paused status dot, pressed pause button, GPU budget bar above 85% of the frame budget, slowdown and battery-saver notes, preview labels, the notice strip (on a #2b281f well with a #514933 hairline).
 
 ### Tertiary
 - **Soft Alert Pink** (alert): errors and blocked access only. Blocked status, unavailable power state on the player toolbar. Danger buttons use a softer pink text (#efb4bc) on a transparent fill with Alert Hairline (alert-line); hover fills with Alert Well (alert-well). Error messages sit on Alert Well with #65404b border and #ffc4ca text.
@@ -368,7 +368,7 @@ Isolated so the host page cannot style or capture it.
 - **Comparison slider** (isolated iframe): a 290 px pill with "Original" in grey and "Enhanced" in mint either side of a 3 px track and 13 px mint thumb.
 - **HUD** (shadow root): a 10px-radius translucent panel at the top-left with engine, backend, size, source and enhanced fps, GPU time and skipped frames in a two-column list, plus a 4 px budget bar. Never interactive.
 - **Toasts** (shadow root): a 7px-radius panel centred just below the top control band (14 px from the top when no controls are shown), never behind the toolbar or slider; it fades and settles 6 px in 180 ms, and the changed value is mint.
-- **Toolbar badge** (Chrome's action badge, per tab): ON on mint `#79dfbd`, ! on pink `#ff9aa4`, II on sand `#ddc48d`, dark slate text.
+- **Toolbar badge** (Chrome's action badge, per tab): ON on mint `#79dfbd`, ON* on lavender `#c4a5ff` (a better-suited engine is suggested; the one hue used only here, chosen to stand apart from mint, pink and sand at badge size), ! on pink `#ff9aa4`, II on sand `#ddc48d`, dark slate text.
 - **Split labels** (shadow root): 1 px mint divider with "Original" and "Enhanced" labels on 5px-radius panels, 96 px from the top in player layout (clear of the toolbar) and 10 px from the top in preview layout.
 - **Behaviour:** controls auto-hide after 2.6 s without pointer activity, like native player chrome; nothing ever catches clicks over native controls or captions.
 

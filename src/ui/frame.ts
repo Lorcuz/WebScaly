@@ -21,6 +21,7 @@ const ICONS = {
   original: icon('<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/>'),
   snapshot: icon('<path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.4"/>'),
   fullscreen: icon('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'),
+  loupe: icon('<circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/><path d="M10.5 8v5M8 10.5h5"/>'),
 };
 if (
   token &&
@@ -47,9 +48,10 @@ if (
       <button id="compare" class="icon" data-t-aria-label="toolbar_compare" data-t-title="toolbar_compare_help">${ICONS.compare}</button>
       <button id="original" class="icon" data-t-aria-label="toolbar_original" data-t-title="toolbar_original_help">${ICONS.original}</button>
       <button id="hud" class="text" data-t="toolbar_hud" data-t-title="toolbar_hud_help"></button>
+      <button id="loupe" class="icon loupe" aria-pressed="false" data-t-aria-label="toolbar_loupe" data-t-title="toolbar_loupe_help">${ICONS.loupe}<b class="zoom" aria-hidden="true"></b></button>
       <button id="snapshot" class="icon" data-t-aria-label="toolbar_snapshot" data-t-title="toolbar_snapshot_help">${ICONS.snapshot}</button>
       <button id="fullscreen" class="icon" data-t-aria-label="toolbar_fullscreen" data-t-title="toolbar_fullscreen_help">${ICONS.fullscreen}</button>`;
-    for (const action of ["toggle", "compare", "hud", "snapshot", "fullscreen"])
+    for (const action of ["toggle", "compare", "hud", "snapshot", "fullscreen", "loupe"])
       document
         .getElementById(action)!
         .addEventListener("click", () => send(action));
@@ -158,6 +160,13 @@ if (
     }
     const fullscreen = document.getElementById("fullscreen");
     fullscreen?.setAttribute("aria-pressed", String(e.data.fullscreen === true));
+    const loupe = document.getElementById("loupe"),
+      zoom = [2, 4].includes(e.data.loupe) ? (e.data.loupe as number) : 0;
+    if (loupe) {
+      loupe.setAttribute("aria-pressed", String(zoom > 0));
+      loupe.dataset.zoom = String(zoom);
+      loupe.querySelector(".zoom")!.textContent = zoom ? `${zoom}×` : "";
+    }
   });
   // Labels follow the interface language; the controls announce themselves once they are labelled.
   const relabel = () => {

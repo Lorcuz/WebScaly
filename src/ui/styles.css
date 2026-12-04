@@ -520,23 +520,58 @@ svg {
   opacity: 0.45;
   cursor: default;
 }
-.suggestion {
+/* Engine suggestion above the Engine selector: highlighted, one line where it fits, dismissible. It sits
+   closer to the selector it is about than the popup's usual gap. */
+.recommend {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 7px 8px 7px 11px;
+  gap: 8px;
+  margin-bottom: -4px;
+  padding: 5px 5px 5px 10px;
   border: 1px solid var(--accent-line);
   border-radius: var(--radius-sm);
   background: var(--accent-soft);
   color: var(--text-2);
   font-size: 12px;
+  line-height: 1.35;
 }
-.suggestion strong {
+.recommend > svg {
+  flex: none;
+  color: var(--accent);
+}
+.recommend > span {
+  flex: 1;
+  min-width: 0;
+}
+.recommend strong {
   color: var(--text);
   font-weight: 600;
 }
-.suggestion .btn {
-  margin-left: auto;
+.recommend .btn {
+  flex: none;
+}
+.iconbtn.small {
+  width: 24px;
+  height: 24px;
+  flex: none;
+}
+/* A sustained slowdown: its note takes the card's first line; the buttons take the battery note's place. */
+.stage .slowdown {
+  margin-top: 2px;
+}
+.stage .slowdown,
+.stage .reload {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.stage .reload p {
+  flex-basis: 100%;
+}
+.stage .reload .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 /* ---------- Live status ---------- */
@@ -893,6 +928,67 @@ svg {
 .picture > .label {
   min-width: 52px;
 }
+/* One-click presets in the popup: three presets and "Custom" (opens fine-tuning), as one segmented row. */
+.preset-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.preset-row button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  min-height: 30px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 500;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    background var(--fast) ease,
+    color var(--fast) ease;
+}
+.preset-row button:hover:not(:disabled) {
+  color: var(--text);
+}
+.preset-row button[aria-pressed="true"],
+.preset-row button.tune[data-current="true"] {
+  background: var(--surface-3);
+  color: var(--accent);
+}
+.preset-row button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.preset-row button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.preset-row .tune svg {
+  flex: none;
+  transition: transform 200ms var(--ease);
+}
+.preset-row .tune[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.fine-tune {
+  display: grid;
+  gap: 10px;
+  padding: 2px 0 4px;
+}
+.about-diagnostics > div {
+  display: flex;
+}
 .player-note {
   grid-column: 2;
   color: var(--accent);
@@ -998,21 +1094,103 @@ svg {
   margin-top: 1px;
   color: var(--accent);
 }
-.embed {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
+/* Two-step access for a player embedded from another website: the page, then the player's own website. */
+/* The card is extra content in a popup Chrome caps at 600 px: sections sit a little closer while it shows. */
+.popup:has(.embed-steps) {
+  gap: 8px;
+}
+.embed-steps {
+  display: grid;
+  gap: 4px;
+  padding: 7px 10px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.embed-steps h2 {
+  justify-self: start;
   font-size: 12px;
-  color: var(--text-2);
-}
-.embed strong {
+  font-weight: 600;
+  line-height: 1.35;
   color: var(--text);
+  text-wrap: balance;
 }
-.embed .btn {
-  margin-left: auto;
+.embed-steps h2.hint-text {
+  cursor: help;
+  text-decoration: underline dotted #9aafbd80;
+  text-underline-offset: 3px;
+  border-radius: 3px;
+}
+.embed-steps p {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: break-word;
+  text-wrap: pretty;
+}
+.embed-steps ol {
+  display: grid;
+  gap: 3px;
+  margin: 1px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.embed-steps li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 28px;
+}
+.embed-steps .step-n {
+  display: grid;
+  place-items: center;
+  inline-size: 20px;
+  block-size: 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+}
+.embed-steps li[data-done="true"] .step-n {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+.embed-steps .step-site {
+  display: grid;
+  min-inline-size: 0;
+}
+/* A host name stays on one line; its full text is the title and the button's accessible name. */
+.embed-steps .step-site strong {
+  line-height: 1.2;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+.embed-steps .step-site small {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.2;
+  overflow-wrap: break-word;
+}
+.embed-steps .step-status {
+  color: var(--warn);
+}
+.embed-steps .step-status::before {
+  content: "·";
+  margin-inline-end: 6px;
+  color: var(--muted);
+}
+.embed-steps li > .btn,
+.embed-steps li > .pill {
+  justify-self: end;
 }
 .popup footer {
   display: flex;
