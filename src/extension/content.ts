@@ -278,7 +278,18 @@ else {
       /* Battery status is unavailable in this frame. */
     }
   }
-  const sourceOf = (v: HTMLVideoElement) => v.currentSrc || v.src || "";
+  // A stream without a URL (srcObject) is identified by the object itself, so a new stream is a new source.
+  const streams = new WeakMap<object, string>();
+  let streamCount = 0;
+  const sourceOf = (v: HTMLVideoElement) => {
+    const stream = v.srcObject;
+    if (stream) {
+      let id = streams.get(stream);
+      if (!id) streams.set(stream, (id = `stream:${++streamCount}`));
+      return id;
+    }
+    return v.currentSrc || v.src || "";
+  };
   /** The renderer's engine suggestion, unless it was dismissed for this video and source. */
   function suggestion(v: HTMLVideoElement, r: VideoRenderer): Algorithm | undefined {
     const engine = r.diagnostics.recommend,
@@ -347,6 +358,7 @@ else {
   /** Whether renderers should exist at all (a disabled site keeps them only for its toolbar). */
   const wanted = () =>
     !!site && !prefs.paused && (site.settings.enabled || site.settings.controls);
+  const enhancing = () => !!site && !prefs.paused && site.settings.enabled;
   async function scan() {
     if (!active || dead) return;
     if (!chrome.runtime?.id) {
@@ -599,7 +611,8 @@ else {
       deactivate();
       return;
     }
-    const was = wanted();
+    const was = wanted(),
+      wasEnhancing = enhancing();
     site = {
       origin,
       subdomains: profile.subdomains === true,
@@ -609,7 +622,8 @@ else {
     setLocale(resolveLocale(prefs.language));
     void watchBattery();
     apply();
-    if (!was && wanted()) rescan();
+    // Enhance turning on rescans even when the toolbar alone already kept the page watched.
+    if ((!was && wanted()) || (!wasEnhancing && enhancing())) rescan();
   };
   chrome.storage.onChanged.addListener(storage);
   function destroy() {

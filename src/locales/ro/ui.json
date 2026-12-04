@@ -207,7 +207,7 @@
   "access_ask_confirm_body_none": "Chrome elimină accesul WebScaly la toate site-urile. De acum înainte, permiteți dvs. fiecare site în parte.",
   "access_ask_confirm": "Permisiune pentru fiecare site",
   "setup_quality_title": "Calitatea imaginii",
-  "setup_quality_note": "Nivelul de la care pornește fiecare motor. Nivelurile mai ridicate sunt mai clare și mai curate, dar solicită mai mult placa grafică; dacă redarea nu poate ține pasul, WebScaly reduce singur nivelul.",
+  "setup_quality_note": "Nivelul de la care pornește fiecare motor. Nivelurile mai ridicate sunt mai clare și mai curate, dar solicită mai mult placa grafică; dacă redarea nu poate ține pasul, fereastra pop-up propune reducerea lui.",
   "setup_quality_help": "Fiecare nivel setează filtrul de scalare împreună cu claritatea, reducerea zgomotului și netezirea gradientelor. Modificarea lui actualizează și site-urile care folosesc acest motor.",
   "setup_level_label": "Nivel de calitate pentru {engine}",
   "setup_level_fast": "Cel mai ușor",

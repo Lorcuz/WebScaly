@@ -536,6 +536,9 @@ test("FSRCNNX pipelines compile once per device and are reused after a resolutio
   await active(page);
   await page.waitForFunction(() => !!(window.harness.renderer as any)?.enhancement?.hint, undefined, { timeout: 10000 });
   await page.waitForTimeout(500);
+  // Each step must still run FSRCNNX: a fallback to Spatial Detail would also compile nothing.
+  const fsrcnnx = async () => expect(await page.evaluate(() => window.harness.renderer!.diagnostics.algorithm)).toBe("fsrcnnx");
+  await fsrcnnx();
   await page.evaluate(() => {
     const d = (window.harness.renderer as any).device;
     (window as any).compiles = 0;
@@ -560,6 +563,7 @@ test("FSRCNNX pipelines compile once per device and are reused after a resolutio
   await active(page);
   await page.waitForTimeout(800);
   expect(await take()).toBe(0);
+  await fsrcnnx();
   // Background release and return within the device's idle grace period.
   await page.evaluate(() => (((window.harness.renderer as any).constructor as { hiddenReleaseMs: number }).hiddenReleaseMs = 400));
   const setHidden = (h: boolean) =>
@@ -575,6 +579,7 @@ test("FSRCNNX pipelines compile once per device and are reused after a resolutio
   await page.waitForTimeout(800);
   expect(await take()).toBe(0);
   expect(await page.evaluate(() => (window.harness.renderer as any).device === (window as any).countedDevice)).toBe(true);
+  await fsrcnnx();
   // Switching away and back to FSRCNNX.
   for (const algorithm of ["spatial", "fsrcnnx"]) {
     await page.evaluate(async (algorithm) => {
@@ -585,5 +590,6 @@ test("FSRCNNX pipelines compile once per device and are reused after a resolutio
     await page.waitForTimeout(500);
   }
   expect(await take()).toBe(0);
+  await fsrcnnx();
   expect(errors).toEqual([]);
 });

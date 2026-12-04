@@ -237,6 +237,13 @@ async function finishIntent(intent: ApprovalIntent, settled = false) {
     if (settled) await clearIntent(intent.id);
     return readConfiguration();
   }
+  // A pair is remembered only while the page still has a profile and Chrome's grant for it: access to the
+  // page may have been revoked while the player's prompt was open.
+  let pairWith: string | undefined;
+  if (typeof intent.pairWith === "string" && intent.pairWith !== site.origin) {
+    const page = profileFor(intent.pairWith, await readConfiguration());
+    if (page && (await granted(page))) pairWith = intent.pairWith;
+  }
   const next = await update((c) => ({
     ...c,
     sites: [
@@ -249,10 +256,7 @@ async function finishIntent(intent: ApprovalIntent, settled = false) {
       },
     ],
     // Pruned on normalization unless the page has a profile too (it was approved in the card's first step).
-    pairs:
-      typeof intent.pairWith === "string" && intent.pairWith !== site.origin
-        ? rememberPair(c.pairs, intent.pairWith, site.origin)
-        : c.pairs,
+    pairs: pairWith ? rememberPair(c.pairs, pairWith, site.origin) : c.pairs,
   }));
   await clearIntent(intent.id);
   return next;
@@ -748,6 +752,8 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, reply) => {
                     : s;
                 }),
                 preferences: c.preferences,
+                // Pairs are never imported; those touching a dropped website are pruned.
+                pairs: c.pairs,
               }
             : mergeConfiguration(c, incoming, carriesDefaults(m.config));
       // A replace stops only websites that it drops or narrows; kept websites keep enhancing.

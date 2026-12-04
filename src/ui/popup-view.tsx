@@ -141,10 +141,10 @@ export function Popup() {
   // Every picture change goes through expandPicture, so each engine keeps its own values.
   const choose = (patch: Partial<Settings>) => set(expandPicture(settings, patch, levels));
   // The enhancing player of the profile shown here (an embedded player runs another website's profile).
-  const running =
-    renderer?.state === "active" && (!renderer.origin || profileFor(renderer.origin, config)?.origin === selected?.origin)
-      ? renderer
-      : undefined;
+  // Frames answer in any order, so every active player is searched, not only the first one.
+  const running = status?.renderers.find(
+    (r) => r.state === "active" && (!r.origin || profileFor(r.origin, config)?.origin === selected?.origin),
+  );
   // Battery saver runs a lighter level than the one saved: the selector shows the level that actually runs.
   const quality = (running?.adaptiveSteps?.length ? running.picture?.quality : undefined) ?? settings.quality;
   // A sustained slowdown is offered, never applied; "Don't show again" turns the offer off everywhere. The

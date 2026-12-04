@@ -206,7 +206,7 @@
   "access_ask_confirm_body_none": "Chrome, WebScaly'nin tüm web sitelerine erişimini kaldırır. Bundan sonra her web sitesini kendiniz onaylarsınız.",
   "access_ask_confirm": "Her web sitesi için sor",
   "setup_quality_title": "Görüntü kalitesi",
-  "setup_quality_note": "Her motorun başladığı seviye. Yüksek seviyeler daha keskin ve temizdir ama ekran kartınızı daha çok zorlar; oynatma yetişemezse WebScaly seviyeyi kendisi düşürür.",
+  "setup_quality_note": "Her motorun başladığı seviye. Yüksek seviyeler daha keskin ve temizdir ama ekran kartınızı daha çok zorlar; oynatma yetişemezse açılır pencere seviyeyi düşürmeyi önerir.",
   "setup_quality_help": "Her seviye, ölçekleme filtresini keskinleştirme, gürültü azaltma ve bant giderme ile birlikte ayarlar. Değiştirmek, bu motoru kullanan web sitelerini de günceller.",
   "setup_level_label": "{engine} için kalite seviyesi",
   "setup_level_fast": "En hafif",

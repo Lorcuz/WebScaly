@@ -58,7 +58,8 @@ fn shade(uv: vec2f, p: vec2i) -> vec3f {
     if (d < radius) {
       // Magnified with whole output pixels (nearest), so single-pixel detail and artefacts stay visible.
       let q = centre + (v.pos.xy - centre) / params.loupeZoom;
-      var c = shade(q / size, vec2i(floor(q)));
+      // Both sides sample the centre of the same output pixel, so the original side is not smoothed either.
+      var c = shade((floor(q) + 0.5) / size, vec2i(floor(q)));
       // A two-tone rim keeps the lens visible on both dark and bright pictures.
       if (d > radius - 2.0) { c = vec3f(1.0); } else if (d > radius - 4.0) { c = vec3f(0.0); }
       return vec4f(c, 1.0);

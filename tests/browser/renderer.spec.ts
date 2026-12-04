@@ -446,6 +446,7 @@ test("a video paused for long releases its surfaces, keeps pipelines warm and co
   await active(page);
   await page.evaluate(() => (((window.harness.renderer as any).constructor as { pausedReleaseMs: number }).pausedReleaseMs = 400));
   await countCompiles(page);
+  await page.evaluate(() => ((window as any).parkedDevice = (window.harness.renderer as any).device));
   await page.evaluate(() => window.harness.video.pause());
   // A short pause keeps everything.
   await page.waitForTimeout(150);
@@ -461,7 +462,8 @@ test("a video paused for long releases its surfaces, keeps pipelines warm and co
   await active(page);
   const resumed = await parkedState(page);
   expect(resumed).toMatchObject({ parked: false, enhancement: true, canvas: true });
-  // The device and its compiled pipelines stayed warm: the rebuild compiled nothing.
+  // The device and its compiled pipelines stayed warm: the rebuild compiled nothing, on the same device.
+  expect(await page.evaluate(() => (window.harness.renderer as any).device === (window as any).parkedDevice)).toBe(true);
   expect(await page.evaluate(() => (window as any).compiles)).toBe(0);
   expect(errors).toEqual([]);
 });
@@ -601,7 +603,13 @@ test("WebGPU Deblock smooths compression blocks but keeps real edges, with no GP
         for (let x = width * 0.05; x < width * 0.7; x++) variation += (at(x + 1, y) - at(x, y)) ** 2;
       const black = at(width * 0.8, height / 2),
         white = at(width * 0.95, height / 2);
-      return { variation, edge: white - black, size: `${width}x${height}`, gpuErrors: (window as any).gpuErrors as number };
+      // Width of the hard edge: pixels between clearly black and clearly white along the middle row.
+      let ramp = 0;
+      for (let x = Math.round(width * 0.8); x < width * 0.95; x++) {
+        const v = at(x, height / 2);
+        if (v > 40 && v < 215) ramp++;
+      }
+      return { variation, edge: white - black, ramp, width, size: `${width}x${height}`, gpuErrors: (window as any).gpuErrors as number };
     }, deblock);
   const off = await measure(0),
     on = await measure(1);
@@ -609,6 +617,8 @@ test("WebGPU Deblock smooths compression blocks but keeps real edges, with no GP
   expect(on.variation).toBeLessThan(off.variation * 0.8);
   expect(on.edge).toBeGreaterThan(200);
   expect(off.edge).toBeGreaterThan(200);
+  // The hard edge stays as sharp as without Deblock (within one source pixel at the output scale).
+  expect(on.ramp).toBeLessThanOrEqual(off.ramp + Math.ceil(on.width / 640));
   expect(on.gpuErrors).toBe(0);
   expect(errors).toEqual([]);
 });

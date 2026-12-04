@@ -10,7 +10,7 @@ import type {
   RendererState,
   UnavailableReason,
 } from "../shared/player-status";
-import { expandPicture, lowerQuality, pictureOf, type EngineLevels, type Picture, type Settings } from "../shared/settings-core";
+import { expandPicture, lowerQuality, pictureOf, type Algorithm, type EngineLevels, type Picture, type Settings } from "../shared/settings-core";
 import { english, msg, type Msg } from "../shared/i18n";
 import { keyOf } from "../shared/keyed-error";
 import { captureError, releaseSnapshot, snapshot } from "./source-frame";
@@ -261,7 +261,11 @@ export class VideoRenderer {
           this.hiddenTimer = setTimeout(() => this.suspend(), VideoRenderer.hiddenReleaseMs);
           return;
         }
-        if (this.pip) return;
+        if (this.pip) {
+          // Picture-in-Picture keeps its own release deadline while the tab is shown again.
+          if (this.active) this.hiddenTimer = setTimeout(() => this.suspend(), VideoRenderer.hiddenReleaseMs);
+          return;
+        }
         if (this.suspended) {
           this.suspended = false;
           void this.start();
@@ -567,7 +571,16 @@ export class VideoRenderer {
   }
   /** Releases the GPU pipeline of a tab that has stayed in the background (see hiddenReleaseMs). */
   private suspend() {
-    if (!(document.hidden || this.pip) || !this.active || this.disposed) return;
+    if (!(document.hidden || this.pip) || this.disposed) return;
+    // A paused video parked before the deadline gives back its device hold too; it stays parked (a play,
+    // the loupe or a snapshot rebuilds it), only without keeping the device and its pipelines warm.
+    if (!this.active && this.parked) {
+      const release = this.parked;
+      this.parked = () => {};
+      release();
+      return;
+    }
+    if (!this.active) return;
     this.stop();
     this.suspended = true;
     if (this.pip) this.setState("waiting", msg("status_pip"));
@@ -609,6 +622,9 @@ export class VideoRenderer {
     this.diagnostics.pip = on || undefined;
     clearTimeout(this.hiddenTimer);
     if (on) {
+      // Nothing is drawn on the page in Picture-in-Picture, so a waiting snapshot cannot be taken.
+      this.snapshotRequest?.(null);
+      this.snapshotRequest = undefined;
       if (!this.active) return;
       this.reset();
       this.view.showCanvas(false);
@@ -679,6 +695,10 @@ export class VideoRenderer {
     this.active = true;
     this.failures = 0;
     this.governor.settle(performance.now(), GRACE_MS);
+    // In Picture-in-Picture (entered before or while this renderer started) nothing is drawn, not even
+    // the first frame; the state is reported below.
+    const inPip = this.pip || document.pictureInPictureElement === this.video;
+    this.pip = inPip;
     this.setState("active", this.runningMessage);
     // The backend may have changed (WebGL fallback or back to WebGPU): the suggestion follows it.
     this.recommendation();
@@ -692,9 +712,7 @@ export class VideoRenderer {
       clearTimeout(this.hiddenTimer);
       this.hiddenTimer = setTimeout(() => this.suspend(), VideoRenderer.hiddenReleaseMs);
     }
-    // In Picture-in-Picture (entered before or while this renderer started): report it and draw nothing.
-    if (document.pictureInPictureElement === this.video) this.pip = true;
-    if (this.pip) {
+    if (inPip) {
       this.pip = false;
       this.setPip(true);
     }
@@ -922,7 +940,11 @@ export class VideoRenderer {
   }
   /** The engine suggestion follows the content estimate, the engine in use and the graphics backend. */
   private recommendation() {
-    const next = recommendEngine(this.diagnostics.hint, this.settings.algorithm, this.diagnostics.backend);
+    // Measured against the engine that actually started (a failed Anime4K falls back to Spatial Detail);
+    // nothing is suggested before an engine is running.
+    const next = this.active
+      ? recommendEngine(this.diagnostics.hint, this.diagnostics.algorithm as Algorithm, this.diagnostics.backend)
+      : undefined;
     if (next === this.diagnostics.recommend) return;
     this.diagnostics.recommend = next;
     this.services?.onState?.(this.diagnostics);
@@ -984,6 +1006,9 @@ export class VideoRenderer {
   setBattery(on: boolean) {
     if (this.battery === on) return;
     this.battery = on;
+    // What runs changes (battery saver lowers it), so the slowdown check starts again from there.
+    this.governor.reset();
+    this.setSlowdown(false);
     if (this.settings.enabled) void this.configure(this.settings);
   }
   setOriginal(on: boolean) {
@@ -994,8 +1019,9 @@ export class VideoRenderer {
   /** Resolves with a PNG of the current enhanced frame (comparison split excluded). */
   async snapshot(): Promise<Blob | null> {
     // A paused video whose surfaces were released is rebuilt first, then captured.
+    if (this.pip) return null;
     if (!this.active && this.parked) await this.start();
-    if (!this.active) return null;
+    if (!this.active || this.pip) return null;
     this.snapshotRequest?.(null);
     return new Promise((resolve) => {
       this.snapshotRequest = resolve;

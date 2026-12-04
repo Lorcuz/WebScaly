@@ -205,7 +205,7 @@
   "access_ask_confirm_body_none": "Chrome 将移除 WebScaly 对所有网站的访问权限。今后需要由您逐个允许网站。",
   "access_ask_confirm": "逐个网站询问",
   "setup_quality_title": "画质",
-  "setup_quality_note": "每个引擎的初始画质级别。级别越高，画面越锐利、越干净，但对显卡的要求也越高；如果播放跟不上，WebScaly 会自动降低级别。",
+  "setup_quality_note": "每个引擎的初始画质级别。级别越高，画面越锐利、越干净，但对显卡的要求也越高；如果播放跟不上，弹出窗口会建议降低级别。",
   "setup_quality_help": "每个级别会同时设置放大滤镜以及锐化、降噪和去色带。更改后，使用此引擎的网站也会随之更新。",
   "setup_level_label": "{engine} 的画质级别",
   "setup_level_fast": "最轻量",

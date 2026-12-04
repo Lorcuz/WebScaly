@@ -52,6 +52,10 @@ describe("slowdown detection", () => {
     // The governor has no level or plan of its own: nothing is lowered behind the user's back.
     expect(Object.keys(h)).not.toContain("level");
   });
+  it("a window with too few frames breaks the streak", () => {
+    const g = new Governor();
+    expect(run(g, [heavy, heavy, { decoded: 5, dropped: 2 }, heavy, heavy, heavy])).toEqual([false, false, false, false, false, true]);
+  });
   it("treats GPU time near the frame budget as overload", () => {
     const g = new Governor();
     expect(run(g, Array.from({ length: 3 }, () => ({ decoded: 60, dropped: 0, gpuMs: 31 })))).toEqual([false, false, true]);

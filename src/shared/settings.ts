@@ -108,6 +108,7 @@ export function mergeConfiguration(
     defaults: takeDefaults ? incoming.defaults : current.defaults,
     sites,
     presets,
-    pairs: [...current.pairs, ...incoming.pairs],
+    // Remembered page/player pairs stay on this device; a file never adds any.
+    pairs: current.pairs,
   });
 }

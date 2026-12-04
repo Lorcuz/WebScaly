@@ -275,7 +275,13 @@ export class PlayerOverlay {
   private sendLoupe() {
     this.loupeFrame = 0;
     const point = this.loupePoint;
-    if (!this.loupeZoom || !point || !this.canvasShown) {
+    // A released (parked) video hides its canvas: turning the loupe on still wakes the renderer, with a
+    // lens of radius 0 until the canvas is shown again and the pointer position can be measured.
+    if (!this.canvasShown) {
+      this.actions.loupe?.(this.loupeZoom ? [0.5, 0.5, 0, this.loupeZoom] : undefined);
+      return;
+    }
+    if (!this.loupeZoom || !point) {
       this.actions.loupe?.(undefined);
       return;
     }
@@ -313,6 +319,8 @@ export class PlayerOverlay {
       return Math.min(1, Math.max(0, (e.clientX - p.left) / Math.max(1, p.width)));
     };
     const labels = () => g.toggleAttribute("data-active", this.dragging !== undefined);
+    // The split before the drag: a cancelled drag goes back to it (moves update the settings live).
+    let before = this.settings.split;
     g.addEventListener(
       "pointerdown",
       (e) => {
@@ -320,6 +328,7 @@ export class PlayerOverlay {
         e.preventDefault();
         e.stopPropagation();
         g.setPointerCapture(e.pointerId);
+        before = this.settings.split;
         this.dragging = e.pointerId;
         labels();
         this.wake();
@@ -342,7 +351,7 @@ export class PlayerOverlay {
       if (e.isTrusted && e.type === "pointerup") {
         e.stopPropagation();
         this.actions.change({ split: at(e) }, true);
-      } else this.actions.change({ split: this.settings.split }, true);
+      } else this.actions.change({ split: before }, true);
     };
     for (const event of ["pointerup", "pointercancel", "lostpointercapture"] as const)
       g.addEventListener(event, end, opts);

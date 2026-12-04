@@ -206,7 +206,7 @@
   "access_ask_confirm_body_none": "O Chrome remove o acesso do WebScaly a todos os sites. A partir de agora, é você quem aprova cada site.",
   "access_ask_confirm": "Perguntar para cada site",
   "setup_quality_title": "Qualidade da imagem",
-  "setup_quality_note": "O nível inicial de cada mecanismo. Níveis mais altos são mais nítidos e limpos, mas exigem mais da sua placa de vídeo; se a reprodução não acompanhar, o WebScaly reduz o nível sozinho.",
+  "setup_quality_note": "O nível inicial de cada mecanismo. Níveis mais altos são mais nítidos e limpos, mas exigem mais da sua placa de vídeo; se a reprodução não acompanhar, o pop-up oferece reduzi-lo.",
   "setup_quality_help": "Cada nível define o filtro de ampliação junto com a nitidez, a redução de ruído e a suavização de degradês. Alterá-lo também atualiza os sites que usam este mecanismo.",
   "setup_level_label": "Nível de qualidade para {engine}",
   "setup_level_fast": "Mais leve",

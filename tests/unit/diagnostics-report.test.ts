@@ -85,6 +85,9 @@ describe("Copy diagnostics report", () => {
     expect(text).not.toMatch(/\/home|~\/|\/Videos|secret|@/);
     expect(text).toContain("Browser: Chrome 142.0.7444.60 on Linux [removed]");
   });
+  it("removes paths that follow punctuation", () => {
+    expect(scrub(`Driver (${UNIX_HOME}/private) [${UNIX_HOME}/x/y]`)).toBe("Driver ([removed]) [[removed]]");
+  });
   it("keeps version numbers while removing host names", () => {
     expect(scrub("Driver 31.0.15.5222 on gpu.vendor.com")).toBe("Driver 31.0.15.5222 on [removed]");
   });

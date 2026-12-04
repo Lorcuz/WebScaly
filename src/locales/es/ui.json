@@ -206,7 +206,7 @@
   "access_ask_confirm_body_none": "Chrome quita el acceso de WebScaly a todos los sitios web. A partir de ahora, apruebas tú cada sitio web.",
   "access_ask_confirm": "Preguntar en cada sitio web",
   "setup_quality_title": "Calidad de imagen",
-  "setup_quality_note": "El nivel con el que empieza cada motor. Los niveles más altos son más nítidos y limpios, pero exigen más a tu tarjeta gráfica; si la reproducción no da abasto, WebScaly baja el nivel por sí solo.",
+  "setup_quality_note": "El nivel con el que empieza cada motor. Los niveles más altos son más nítidos y limpios, pero exigen más a tu tarjeta gráfica; si la reproducción no da abasto, la ventana emergente ofrece bajarlo.",
   "setup_quality_help": "Cada nivel define el filtro de escalado junto con la nitidez, la reducción de ruido y la reducción de bandas. Al cambiarlo, también se actualizan los sitios web que usan este motor.",
   "setup_level_label": "Nivel de calidad para {engine}",
   "setup_level_fast": "El más ligero",

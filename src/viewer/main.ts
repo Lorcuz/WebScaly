@@ -272,14 +272,16 @@ preview.addEventListener("pointerup", () => {
 });
 /**
  * Starts (or restarts) enhancement of the shared picture. With `note`, the status line keeps that message
- * instead of the renderer's progress, unless enhancement fails.
+ * instead of the renderer's progress, unless enhancement fails or is skipped.
  */
 async function enable(note?: Msg) {
   if (!stream) return;
   renderer?.dispose();
   selection.hidden = true;
+  // The note covers the start only: a picture that will not be enhanced (failed, or skipped by the size
+  // limit) says so.
   const report = (d: Diagnostics) => {
-    if (note && d.state !== "unavailable") return;
+    if (note && d.state !== "unavailable" && d.state !== "skipped") return;
     say(d, d.state === "unavailable" ? "error" : "info");
   };
   renderer = new VideoRenderer(

@@ -206,7 +206,7 @@
   "access_ask_confirm_body_none": "Chrome entfernt den Zugriff von WebScaly auf alle Websites. Ab jetzt lassen Sie jede Website selbst zu.",
   "access_ask_confirm": "Für jede Website fragen",
   "setup_quality_title": "Bildqualität",
-  "setup_quality_note": "Die Stufe, mit der jede Engine startet. Höhere Stufen sind schärfer und sauberer, beanspruchen Ihre Grafikkarte aber stärker; wenn die Wiedergabe nicht mithält, senkt WebScaly die Stufe von selbst.",
+  "setup_quality_note": "Die Stufe, mit der jede Engine startet. Höhere Stufen sind schärfer und sauberer, beanspruchen Ihre Grafikkarte aber stärker; wenn die Wiedergabe nicht mithält, bietet das Pop-up an, sie zu senken.",
   "setup_quality_help": "Jede Stufe legt den Skalierungsfilter zusammen mit Schärfen, Rauschminderung und dem Glätten von Verläufen fest. Eine Änderung gilt auch für die Websites, die diese Engine verwenden.",
   "setup_level_label": "Qualitätsstufe für {engine}",
   "setup_level_fast": "Am sparsamsten",

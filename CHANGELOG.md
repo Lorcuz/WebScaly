@@ -41,7 +41,7 @@ One-click picture presets, a Deblock filter, a draggable comparison split with a
 - On a Display P3 screen, videos that declare wide-gamut primaries (BT.2020 or P3) are shown in Display P3. Everything else, including ordinary web video, stays sRGB exactly as before. This widens the colour range only; it is not HDR.
 
 ### Players from another website
-- When you allow a page and then its embedded player from the two-step card, WebScaly remembers that the two belong together. On a later visit the card shows the player's step right away if its access is missing, before the page's frames are found. The pair is forgotten when either website is removed, when Chrome's access to either is revoked, and when a replace import brings its own list.
+- When you allow a page and then its embedded player from the two-step card, WebScaly remembers that the two belong together. On a later visit the card shows the player's step right away if its access is missing, before the page's frames are found. The pair is forgotten when either website is removed or Chrome's access to either is revoked (also while the player's prompt is still open). Pairs stay on this device: configuration exports leave them out and imports never add any.
 
 ### No more automatic quality drops
 - WebScaly no longer lowers quality, size or engine by itself. When playback keeps falling behind because the graphics card cannot keep up, the popup says so and offers **Lower quality** (the next lighter level, then a lower size limit) and **Don't show again**; the video shows a short notice. Settings → Behavior → Suggest lowering quality turns the offer back on.

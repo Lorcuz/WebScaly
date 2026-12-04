@@ -208,7 +208,7 @@
   "access_ask_confirm_body_none": "Chrome usunie dostęp WebScaly do wszystkich witryn. Od teraz każdą witrynę zatwierdzasz osobno.",
   "access_ask_confirm": "Pytaj o każdą witrynę",
   "setup_quality_title": "Jakość obrazu",
-  "setup_quality_note": "Poziom, od którego zaczyna każdy silnik. Wyższe poziomy dają ostrzejszy i czystszy obraz, ale bardziej obciążają kartę graficzną; jeśli odtwarzanie nie nadąża, WebScaly sam obniża poziom.",
+  "setup_quality_note": "Poziom, od którego zaczyna każdy silnik. Wyższe poziomy dają ostrzejszy i czystszy obraz, ale bardziej obciążają kartę graficzną; jeśli odtwarzanie nie nadąża, okienko proponuje jego obniżenie.",
   "setup_quality_help": "Każdy poziom ustawia filtr skalowania razem z wyostrzaniem, odszumianiem i usuwaniem pasm. Zmiana dotyczy też witryn, które używają tego silnika.",
   "setup_level_label": "Poziom jakości silnika {engine}",
   "setup_level_fast": "Najlżejszy",

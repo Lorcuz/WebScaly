@@ -88,7 +88,11 @@ export class Governor {
     this.start = sample.now;
     this.decoded = sample.decoded;
     this.dropped = sample.dropped;
-    if (decoded + dropped < 8) return false;
+    // Too few frames to judge: the streak is broken, so the windows that report are consecutive.
+    if (decoded + dropped < 8) {
+      this.strikes = 0;
+      return false;
+    }
     this.strikes = overloaded(decoded, dropped, sample, this.threshold) ? this.strikes + 1 : 0;
     if (this.strikes < this.sustained) return false;
     this.slow = true;

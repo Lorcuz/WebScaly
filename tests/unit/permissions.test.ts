@@ -948,6 +948,16 @@ describe("remembered page/player pairs", () => {
     expect(local.webscalyConfig.sites.map((s: any) => s.origin)).toEqual([player]);
     expect(local.webscalyConfig.pairs).toEqual([]);
   });
+  it("are not remembered when access to the page was revoked while the player's prompt was open", async () => {
+    approved(page);
+    gesture = true;
+    const result = send({ type: "webscaly:approve", origin: player, settings: DEFAULTS, pairWith: page });
+    gesture = false;
+    scopes.delete(page + "/*");
+    allow(true);
+    expect((await result).ok).toBe(true);
+    expect(local.webscalyConfig.pairs).toEqual([]);
+  });
   it("survive a worker restart between the prompt and the grant", async () => {
     approved(page);
     session.webscalyApprovalIntents = {
@@ -976,12 +986,14 @@ describe("remembered page/player pairs", () => {
     expect(local.webscalyConfig.pairs).toEqual([]);
     expect(local.webscalyConfig.sites.map((s: any) => s.origin)).toEqual([page, player]);
   });
-  it("are replaced by a replace import and merged by a merge import", async () => {
+  it("are never taken from an imported file, and a replace import prunes those of dropped websites", async () => {
     await pairApproved();
     const file = { ...EMPTY, sites: [site(page), site(player), site("https://new.test")], pairs: [{ page, player: "https://new.test" }] };
     await send({ type: "webscaly:import", config: file });
-    expect(local.webscalyConfig.pairs).toEqual([{ page, player }, { page, player: "https://new.test" }]);
-    await send({ type: "webscaly:import", config: { ...file, pairs: [] }, mode: "replace" });
+    expect(local.webscalyConfig.pairs).toEqual([{ page, player }]);
+    await send({ type: "webscaly:import", config: file, mode: "replace" });
+    expect(local.webscalyConfig.pairs).toEqual([{ page, player }]);
+    await send({ type: "webscaly:import", config: { ...file, sites: [site(page)] }, mode: "replace" });
     expect(local.webscalyConfig.pairs).toEqual([]);
   });
 });

@@ -36,7 +36,8 @@ export function scrub(text: string): string {
     .replace(/\b[a-z][a-z\d+.-]*:\/\/\S*/gi, "[removed]")
     .replace(/\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b/g, "[removed]")
     .replace(/\b[a-z]:[\\/][^\s,;)]*/gi, "[removed]")
-    .replace(/(?:^|\s)(?:~|\.{1,2})?(?:\/[\w.@-]+){2,}\/?/g, " [removed]")
+    // Paths may follow a space or punctuation, such as an opening parenthesis in a driver description.
+    .replace(/(?<![\w/~.])(?:~|\.{1,2})?(?:\/[\w.@-]+){2,}\/?/g, "[removed]")
     // Host names (name.tld); version numbers such as "23.1.0" end in digits and are kept.
     .replace(/\b(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z]{2,24}\b/gi, "[removed]")
     .replace(/\s+/g, " ")

@@ -617,7 +617,8 @@ function Websites({ store, edit }: { store: Store; edit: (origin: string) => voi
   };
   const exportConfig = () => {
     const url = URL.createObjectURL(
-      new Blob([JSON.stringify({ ...config, preferences: undefined }, null, 2)], {
+      new Blob([// Remembered page/player pairs stay on this device and are never exported.
+      JSON.stringify({ ...config, preferences: undefined, pairs: undefined }, null, 2)], {
         type: "application/json",
       }),
     );

@@ -104,19 +104,28 @@ describe("asynchronous pipelines (FSRCNNX passes, capture, prefilter, scale, pre
     expect(create).toHaveBeenCalledTimes(1);
   });
   it("stores nothing when a scope reports an error or creation fails, so the next start compiles again", async () => {
-    for (const errors of [["bad shader"], [null, "out of memory"]]) {
-      const { device, depth } = scopedDevice(errors);
+    // Scopes pop in order: the shader module's own scope, then the pipeline's validation and out-of-memory scopes.
+    for (const [errors, creations] of [[["bad module"], 1], [[null, "bad pipeline"], 2], [[null, null, "out of memory"], 2]] as const) {
+      const { device, depth } = scopedDevice([...errors]);
       const create = vi.fn(async () => ({}) as GPUComputePipeline);
       await expect(cachedPipeline(device, "core:scale", shader, create)).rejects.toThrow(/core:scale/);
       expect(depth()).toBe(0);
       expect(cachedPipelineCount(device)).toBe(0);
       await cachedPipeline(device, "core:scale", shader, create);
-      expect(create).toHaveBeenCalledTimes(2);
+      expect(create).toHaveBeenCalledTimes(creations);
     }
     const { device } = scopedDevice();
     const failing = vi.fn(() => Promise.reject(new Error("creation failed")));
     await expect(cachedPipeline(device, "core:prefilter", shader, failing)).rejects.toThrow("creation failed");
     expect(cachedPipelineCount(device)).toBe(0);
+  });
+  it("creates the shader module inside its own validation scope, so a shader error never reaches the device", async () => {
+    const { device } = scopedDevice();
+    let depthAtModule = -1;
+    const push = device.pushErrorScope as unknown as ReturnType<typeof vi.fn>;
+    await cachedPipeline(device, "core:hint", () => ((depthAtModule = push.mock.calls.length), shader()), async () => ({}) as GPUComputePipeline);
+    expect(depthAtModule).toBe(1);
+    expect(push.mock.calls[0]).toEqual(["validation"]);
   });
   it("does not store a pipeline that finishes after its device was lost or released", async () => {
     const { device, lose } = scopedDevice();

@@ -45,7 +45,7 @@ export function cachedStage<P extends GPUComputePipeline | GPURenderPipeline>(
 }
 /**
  * The pipeline for `key` on this device, compiled the first time it is needed: `module` compiles and checks
- * the shader, then `create` starts the asynchronous pipeline creation. A cached pipeline skips both.
+ * the shader (inside its own validation scope), then `create` starts the asynchronous pipeline creation. A cached pipeline skips both.
  * Creation runs inside validation and out-of-memory error scopes, and the pipeline is stored only once both
  * scopes and the compilation itself have succeeded; a failure stores nothing, so the next attempt compiles
  * again. A pipeline that finishes after its device's cache was dropped (device lost or released meanwhile)
@@ -66,7 +66,17 @@ export function cachedPipeline<P extends GPUComputePipeline | GPURenderPipeline>
   if (running) return running;
   const flight = inFlight;
   const build = (async () => {
-    const shader = await module();
+    // The shader module is created synchronously when `module` is called, so it is captured by its own
+    // scopes: a shader error never reaches the device's uncaptured-error handler (which stops sibling renderers).
+    device.pushErrorScope("validation");
+    let compiled: Promise<GPUShaderModule>, compileError: Promise<GPUError | null>;
+    try {
+      compiled = module();
+    } finally {
+      compileError = device.popErrorScope();
+    }
+    const [shader, shaderError] = await Promise.all([compiled, compileError]);
+    if (shaderError) throw new Error(`${key}: ${shaderError.message}`);
     // Push, create and pop in one task, so concurrent work on the shared device is not captured.
     device.pushErrorScope("out-of-memory");
     device.pushErrorScope("validation");
