@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — WebScaly
 
-Last updated: 2026-11-29. Published version: 0.4.1. 0.5.0 was submitted for review; 0.6.0 is prepared and not yet uploaded (uploading it replaces the pending 0.5.0 submission). Status: published on the Chrome Web Store.
+Last updated: 2026-12-04. Published version: 0.6.0. 0.7.0 is prepared and not yet uploaded. Status: published on the Chrome Web Store.
 
 **Live listing:** [WebScaly on the Chrome Web Store](https://chromewebstore.google.com/detail/webscaly/hdcnniaagmhkocoeahemlpgjecgpchfa). This is the recommended installation method. Source and development releases are available on [GitHub](https://github.com/Lorcuz/WebScaly).
 
@@ -41,22 +41,22 @@ FINE-TUNE THE PICTURE
 Adjust sharpening, denoise, deband, vibrance, contrast and brightness. Keep different settings for different websites, or apply a built-in preset: Anime, Live action, Low-res rescue or Battery friendly. A live before/after preview in Settings shows the effect on generated test footage.
 
 SMOOTH PLAYBACK
-Adaptive performance steps down quality when your graphics card falls behind instead of stuttering. Resizing the player or going fullscreen keeps the enhanced picture. Graphics memory is released shortly after enhancement stops or a tab stays in the background. Leave already-sharp videos untouched, save battery while unplugged, or pause everything with one click.
+If your graphics card keeps falling behind, the popup offers to lower quality; WebScaly never lowers it on its own. Resizing the player or going fullscreen keeps the enhanced picture. Graphics memory is released shortly after enhancement stops or a tab stays in the background. Leave already-sharp videos untouched, save battery while unplugged, or pause everything with one click.
 
 A QUIET, COMPACT INTERFACE
 The popup shows the engine, resolution and speed at a glance. Optional in-player controls, comparison slider, snapshot and performance HUD stay hidden until you turn them on, and the controls hide while you watch. Keyboard shortcuts switch enhancement, comparison and engine, and the toolbar badge shows when a video is being enhanced.
 
 YOU CONTROL WEBSITE ACCESS
-WebScaly has no website access by default. A short Setup page after installation lets you choose: allow all websites once, so turning WebScaly on for a website takes one click with no further Chrome prompts, or let Chrome ask for each website for the most control. Either way, WebScaly runs only on websites you turn on. Before you turn one on, the popup tells you what WebScaly uses there: the website address and its video frames, on your device only. If a page uses an embedded player, turn that player's website on too. Turn websites off, or switch back to asking for each website, whenever you want.
+WebScaly has no website access by default. A short Setup page after installation lets you choose: allow all websites once, so turning WebScaly on for a website takes one click with no further Chrome prompts, or let Chrome ask for each website for the most control. Either way, WebScaly runs only on websites you turn on. Before you turn one on, the popup tells you what WebScaly uses there: the website address and its video frames, on your device only. If a page plays its video in a player from another website, the popup shows both websites as two steps, because Chrome approves each website separately; access stays limited to those websites. Turn websites off, or switch back to asking for each website, whenever you want.
 
 YOUR VIDEOS STAY ON YOUR DEVICE
 No accounts, tracking, analytics, cloud processing or automatic uploads. Website addresses, video frames and settings are used locally to provide enhancement. Snapshots are saved only when you ask, to your own downloads. The developer does not receive your browsing activity or videos.
 
 YOUR LANGUAGE
-The interface follows Chrome's language: English, German, Spanish, French, Italian, Japanese, Korean, Portuguese, Romanian, Russian and Chinese (Simplified and Traditional). You can choose another one in Settings.
+The interface follows Chrome's language and is available in 15 languages: English, German, Spanish, French, Italian, Japanese, Korean, Polish, Portuguese (Brazil and Portugal), Romanian, Russian, Turkish and Chinese (Simplified and Traditional). You can choose another one in Settings.
 
 WHEN DIRECT ACCESS IS RESTRICTED
-The optional compatibility player lets you explicitly share your source tab and select the video area for local enhancement. Audio remains in the original tab. Nothing is recorded or uploaded.
+The optional compatibility player lets you explicitly share your source tab and select the video area; enhancement starts on that area as soon as you select it. Audio remains in the original tab. Nothing is recorded or uploaded.
 
 COMPATIBILITY
 Requires Chrome 121 or newer. Performance and available engines depend on your browser, GPU and video player. A lighter spatial fallback is available when supported. Protected video and browser security restrictions can prevent enhancement; protected video is left untouched. WebScaly is developed and tested on Windows with an NVIDIA graphics card; other systems and graphics cards may work but have not been tested. Support is not guaranteed for every website or device.
@@ -66,7 +66,7 @@ Questions or feedback: notlorcuz@gmail.com
 Bug reports: https://github.com/Lorcuz/WebScaly/issues
 Privacy: https://github.com/Lorcuz/WebScaly/blob/main/PRIVACY.md
 
-WebScaly is free, and its source code is published on GitHub. Optional support is available in Settings → About.
+WebScaly is free, and its source code is published on GitHub. WebScaly-authored code is under the MIT License; the bundled FSRCNNX weights and derived shaders are under LGPL-3.0-or-later, and their corresponding source is included with the extension (see THIRD_PARTY_NOTICES.md). Optional support is available in Settings → About.
 
 ## Single purpose — Privacy practices
 
@@ -161,7 +161,8 @@ Use Chrome 121+ with a supported graphics context. No login is required. The sup
 
 | Version | Release prepared | Changes | Distribution |
 | --- | --- | --- | --- |
-| 0.6.0 | 2026-11-29 | Setup page after installation (website access: ask for each website, or allow all websites once through the existing optional host permissions), a much sharper default picture with per-engine quality levels, and the interface in 13 languages. No new permissions. See CHANGELOG.md. | Not uploaded |
+| 0.7.0 | 2026-12-04 | One-click presets (Anime, Live action, Compressed, Custom), Deblock, draggable comparison split with badges and keyboard control, 2×/4× loupe, engine suggestion banner and ON* badge, per-engine settings, a slowdown offer instead of automatic quality drops, remembered embedded players, Copy diagnostics, Polish and Turkish (15 languages). No new permissions. See CHANGELOG.md. | Not uploaded |
+| 0.6.0 | 2026-11-29 | Setup page after installation (website access: ask for each website, or allow all websites once through the existing optional host permissions), a much sharper default picture with per-engine quality levels, and the interface in 13 languages. No new permissions. See CHANGELOG.md. | Published on the Chrome Web Store · [GitHub release](https://github.com/Lorcuz/WebScaly/releases/tag/v0.6.0) |
 | 0.5.0 | 2026-11-16 | Quality and reliability: in-place resize and fullscreen, WebGL recovery, lower GPU and memory use, background-tab release, per-website invalidation, clearer popup states and the disclosure next to Allow. No new permissions. See CHANGELOG.md. | Submitted for review · [GitHub release](https://github.com/Lorcuz/WebScaly/releases/tag/v0.5.0) |
 | 0.4.1 | 2026-11-07 | Reliability release: overlay alignment, native captions over the enhanced picture, small-player controls, website-address validation, authorization and service-worker recovery, safer profile imports, cross-frame messaging and packaging fixes. No new permissions. | [Current GitHub release](https://github.com/Lorcuz/WebScaly/releases/tag/v0.4.1) |
 | 0.4.0 | 2026-10-20 | New image pipeline (quality scalers, adaptive sharpening, deband, colour), adaptive performance, skip-sharp, battery saver, pause, snapshots, hold-original, content suggestions, keyboard shortcuts, toolbar badge, built-in presets, redesigned popup/settings/player controls in the original palette, many reliability and performance fixes. No new permissions. | [GitHub release](https://github.com/Lorcuz/WebScaly/releases/tag/v0.4.0) |

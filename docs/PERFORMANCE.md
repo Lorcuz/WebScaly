@@ -4,9 +4,13 @@
 
 Enhancement follows decoded video callbacks, keeping the native frame rate and audio. Frames are skipped, never queued, while the GPU is busy. Source FPS uses media timestamps; enhanced FPS counts decoded frames submitted for processing, not display scanout. GPU time comes from optional timestamp queries, one sample every tenth processed frame; the browser does not expose GPU utilization or VRAM.
 
-Adaptive performance watches two-second windows. When more than 15% of frames are skipped, or GPU time exceeds 85% of the frame budget, for two windows in a row, it steps down: Quality → Balanced → Fast, then a 25% smaller working and output size, then Spatial Detail. Each step is shown in the popup and HUD and lasts until the settings or the video source change. A step that changes only uniforms is applied in place without rebuilding surfaces. Battery saver applies Fast quality and a 1080p limit while unplugged.
+The slowdown check (Settings → Enhancement → Slowdown check) watches two-second windows. A window counts as overloaded when GPU time exceeds 85% of the frame budget, or when more than 15% of frames are skipped while the GPU is busy (over half its budget, or its time is unknown, as on WebGL without timestamp queries). Frames skipped while the GPU is well below its budget (a slider being dragged, a pipeline rebuild, a busy page) never count, and every adjustment, seek, rate change, resize or rebuild starts a 2.5-second grace window that ignores measurements. Only three overloaded windows in a row report a slowdown. Nothing is lowered automatically: the popup offers **Lower quality** (the next lighter level, then the next lower size limit) and **Don't show again** (Settings → Behavior → Suggest lowering quality turns it back on), and the video shows a short notice. Battery saver applies Fast quality and a 1080p limit while unplugged; the popup's Quality selector then shows Fast, the level that actually runs.
 
 Neural working surfaces stay bounded (720p input, 2× output) independently of display size; spatial work is bounded to about 1080p. Up to two real players per frame are processed. Settings edits do not trigger script re-registration, tab-wide broadcasts or per-frame re-authorization, and the overlay does not force layout on every video frame.
+
+## Changes in 0.7.0
+
+- **No automatic downgrades.** Adaptive performance used to step down by itself (Quality → Balanced → Fast, a smaller size, then Spatial Detail) and could react to frames skipped for reasons a lighter setting would not fix: a live report showed 455 skipped frames while the GPU used 0.7 ms of a 42 ms budget. The governor now only reports a sustained overload (see above), and quality changes only when you choose Lower quality.
 
 ## Changes in 0.6.0
 

@@ -10,13 +10,13 @@ WebScaly is a Chrome extension that enhances accessible web video on websites yo
 
 - **Three engines:** Spatial Detail for any video, Anime4K for animation and FSRCNNX for learned 2× upscaling of camera footage. Each is followed by a quality scaler (bicubic or Lanczos) and adaptive sharpening at your display size.
 - **Picture controls:** sharpening, denoise, deband, vibrance, contrast and brightness, per-website profiles, and built-in or custom presets.
-- **Smart playback:** adaptive performance steps down when the graphics card falls behind instead of stuttering, already-sharp videos can be left untouched, battery saver applies while unplugged, and the popup suggests the engine that suits the content without switching by itself.
+- **Smart playback:** when the graphics card keeps falling behind, the popup offers to lower quality (nothing is lowered without you), already-sharp videos can be left untouched, battery saver applies while unplugged, and the popup suggests the engine that suits the content without switching by itself.
 - **Player tools:** optional compact controls, comparison slider, hold-to-show-original, snapshots and a performance HUD, all hidden until you turn them on.
 - **Shortcuts and status:** keyboard shortcuts for on/off, comparison, engine and pause, and a per-tab badge on the toolbar icon.
 - **Setup and website access:** a short Setup page after installation. Website access is off by default: let Chrome ask for each website, or allow all websites once so turning WebScaly on is one click. Either way WebScaly runs only on websites you turn on; an embedded player needs its own website and the page that hosts it.
 - **Strong defaults:** the Quality level with strong sharpening, denoise and deband from the start; Fast, Balanced and Quality set all three for each engine, and Setup chooses where each engine starts.
 - **Compatibility player:** when direct access is restricted, share a source tab yourself and select its video area for local enhancement. Audio stays in that tab.
-- **Your language:** the interface follows Chrome's language: English, German, Spanish, French, Italian, Japanese, Korean, Portuguese (Brazil and Portugal), Romanian, Russian and Chinese (Simplified and Traditional). Settings → Behavior → Language picks another one; the change applies at once, including on the video.
+- **Your language:** the interface follows Chrome's language and is available in 15 languages: English, German, Spanish, French, Italian, Japanese, Korean, Polish, Portuguese (Brazil and Portugal), Romanian, Russian, Turkish and Chinese (Simplified and Traditional). Settings → Behavior → Language picks another one; the change applies at once, including on the video.
 
 Processing follows decoded frames at their native cadence. WebScaly does not generate intermediate frames or increase the source frame rate.
 
