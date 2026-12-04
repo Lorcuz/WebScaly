@@ -29,31 +29,38 @@ test("Chrome tab sharing feeds a cropped compatibility player and stops cleanly"
             (v.srcObject as MediaStream).getAudioTracks().length,
         ),
     ).toBe(0);
+    const r = (await page.locator(".capture-preview video").boundingBox())!;
+    const player = page.locator("webscaly-player");
+    // Escape before any enhancement: selection is cancelled and enhancement stays off, as it was.
     await page
       .getByRole("button", { name: "Select video area", exact: true })
       .click();
-    const r = (await page.locator(".capture-preview video").boundingBox())!;
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#status")).toContainText("whole picture is used");
+    await expect(player).toHaveCount(0);
+    await page
+      .getByRole("button", { name: "Select video area", exact: true })
+      .click();
     await page.mouse.move(r.x + r.width * 0.05, r.y + r.height * 0.12);
     await page.mouse.down();
     await page.mouse.move(r.x + r.width * 0.7, r.y + r.height * 0.65, {
       steps: 8,
     });
     await page.mouse.up();
-    await expect(page.locator("#status")).toContainText("Video area selected");
-    await page
-      .getByRole("button", { name: "Enhance selected area", exact: true })
-      .click();
-    await expect(page.locator("webscaly-player")).toHaveAttribute(
-      "data-state",
-      "active",
-    );
-    // 0.5.1 review fix: Escape in the middle of a new drag keeps the area that was in use.
+    // A completed selection starts enhancing that area by itself: no second click on Enhance.
+    await expect(page.locator("#status")).toContainText("Video area selected. Enhancing it now.");
+    await expect(player).toHaveAttribute("data-state", "active");
+    await expect(page.getByRole("button", { name: "Enhance selected area", exact: true })).toBeVisible();
+    // 0.5.1 review fix: Escape in the middle of a new drag keeps the area that was in use; enhancement,
+    // which was on before the selection, comes back on that area without another click.
     const canvasWidth = () =>
       page.evaluate(() => document.querySelector("webscaly-player")!.shadowRoot!.querySelector("canvas")!.width);
     const selectedWidth = await canvasWidth();
     await page
       .getByRole("button", { name: "Select video area", exact: true })
       .click();
+    // While dragging, the native picture is shown (no enhanced overlay) so the area is framed on the real frame.
+    await expect(player).toHaveCount(0);
     await page.mouse.move(r.x + r.width * 0.3, r.y + r.height * 0.3);
     await page.mouse.down();
     await page.mouse.move(r.x + r.width * 0.33, r.y + r.height * 0.34, { steps: 4 });
@@ -61,14 +68,11 @@ test("Chrome tab sharing feeds a cropped compatibility player and stops cleanly"
     await page.mouse.up();
     await expect(page.locator("#status")).toContainText("previous area is kept");
     expect(await page.locator("#selection").isHidden()).toBe(true);
-    await page
-      .getByRole("button", { name: "Enhance selected area", exact: true })
-      .click();
-    await expect(page.locator("webscaly-player")).toHaveAttribute(
-      "data-state",
-      "active",
-    );
+    await expect(player).toHaveAttribute("data-state", "active");
     expect(await canvasWidth()).toBe(selectedWidth);
+    // The cancel message stays: the restarted renderer does not overwrite it with its progress.
+    await page.waitForTimeout(500);
+    await expect(page.locator("#status")).toContainText("previous area is kept");
     // A too-small drag also keeps the area that was in use.
     await page
       .getByRole("button", { name: "Select video area", exact: true })
@@ -78,13 +82,13 @@ test("Chrome tab sharing feeds a cropped compatibility player and stops cleanly"
     await page.mouse.move(r.x + r.width * 0.505, r.y + r.height * 0.505, { steps: 2 });
     await page.mouse.up();
     await expect(page.locator("#status")).toContainText("previous area is kept");
+    await expect(player).toHaveAttribute("data-state", "active");
+    expect(await canvasWidth()).toBe(selectedWidth);
+    // The Enhance button still restarts enhancement on the kept area.
     await page
       .getByRole("button", { name: "Enhance selected area", exact: true })
       .click();
-    await expect(page.locator("webscaly-player")).toHaveAttribute(
-      "data-state",
-      "active",
-    );
+    await expect(player).toHaveAttribute("data-state", "active");
     expect(await canvasWidth()).toBe(selectedWidth);
     await expect
       .poll(async () =>

@@ -16,60 +16,114 @@ async function open(page: Page) {
   return errors;
 }
 
-test("an adaptive step that only lowers quality is applied in place, without a rebuild", async ({ page }) => {
+// The slowdown check (0.7) only reports; "Lower quality" in the popup is the user's choice. These tests use a
+// governor with 0.5 s windows (instead of 2 s) and inject skipped frames, so a slowdown shows within seconds.
+async function skipFrames(page: Page, ms: number, options: { gpuMs: number | null; adjust?: boolean }) {
+  return page.evaluate(
+    async ({ ms, gpuMs, adjust }) => {
+      const r = window.harness.renderer as any,
+        engine = r.enhancement;
+      r.governor = new r.governor.constructor(500);
+      // A fixed GPU time (null: no timer, as on WebGL without timestamp queries).
+      Object.defineProperty(r.diagnostics, "gpuMs", { configurable: true, get: () => gpuMs, set: () => {} });
+      const t0 = performance.now();
+      let at = 0;
+      while (performance.now() - t0 < ms) {
+        r.diagnostics.dropped += 12; // ~120 skipped a second against ~30 drawn: 80 % skipped
+        if (adjust) await r.configure({ ...r.settings, strength: 0.3 + ((performance.now() / 100) % 5) / 10 });
+        if (r.diagnostics.slowdown && !at) at = performance.now() - t0;
+        await new Promise((f) => setTimeout(f, 100));
+      }
+      const toast = r.view.toastNode as HTMLElement;
+      return {
+        slowdown: !!r.diagnostics.slowdown,
+        at,
+        quality: r.settings.quality,
+        running: r.diagnostics.quality,
+        sameEngine: r.enhancement === engine,
+        state: r.diagnostics.state,
+        toast: toast.textContent ?? "",
+      };
+    },
+    { ms, ...options },
+  );
+}
+
+test("a sustained slowdown is reported once and never lowers quality by itself", async ({ page }) => {
+  const errors = await open(page);
+  await page.evaluate(() => window.harness.stream(1280, 30));
+  await page.evaluate(() => window.harness.start({ algorithm: "spatial", quality: "quality", adaptive: true }));
+  await active(page);
+  const result = await skipFrames(page, 7000, { gpuMs: null });
+  expect(result.slowdown).toBe(true);
+  // Only after three overloaded windows in a row (0.5 s each here).
+  expect(result.at).toBeGreaterThanOrEqual(1400);
+  expect(result.quality).toBe("quality");
+  expect(result.running).toBe("quality");
+  expect(result.sameEngine).toBe(true);
+  expect(result.state).toBe("active");
+  expect(result.toast).toContain("lower quality");
+  expect(errors).toEqual([]);
+});
+
+test("frames skipped while a slider is being dragged never report a slowdown", async ({ page }) => {
+  const errors = await open(page);
+  await page.evaluate(() => window.harness.stream(1280, 30));
+  await page.evaluate(() => window.harness.start({ algorithm: "spatial", quality: "quality", adaptive: true }));
+  await active(page);
+  const result = await skipFrames(page, 7000, { gpuMs: null, adjust: true });
+  expect(result.slowdown).toBe(false);
+  expect(result.quality).toBe("quality");
+  expect(errors).toEqual([]);
+});
+
+test("frames skipped while the GPU is well below its budget never report a slowdown", async ({ page }) => {
+  const errors = await open(page);
+  await page.evaluate(() => window.harness.stream(1280, 30));
+  await page.evaluate(() => window.harness.start({ algorithm: "spatial", quality: "quality", adaptive: true }));
+  await active(page);
+  // The live report: hundreds of frames skipped while the GPU took 0.7 ms of a 33 ms budget.
+  const result = await skipFrames(page, 7000, { gpuMs: 0.7 });
+  expect(result.slowdown).toBe(false);
+  expect(errors).toEqual([]);
+});
+
+test("Lower quality on Spatial applies in place, without a rebuild, and clears the slowdown", async ({ page }) => {
   const errors = await open(page);
   await page.evaluate(() => window.harness.stream(1280, 30));
   await page.evaluate(() => window.harness.start({ algorithm: "spatial", quality: "quality", adaptive: true }));
   await active(page);
   const result = await page.evaluate(async () => {
     const r = window.harness.renderer as any,
-      engine = r.enhancement,
-      g = r.governor,
-      observe = g.observe.bind(g);
-    let forced = false;
-    g.observe = (s: unknown, limit: number) => {
-      if (!forced) {
-        forced = true;
-        g.level++;
-        return true;
-      }
-      return observe(s, limit);
-    };
+      engine = r.enhancement;
+    r.governor.slow = true;
+    r.setSlowdown(true);
     const states = new Set<string>();
+    await r.configure({ ...r.settings, quality: "balanced" });
     const t0 = performance.now();
     while (performance.now() - t0 < 1500) {
       states.add(r.diagnostics.state);
       await new Promise((f) => requestAnimationFrame(f));
     }
-    return { forced, sameEngine: r.enhancement === engine, states: [...states], quality: r.diagnostics.quality, note: r.diagnostics.adaptive };
+    return { sameEngine: r.enhancement === engine, states: [...states], quality: r.diagnostics.quality, slowdown: !!r.diagnostics.slowdown };
   });
-  expect(result.forced).toBe(true);
   expect(result.sameEngine).toBe(true);
   expect(result.states).toEqual(["active"]);
   expect(result.quality).toBe("balanced");
-  expect(result.note).toContain("Adaptive");
+  expect(result.slowdown).toBe(false);
   expect(errors).toEqual([]);
 });
 
-test("an adaptive rebuild never shows a canvas that has no configured context", async ({ page }) => {
+test("Lower quality on Anime4K rebuilds without showing a canvas that has no configured context", async ({ page }) => {
   const errors = await open(page);
   await page.evaluate(() => window.harness.stream(1280, 30));
   // Anime4K changes networks with quality, so this step needs a real rebuild.
   await page.evaluate(() => window.harness.start({ algorithm: "anime4k", quality: "quality", adaptive: true }));
   await active(page);
   const violations = await page.evaluate(async () => {
-    const r = window.harness.renderer as any,
-      g = r.governor;
-    let forced = false;
-    const observe = g.observe.bind(g);
-    g.observe = (s: unknown, limit: number) => {
-      if (!forced) {
-        forced = true;
-        g.level++;
-        return true;
-      }
-      return observe(s, limit);
-    };
+    const r = window.harness.renderer as any;
+    r.setSlowdown(true);
+    void r.configure({ ...r.settings, quality: "balanced" });
     let bad = 0;
     const t0 = performance.now();
     while (performance.now() - t0 < 4000) {
@@ -80,21 +134,24 @@ test("an adaptive rebuild never shows a canvas that has no configured context", 
   });
   expect(violations).toBe(0);
   await active(page);
+  expect(await page.evaluate(() => window.harness.renderer?.diagnostics.quality)).toBe("balanced");
+  expect(await page.evaluate(() => !!window.harness.renderer?.diagnostics.slowdown)).toBe(false);
   expect(errors).toEqual([]);
 });
 
-test("cosmetic slider changes keep the adaptive level", async ({ page }) => {
+test("cosmetic slider changes keep a reported slowdown", async ({ page }) => {
   await open(page);
   await page.evaluate(() => window.harness.stream(1280, 30));
   await page.evaluate(() => window.harness.start({ algorithm: "spatial", adaptive: true }));
   await active(page);
-  const level = await page.evaluate(async () => {
+  const slowdown = await page.evaluate(async () => {
     const r = window.harness.renderer as any;
-    r.governor.level = 1;
+    r.governor.slow = true;
+    r.setSlowdown(true);
     await r.configure({ ...r.settings, brightness: 0.1, strength: 0.5 });
-    return r.governor.level;
+    return !!r.diagnostics.slowdown;
   });
-  expect(level).toBe(1);
+  expect(slowdown).toBe(true);
 });
 
 test("lowering skip-above during playback applies immediately", async ({ page }) => {
@@ -352,4 +409,206 @@ test("a short tab switch keeps the pipeline", async ({ page }) => {
   });
   expect(engine).toBe(true);
   await active(page);
+});
+
+/** Counts pipeline compilations on the shared device from now on (a parked renderer keeps the device). */
+async function countCompiles(page: Page) {
+  await page.evaluate(() => {
+    const d = (window.harness.renderer as any).device;
+    (window as any).compiles = 0;
+    if (d.__counting) return;
+    d.__counting = true;
+    for (const m of ["createComputePipelineAsync", "createComputePipeline", "createRenderPipelineAsync", "createRenderPipeline"]) {
+      const f = d[m].bind(d);
+      d[m] = (...a: unknown[]) => {
+        (window as any).compiles++;
+        return f(...a);
+      };
+    }
+  });
+}
+const parkedState = (page: Page) =>
+  page.evaluate(() => {
+    const r = window.harness.renderer as any;
+    return {
+      state: r.diagnostics.state,
+      key: r.diagnostics.messageKey,
+      parked: !!r.diagnostics.parked,
+      enhancement: !!r.enhancement,
+      canvas: !!r.view.canvasShown,
+    };
+  });
+
+test("a video paused for long releases its surfaces, keeps pipelines warm and comes back on play", async ({ page }) => {
+  const errors = await open(page);
+  await page.evaluate(() => window.harness.stream(1280, 30));
+  await page.evaluate(() => window.harness.start({ algorithm: "spatial" }));
+  await active(page);
+  await page.evaluate(() => (((window.harness.renderer as any).constructor as { pausedReleaseMs: number }).pausedReleaseMs = 400));
+  await countCompiles(page);
+  await page.evaluate(() => window.harness.video.pause());
+  // A short pause keeps everything.
+  await page.waitForTimeout(150);
+  expect((await parkedState(page)).enhancement).toBe(true);
+  await expect.poll(() => parkedState(page)).toEqual({
+    state: "waiting",
+    key: "status_paused_released",
+    parked: true,
+    enhancement: false,
+    canvas: false,
+  });
+  await page.evaluate(() => window.harness.video.play());
+  await active(page);
+  const resumed = await parkedState(page);
+  expect(resumed).toMatchObject({ parked: false, enhancement: true, canvas: true });
+  // The device and its compiled pipelines stayed warm: the rebuild compiled nothing.
+  expect(await page.evaluate(() => (window as any).compiles)).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test("a seek, a snapshot or the loupe brings a released paused frame back", async ({ page }) => {
+  const errors = await open(page);
+  await page.evaluate(() => window.harness.file("/test-results/media/progressive.mp4"));
+  await page.evaluate(() => window.harness.start({ algorithm: "spatial" }));
+  await active(page);
+  await page.evaluate(() => (((window.harness.renderer as any).constructor as { pausedReleaseMs: number }).pausedReleaseMs = 400));
+  const park = async () => {
+    await page.evaluate(() => {
+      window.harness.video.pause();
+      (window.harness.renderer as any).armPark();
+    });
+    await expect.poll(async () => (await parkedState(page)).parked).toBe(true);
+  };
+  await park();
+  await page.evaluate(() => {
+    const v = window.harness.video;
+    v.currentTime = Math.min(v.duration - 0.1, v.currentTime + 0.5);
+  });
+  await active(page);
+  expect(await page.evaluate(() => window.harness.video.paused)).toBe(true);
+  await park();
+  const blob = await page.evaluate(async () => {
+    const b = await window.harness.renderer!.snapshot();
+    return b ? b.size : 0;
+  });
+  expect(blob).toBeGreaterThan(1000);
+  expect((await parkedState(page)).state).toBe("active");
+  await park();
+  await page.evaluate(() => (window.harness.renderer as any).setLoupe([0.5, 0.5, 0.2, 2]));
+  await active(page);
+  // While the loupe is in use the frame is not released again.
+  await page.waitForTimeout(900);
+  expect(await parkedState(page)).toMatchObject({ state: "active", parked: false });
+  expect(errors).toEqual([]);
+});
+
+test("Picture-in-Picture pauses GPU work, reports it and resumes on return", async ({ page }) => {
+  const errors = await open(page);
+  await page.evaluate(() => window.harness.stream(1280, 30));
+  await page.evaluate(() => window.harness.start({ algorithm: "spatial" }));
+  await active(page);
+  const pip = (on: boolean) =>
+    page.evaluate((on) => {
+      const v = window.harness.video;
+      Object.defineProperty(document, "pictureInPictureElement", { configurable: true, get: () => (on ? v : null) });
+      v.dispatchEvent(new Event(on ? "enterpictureinpicture" : "leavepictureinpicture"));
+    }, on);
+  await pip(true);
+  const inPip = await page.evaluate(async () => {
+    const r = window.harness.renderer as any;
+    let submits = 0;
+    const queue = r.device.queue,
+      submit = queue.submit.bind(queue);
+    queue.submit = (...a: unknown[]) => {
+      submits++;
+      return submit(...a);
+    };
+    await new Promise((f) => setTimeout(f, 700));
+    queue.submit = submit;
+    return { state: r.diagnostics.state, key: r.diagnostics.messageKey, pip: r.diagnostics.pip, canvas: r.view.canvasShown, submits };
+  });
+  expect(inPip).toEqual({ state: "waiting", key: "status_pip", pip: true, canvas: false, submits: 0 });
+  await pip(false);
+  await active(page);
+  expect(await page.evaluate(() => (window.harness.renderer as any).view.canvasShown)).toBe(true);
+  // A long Picture-in-Picture session releases the pipeline, and returning rebuilds it.
+  await page.evaluate(() => (((window.harness.renderer as any).constructor as { hiddenReleaseMs: number }).hiddenReleaseMs = 400));
+  await pip(true);
+  await expect.poll(() => page.evaluate(() => !!(window.harness.renderer as any).enhancement)).toBe(false);
+  expect(await page.evaluate(() => (window.harness.renderer as any).diagnostics.messageKey)).toBe("status_pip");
+  await pip(false);
+  await active(page);
+  // A renderer that starts while its video is already in Picture-in-Picture reports it at once.
+  await pip(true);
+  await page.evaluate(() => window.harness.start({ algorithm: "spatial" }));
+  await expect.poll(() => page.evaluate(() => (window.harness.renderer as any).diagnostics.messageKey)).toBe("status_pip");
+  await pip(false);
+  await active(page);
+  expect(errors).toEqual([]);
+});
+
+test("WebGPU Deblock smooths compression blocks but keeps real edges, with no GPU errors", async ({ page }) => {
+  const errors = await open(page);
+  await page.evaluate(async () => {
+    // An 8×8-block picture with small steps between blocks (as heavy compression leaves), and a hard
+    // black/white edge on the right.
+    const c = document.createElement("canvas");
+    c.width = 640;
+    c.height = 360;
+    const ctx = c.getContext("2d")!;
+    for (let y = 0; y < 360; y += 8)
+      for (let x = 0; x < 480; x += 8) {
+        const v = Math.round(90 + (x / 480) * 60 + ((x / 8 + y / 8) % 2 ? 5 : -5));
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(x, y, 8, 8);
+      }
+    ctx.fillStyle = "#000";
+    ctx.fillRect(480, 0, 80, 360);
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(560, 0, 80, 360);
+    const stream = c.captureStream(0),
+      track = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
+    setInterval(() => track.requestFrame(), 33);
+    const v = window.harness.video;
+    v.srcObject = stream;
+    await v.play();
+  });
+  await page.evaluate(() =>
+    window.harness.start({ algorithm: "spatial", quality: "fast", strength: 0, denoise: 0, deband: 0, deblock: 0, vibrance: 0, contrast: 0, brightness: 0 }),
+  );
+  await active(page);
+  const measure = (deblock: number) =>
+    page.evaluate(async (deblock) => {
+      const r = window.harness.renderer as any;
+      (window as any).gpuErrors ??= 0;
+      if (!r.device.__watched) {
+        r.device.__watched = true;
+        r.device.addEventListener("uncapturederror", () => (window as any).gpuErrors++);
+      }
+      await r.configure({ ...r.settings, deblock });
+      await new Promise((f) => setTimeout(f, 200));
+      const blob: Blob = await r.snapshot();
+      const bitmap = await createImageBitmap(blob);
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height),
+        ctx = canvas.getContext("2d")!;
+      ctx.drawImage(bitmap, 0, 0);
+      const { data, width, height } = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
+      const at = (x: number, y: number) => data[(Math.round(y) * width + Math.round(x)) * 4];
+      // Step energy along rows inside the blocky area (away from its borders and the hard edge): a block
+      // step of d levels counts d², the same change spread over a few pixels far less.
+      let variation = 0;
+      for (let y = height * 0.1; y < height * 0.9; y += 3)
+        for (let x = width * 0.05; x < width * 0.7; x++) variation += (at(x + 1, y) - at(x, y)) ** 2;
+      const black = at(width * 0.8, height / 2),
+        white = at(width * 0.95, height / 2);
+      return { variation, edge: white - black, size: `${width}x${height}`, gpuErrors: (window as any).gpuErrors as number };
+    }, deblock);
+  const off = await measure(0),
+    on = await measure(1);
+  expect(off.variation).toBeGreaterThan(0);
+  expect(on.variation).toBeLessThan(off.variation * 0.8);
+  expect(on.edge).toBeGreaterThan(200);
+  expect(off.edge).toBeGreaterThan(200);
+  expect(on.gpuErrors).toBe(0);
+  expect(errors).toEqual([]);
 });

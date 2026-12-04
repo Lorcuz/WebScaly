@@ -1214,3 +1214,159 @@ test("seeking and buffering keep the same renderer", async () => {
   await expect(page.locator("webscaly-player")).toHaveAttribute("data-state", "active");
   await page.close();
 });
+test("the split handle drags the comparison, the loupe cycles from the toolbar, and clicks elsewhere still reach the player", async () => {
+  await configure({ ...DEFAULTS, controls: true, comparison: true, split: 0.5 });
+  const page = await fixture();
+  await expect(page.locator("webscaly-player")).toHaveAttribute("data-state", "active");
+  // The website's own player handler: a bubbling click on the video toggles playback.
+  await page.evaluate(() => {
+    (window as any).playerClicks = 0;
+    document.querySelector("video")!.parentElement!.addEventListener("click", () => (window as any).playerClicks++);
+  });
+  const split = () =>
+    worker.evaluate(async () => ((await chrome.storage.local.get("webscalyConfig")).webscalyConfig as any).sites[0].settings.split);
+  const grip = page.locator("webscaly-player .grip"),
+    before = page.locator("webscaly-player .badge.before"),
+    after = page.locator("webscaly-player .badge.after"),
+    gone = /(^| )gone( |$)/;
+  await expect(grip).toBeVisible();
+  await expect(grip).toHaveAttribute("role", "slider");
+  await expect(grip).toHaveAttribute("aria-valuenow", "50");
+  // Only the handle takes the pointer: the overlay host, the line and the badges let it through.
+  const styles = await page.evaluate(() => {
+    const host = document.querySelector("webscaly-player")!,
+      root = host.shadowRoot!,
+      events = (selector: string) => getComputedStyle(root.querySelector(selector)!).pointerEvents;
+    return {
+      host: getComputedStyle(host).pointerEvents,
+      divider: events(".divider"),
+      line: events(".divider .line"),
+      before: events(".badge.before"),
+      after: events(".badge.after"),
+      grip: events(".grip"),
+    };
+  });
+  expect(styles).toEqual({ host: "none", divider: "none", line: "none", before: "none", after: "none", grip: "auto" });
+  // Pill badges: "Original" left of the line, "Enhanced" right of it, both inside the picture.
+  await expect(before).toHaveText("Original");
+  await expect(after).toHaveText("Enhanced");
+  const video = (await page.locator("video").boundingBox())!,
+    line = (await page.locator("webscaly-player .divider .line").boundingBox())!,
+    left = (await before.boundingBox())!,
+    right = (await after.boundingBox())!;
+  expect(left.x + left.width).toBeLessThan(line.x);
+  expect(right.x).toBeGreaterThan(line.x + line.width);
+  expect(left.x).toBeGreaterThan(video.x);
+  expect(right.x + right.width).toBeLessThan(video.x + video.width);
+  await expect(before).not.toHaveClass(gone);
+  await expect(after).not.toHaveClass(gone);
+  // Dragging: the handle shows it is held, the split follows live and is saved on release.
+  const active = () => grip.evaluate((e) => e.hasAttribute("data-active"));
+  const g = (await grip.boundingBox())!;
+  await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
+  await page.mouse.down();
+  expect(await active()).toBe(true);
+  await page.mouse.move(video.x + video.width * 0.25, g.y + g.height / 2, { steps: 10 });
+  await page.mouse.up();
+  expect(await active()).toBe(false);
+  await expect.poll(split).toBeLessThan(0.32);
+  expect(await split()).toBeGreaterThan(0.18);
+  expect(await page.evaluate(() => (window as any).playerClicks)).toBe(0);
+  expect(await page.locator("video").evaluate((v: HTMLVideoElement) => v.paused)).toBe(false);
+  // A click anywhere else on the picture is the website's: it reaches the player.
+  await page.mouse.click(video.x + video.width * 0.8, video.y + video.height * 0.5);
+  await expect.poll(() => page.evaluate(() => (window as any).playerClicks)).toBe(1);
+  // Dragged past the picture's left edge, the split clamps to 0 and "Original" fades out instead of being clipped.
+  const h = (await grip.boundingBox())!;
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(video.x - 60, h.y + h.height / 2, { steps: 10 });
+  await page.mouse.up();
+  await expect.poll(split).toBe(0);
+  await expect(before).toHaveClass(gone);
+  await expect(after).not.toHaveClass(gone);
+  expect(await page.evaluate(() => (window as any).playerClicks)).toBe(1);
+  // Keyboard: arrows move the focused handle and never reach the page (no seeking, no scrolling).
+  await page.evaluate(() => {
+    (window as any).pageKeys = 0;
+    // Modifier keys (Shift) are the page's; only the handle's own keys must stop at the handle.
+    document.addEventListener("keydown", (e) => {
+      if (/^(Arrow|Home$|End$)/.test(e.key)) (window as any).pageKeys++;
+    });
+  });
+  await grip.focus();
+  for (let i = 0; i < 5; i++) await page.keyboard.press("ArrowRight");
+  await expect(grip).toHaveAttribute("aria-valuenow", "10");
+  await expect.poll(split).toBeCloseTo(0.1, 5);
+  await page.keyboard.press("End");
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(split).toBe(1);
+  await expect(after).toHaveClass(gone);
+  await expect(before).not.toHaveClass(gone);
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(split).toBe(0);
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
+  await expect.poll(split).toBeCloseTo(0.5, 5);
+  await expect(before).not.toHaveClass(gone);
+  await expect(after).not.toHaveClass(gone);
+  expect(await page.evaluate(() => [(window as any).pageKeys, window.scrollY])).toEqual([0, 0]);
+  // Loupe: off → 2× → 4× → off from the toolbar; only the badge and uniforms change.
+  const controls = page.frameLocator('iframe[title="WebScaly video controls"]');
+  const loupe = controls.getByRole("button", { name: "Loupe", exact: true });
+  await expect(loupe).toHaveAttribute("aria-pressed", "false");
+  await page.locator("video").evaluate((v: HTMLVideoElement) => v.pause());
+  const centre = { x: video.x + video.width * 0.6, y: video.y + video.height * 0.45 };
+  const clip = { x: centre.x - 60, y: centre.y - 60, width: 120, height: 120 };
+  await page.mouse.move(centre.x, centre.y);
+  await page.waitForTimeout(300);
+  const off = await page.screenshot({ clip });
+  await loupe.click();
+  await expect(loupe).toHaveAttribute("aria-pressed", "true");
+  await expect(loupe).toHaveText("2×");
+  await expect(page.locator("webscaly-player")).toHaveAttribute("data-loupe", "2");
+  await page.mouse.move(centre.x + 1, centre.y);
+  await page.mouse.move(centre.x, centre.y);
+  await expect.poll(async () => Buffer.compare(await page.screenshot({ clip }), off)).not.toBe(0);
+  await loupe.click();
+  await expect(loupe).toHaveText("4×");
+  await expect(page.locator("webscaly-player")).toHaveAttribute("data-loupe", "4");
+  await loupe.click();
+  await expect(loupe).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator("webscaly-player")).toHaveAttribute("data-loupe", "0");
+  await expect(page.locator("webscaly-player")).toHaveAttribute("data-state", "active");
+  await page.close();
+});
+test("turning enhancement off and on again picks up a video that is already playing", async () => {
+  await configure(DEFAULTS);
+  const page = await fixture();
+  const player = page.locator("webscaly-player");
+  await expect(player).toHaveAttribute("data-state", "active");
+  for (const gap of [0, 1500]) {
+    await configure({ ...DEFAULTS, enabled: false });
+    await expect(player).toHaveCount(0);
+    expect(await page.locator("video").evaluate((v: HTMLVideoElement) => v.paused)).toBe(false);
+    await page.waitForTimeout(gap);
+    await configure(DEFAULTS);
+    await expect(player).toHaveAttribute("data-state", "active", { timeout: 5000 });
+  }
+  // The same for a video inside an open shadow root that appeared while enhancement was off.
+  await configure({ ...DEFAULTS, enabled: false });
+  await expect(player).toHaveCount(0);
+  await page.evaluate(() => {
+    const source = document.querySelector("video")!,
+      copy = source.cloneNode(true) as HTMLVideoElement;
+    copy.style.cssText = "width:640px;height:360px;display:block";
+    copy.srcObject = source.srcObject;
+    const host = document.createElement("fixture-player");
+    host.id = "late-host";
+    document.body.prepend(host);
+    host.attachShadow({ mode: "open" }).append(copy);
+    void copy.play();
+    source.remove();
+  });
+  await page.waitForTimeout(500);
+  await configure(DEFAULTS);
+  await expect(page.locator("#late-host webscaly-player")).toHaveAttribute("data-state", "active", { timeout: 5000 });
+  await page.close();
+});

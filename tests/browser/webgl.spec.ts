@@ -139,3 +139,167 @@ test("a media event while a lost context is awaited does not start a second pipe
   await expect.poll(async () => (await decoded(page)) - before).toBeGreaterThan(5);
   expect(errors).toEqual([]);
 });
+
+/** Records which objects the renderer's current WebGL context deletes from now on. */
+const watchDeletes = (page: Page) =>
+  page.evaluate(() => {
+    const w = (window.harness.renderer as any).webgl,
+      gl = w.gl;
+    const deleted = new Set<unknown>();
+    (window as any).deleted = deleted;
+    (window as any).objects = [w.program, w.prefilter, w.input, w.pre, w.framebuffer, w.vertices, ...w.shaders].filter(Boolean);
+    (window as any).oldGl = gl;
+    for (const m of ["deleteProgram", "deleteTexture", "deleteFramebuffer", "deleteBuffer", "deleteShader"]) {
+      const f = gl[m].bind(gl);
+      gl[m] = (o: unknown) => {
+        deleted.add(o);
+        return f(o);
+      };
+    }
+  });
+const allDeleted = (page: Page) =>
+  page.evaluate(() => {
+    const objects = (window as any).objects as unknown[],
+      deleted = (window as any).deleted as Set<unknown>;
+    return { objects: objects.length, missing: objects.filter((o) => !deleted.has(o)).length, lost: (window as any).oldGl.isContextLost() };
+  });
+
+test("WebGL 2 cleans the picture in a first pass into a framebuffer and presents it in a second", async ({ page }) => {
+  const { errors, warnings } = await open(page);
+  await page.evaluate(() => window.harness.stream(1280, 30));
+  await page.evaluate(() => window.harness.start({ algorithm: "spatial", deblock: 0.6, deband: 0.45, denoise: 0.3 }));
+  await expect.poll(() => state(page)).toBe("active");
+  const info = await page.evaluate(() => {
+    const r = window.harness.renderer as any,
+      w = r.webgl;
+    return {
+      backend: r.diagnostics.backend,
+      key: r.diagnostics.messageKey,
+      twoPass: !!w.prefilter && !!w.framebuffer && !!w.pre,
+      preSize: w.preSize.join("x"),
+      error: w.gl.getError(),
+    };
+  });
+  expect(info).toEqual({ backend: "WebGL2", key: "status_webgl2_active", twoPass: true, preSize: "1280x720", error: 0 });
+  const before = await decoded(page);
+  await expect.poll(async () => (await decoded(page)) - before).toBeGreaterThan(5);
+  // Deblock and loupe are uniform changes on the same objects.
+  const same = await page.evaluate(async () => {
+    const r = window.harness.renderer as any,
+      w = r.webgl;
+    await r.configure({ ...r.settings, deblock: 0.2 });
+    r.setLoupe([0.5, 0.5, 0.2, 4]);
+    await new Promise((f) => setTimeout(f, 300));
+    return r.webgl === w && w.gl.getError() === 0;
+  });
+  expect(same).toBe(true);
+  expect(warnings.filter((w) => /webgl|framebuffer|texture/i.test(w))).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("WebGL 1 keeps the single pass", async ({ page }) => {
+  await page.addInitScript(() => {
+    const get = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+      return type === "webgl2" ? null : (get as any).call(this, type, ...rest);
+    } as typeof get;
+  });
+  const { errors } = await open(page);
+  await page.evaluate(() => window.harness.stream(1280, 30));
+  await page.evaluate(() => window.harness.start({ algorithm: "spatial", deblock: 0.6 }));
+  await expect.poll(() => state(page)).toBe("active");
+  const info = await page.evaluate(() => {
+    const r = window.harness.renderer as any,
+      w = r.webgl;
+    return { backend: r.diagnostics.backend, key: r.diagnostics.messageKey, twoPass: !!w.prefilter || !!w.framebuffer, error: w.gl.getError() };
+  });
+  expect(info).toEqual({ backend: "WebGL", key: "status_webgl_active", twoPass: false, error: 0 });
+  const before = await decoded(page);
+  await expect.poll(async () => (await decoded(page)) - before).toBeGreaterThan(5);
+  expect(errors).toEqual([]);
+});
+
+test("every WebGL 2 object is deleted on a resolution change, a crop change and dispose", async ({ page }) => {
+  const { errors, warnings } = await open(page);
+  await page.evaluate(() => window.harness.stream(1280, 30));
+  await page.evaluate(() => window.harness.start({ algorithm: "spatial", deblock: 0.5 }));
+  await expect.poll(() => state(page)).toBe("active");
+  // A new source resolution rebuilds on a fresh canvas: all 10 objects of the old context (two programs,
+  // four shaders, two textures, the framebuffer and the vertex buffer) are deleted.
+  await watchDeletes(page);
+  await page.evaluate(() => window.harness.resizeSource(960));
+  await expect.poll(() => page.evaluate(() => window.harness.renderer!.diagnostics.source?.join("x"))).toBe("960x540");
+  await expect.poll(() => state(page)).toBe("active");
+  expect(await allDeleted(page)).toEqual({ objects: 10, missing: 0, lost: true });
+  // The framebuffer texture follows the crop region in place (no new objects to leak).
+  const crop = await page.evaluate(async () => {
+    const r = window.harness.renderer as any,
+      w = r.webgl,
+      pre = w.pre;
+    w.crop = { left: 0.1, top: 0.1, width: 0.5, height: 0.5 };
+    await new Promise((f) => setTimeout(f, 300));
+    return { same: w.pre === pre, size: w.preSize.join("x"), error: w.gl.getError() };
+  });
+  expect(crop).toEqual({ same: true, size: "480x270", error: 0 });
+  await watchDeletes(page);
+  await page.evaluate(() => window.harness.renderer!.dispose());
+  expect(await allDeleted(page)).toEqual({ objects: 10, missing: 0, lost: true });
+  expect(warnings.filter((w) => /too many active webgl contexts/i.test(w))).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("WebGL 2 Deblock smooths compression blocks but keeps real edges", async ({ page }) => {
+  const { errors } = await open(page);
+  await page.evaluate(async () => {
+    const c = document.createElement("canvas");
+    c.width = 640;
+    c.height = 360;
+    const ctx = c.getContext("2d")!;
+    for (let y = 0; y < 360; y += 8)
+      for (let x = 0; x < 480; x += 8) {
+        const v = Math.round(90 + (x / 480) * 60 + ((x / 8 + y / 8) % 2 ? 5 : -5));
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(x, y, 8, 8);
+      }
+    ctx.fillStyle = "#000";
+    ctx.fillRect(480, 0, 80, 360);
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(560, 0, 80, 360);
+    const stream = c.captureStream(0),
+      track = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
+    setInterval(() => track.requestFrame(), 33);
+    const v = window.harness.video;
+    v.srcObject = stream;
+    await v.play();
+  });
+  await page.evaluate(() =>
+    window.harness.start({ algorithm: "spatial", quality: "fast", strength: 0, denoise: 0, deband: 0, deblock: 0, vibrance: 0, contrast: 0, brightness: 0 }),
+  );
+  await expect.poll(() => state(page)).toBe("active");
+  expect(await page.evaluate(() => window.harness.renderer!.diagnostics.backend)).toBe("WebGL2");
+  const measure = (deblock: number) =>
+    page.evaluate(async (deblock) => {
+      const r = window.harness.renderer as any;
+      await r.configure({ ...r.settings, deblock });
+      await new Promise((f) => setTimeout(f, 200));
+      const blob: Blob = await r.snapshot();
+      const bitmap = await createImageBitmap(blob);
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height),
+        ctx = canvas.getContext("2d")!;
+      ctx.drawImage(bitmap, 0, 0);
+      const { data, width, height } = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
+      const at = (x: number, y: number) => data[(Math.round(y) * width + Math.round(x)) * 4];
+      let variation = 0;
+      for (let y = height * 0.1; y < height * 0.9; y += 3)
+        for (let x = width * 0.05; x < width * 0.7; x++) variation += (at(x + 1, y) - at(x, y)) ** 2;
+      return { variation, edge: at(width * 0.95, height / 2) - at(width * 0.8, height / 2), error: r.webgl.gl.getError() };
+    }, deblock);
+  const off = await measure(0),
+    on = await measure(1);
+  expect(off.variation).toBeGreaterThan(0);
+  expect(on.variation).toBeLessThan(off.variation * 0.8);
+  expect(on.edge).toBeGreaterThan(200);
+  expect(off.edge).toBeGreaterThan(200);
+  expect(on.error).toBe(0);
+  expect(errors).toEqual([]);
+});

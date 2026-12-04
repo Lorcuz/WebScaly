@@ -37,7 +37,8 @@ describe("language selection", () => {
     ["it", "it"], ["ja", "ja"], ["ko-KR", "ko"], ["pt-BR", "pt-BR"], ["pt-PT", "pt-PT"], ["pt", "pt-PT"],
     ["ro", "ro"], ["ru-RU", "ru"], ["zh-CN", "zh-CN"], ["zh", "zh-CN"], ["zh-SG", "zh-CN"], ["zh-Hans", "zh-CN"],
     ["zh-TW", "zh-TW"], ["zh-HK", "zh-TW"], ["zh-MO", "zh-TW"], ["zh-Hant-HK", "zh-TW"], ["zh_TW", "zh-TW"],
-    ["pl", "en"], ["nl-NL", "en"], ["", "en"], [undefined, "en"],
+    ["pl", "pl"], ["pl-PL", "pl"], ["tr", "tr"], ["tr-TR", "tr"], ["TR", "tr"], ["tr_CY", "tr"],
+    ["nl-NL", "en"], ["sv", "en"], ["", "en"], [undefined, "en"],
   ] as const)("Chrome language %s uses %s", (tag, locale) => {
     expect(matchLocale(tag)).toBe(locale);
   });
@@ -45,7 +46,9 @@ describe("language selection", () => {
     expect(resolveLocale("default", "ja")).toBe("ja");
     expect(resolveLocale(undefined, "fr-FR")).toBe("fr");
     expect(resolveLocale("it", "ja")).toBe("it");
-    expect(resolveLocale("default", "pl-PL")).toBe("en");
+    expect(resolveLocale("default", "pl-PL")).toBe("pl");
+    expect(resolveLocale("default", "tr-TR")).toBe("tr");
+    expect(resolveLocale("default", "nl-NL")).toBe("en");
   });
   it("stores the preference safely and defaults to Chrome's language", () => {
     expect(normalizePreferences({}).language).toBe("default");
@@ -55,6 +58,44 @@ describe("language selection", () => {
   });
   it("names every language in its own language", () => {
     expect(Object.keys(LOCALE_NAMES).sort()).toEqual([...LOCALES].sort());
+  });
+  it("supports 15 languages, including Polish and Turkish", () => {
+    expect(LOCALES).toHaveLength(15);
+    expect(LOCALE_NAMES.pl).toBe("Polski");
+    expect(LOCALE_NAMES.tr).toBe("Türkçe");
+    expect(normalizePreferences({ language: "pl" }).language).toBe("pl");
+    expect(normalizePreferences({ language: "tr" }).language).toBe("tr");
+  });
+});
+
+describe("Polish and Turkish at run time", () => {
+  it("translate pages and page messages, with each language's plural forms", () => {
+    registerCatalog("pl", { ...read("pl", "runtime"), ...read("pl", "ui") });
+    registerCatalog("tr", { ...read("tr", "runtime"), ...read("tr", "ui") });
+    setLocale("pl");
+    expect(t("popup_settings")).toBe("Ustawienia");
+    expect(t("status_engine_active", { engine: "spatial" })).toBe("Detal przestrzenny poprawia ten film.");
+    expect([1, 2, 5, 22, 25].map((n) => plural("popup_skipped", n))).toEqual([
+      "1 pominięta klatka", "2 pominięte klatki", "5 pominiętych klatek", "22 pominięte klatki", "25 pominiętych klatek",
+    ]);
+    setLocale("tr");
+    expect(t("popup_enhance")).toBe("İyileştir");
+    expect(t("status_engine_active", { engine: "fsrcnnx" })).toBe("FSRCNNX bu videoyu iyileştiriyor.");
+    expect([1, 7].map((n) => plural("popup_skipped", n))).toEqual(["1 kare atlandı", "7 kare atlandı"]);
+  });
+  it("never depend on locale-sensitive case conversion (Turkish maps I to ı and i to İ)", () => {
+    const files = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+        e.isDirectory() ? files(join(dir, e.name)) : /\.(ts|tsx|css)$/.test(e.name) ? [join(dir, e.name)] : [],
+      );
+    for (const file of files("src")) {
+      const source = readFileSync(file, "utf8");
+      expect(source, file).not.toMatch(/toLocale(Upper|Lower)Case\(/);
+      expect(source, file).not.toMatch(/text-transform:\s*(uppercase|lowercase|capitalize)/);
+    }
+    // Ids, keys and language tags are ASCII; plain toLowerCase keeps "I" as "i" under every locale.
+    expect(matchLocale("TR-tr")).toBe("tr");
+    expect(matchLocale("IT")).toBe("it");
   });
 });
 
@@ -90,7 +131,7 @@ describe("message formatting", () => {
     const { english } = await import("../../src/shared/i18n");
     expect(english("status_engine_active", { engine: "spatial" })).toBe("Spatial Detail is enhancing this video.");
     // A translated name (not an id) passes through unchanged.
-    expect(t("popup_use_engine", { engine: "Anime4K" })).toBe(it.popup_use_engine.replace("{engine}", "Anime4K"));
+    expect(t("popup_recommend_live", { engine: "Anime4K" })).toBe(it.popup_recommend_live.replace("{engine}", "Anime4K"));
   });
   it("parses only {params} and <b> markup", () => {
     expect(parseRich("Player on {host} needs <b>access</b>.")).toEqual([
@@ -156,6 +197,12 @@ const TIGHT: Record<string, number> = {
   settings_diagnostics: 22, settings_about: 22, settings_setup: 26,
   popup_turn_on: 30, popup_turn_off: 18, popup_turned_on: 16, popup_embed_turn_on: 12,
   setup_level_fast: 16, setup_level_balanced: 16, setup_level_quality: 16, access_all_badge: 16, access_ask_badge: 16,
+  // The two-step card for embedded players: status pills and step names sit beside a button in a 360 px popup.
+  popup_embed_needs: 20, popup_embed_not_on: 20, popup_embed_step_page: 24, popup_embed_step_player: 24, popup_embed_allow: 16,
+  // One-click preset pills: four share one row of the 360 px popup.
+  popup_pill_anime: 11, popup_pill_live: 11, popup_pill_stream: 11, popup_pill_custom: 11, toolbar_loupe: 12,
+  // Popup buttons: Reload page sits alone in the no-video card; the slowdown pair wraps; Switch shares a line with the banner text.
+  popup_reload: 24, popup_slowdown_lower: 20, popup_slowdown_never: 22, popup_recommend_switch: 10,
 };
 
 describe.each(LOCALES.filter((l) => l !== "en"))("%s catalogs", (locale: Locale) => {

@@ -1,91 +1,107 @@
 import { describe, expect, it } from "vitest";
-import { Governor, maxLevel, plan } from "../../src/core/governor";
+import { Governor, overloaded, plan } from "../../src/core/governor";
 import { DEFAULTS } from "../../src/shared/settings";
 
+/** Feeds 2.1-second windows; returns whether each window reported a slowdown. */
 const run = (
   governor: Governor,
-  windows: { decoded: number; dropped: number; gpuMs?: number | null }[],
-  limit = 3,
+  windows: { decoded: number; dropped: number; gpuMs?: number | null; playing?: boolean }[],
   fps = 30,
+  start = 1000,
 ) => {
-  let now = 1000,
+  let now = start,
     decoded = 0,
     dropped = 0;
-  const changes: boolean[] = [];
-  governor.observe({ now, decoded, dropped, gpuMs: null, fps, playing: true }, limit);
+  const reports: boolean[] = [];
+  governor.observe({ now, decoded, dropped, gpuMs: null, fps, playing: true });
   for (const w of windows) {
     now += 2100;
     decoded += w.decoded;
     dropped += w.dropped;
-    changes.push(
-      governor.observe(
-        { now, decoded, dropped, gpuMs: w.gpuMs ?? null, fps, playing: true },
-        limit,
-      ),
-    );
+    reports.push(governor.observe({ now, decoded, dropped, gpuMs: w.gpuMs ?? null, fps, playing: w.playing ?? true }));
   }
-  return changes;
+  return reports;
 };
+const heavy = { decoded: 40, dropped: 20 };
 
-describe("adaptive performance plan", () => {
-  it("leaves settings untouched at level zero", () => {
-    const p = plan({ ...DEFAULTS, algorithm: "anime4k", quality: "quality" }, 0);
+describe("battery saver plan", () => {
+  it("leaves settings untouched without battery saver", () => {
+    const p = plan({ ...DEFAULTS, algorithm: "anime4k", quality: "quality" });
     expect(p.settings.quality).toBe("quality");
     expect(p.workScale).toBe(1);
     expect(p.note).toBe("");
+    expect(p.steps).toEqual([]);
   });
-  it("steps quality, then size, then engine, cheapest loss first", () => {
-    const saved = { ...DEFAULTS, algorithm: "fsrcnnx" as const, quality: "quality" as const, maxHeight: 1440 };
-    expect(plan(saved, 1).settings.quality).toBe("balanced");
-    const two = plan(saved, 2);
-    expect(two.settings.quality).toBe("balanced");
-    expect(two.settings.maxHeight).toBe(1080);
-    expect(two.workScale).toBe(0.75);
-    const three = plan(saved, 3);
-    expect(three.settings.algorithm).toBe("spatial");
-    expect(three.note).toContain("Adaptive: Spatial Detail");
-  });
-  it("skips steps that would change nothing and reports the reachable maximum", () => {
-    const light = { ...DEFAULTS, algorithm: "spatial" as const, quality: "fast" as const };
-    expect(maxLevel(light)).toBe(1);
-    expect(plan(light, 3).applied).toBe(1);
-    expect(maxLevel({ ...DEFAULTS, algorithm: "anime4k", quality: "quality" })).toBe(3);
-  });
-  it("battery saver applies fast quality and a 1080p limit without using a level", () => {
-    const p = plan({ ...DEFAULTS, quality: "quality", maxHeight: 2160 }, 0, true);
+  it("applies Fast quality and a 1080p limit while unplugged", () => {
+    const p = plan({ ...DEFAULTS, quality: "quality", maxHeight: 2160 }, true);
     expect(p.settings.quality).toBe("fast");
     expect(p.settings.maxHeight).toBe(1080);
     expect(p.note).toBe("Battery saver");
-    expect(p.applied).toBe(0);
+    expect(p.steps.map((m) => m.key)).toEqual(["note_battery"]);
   });
 });
 
-describe("governor", () => {
-  it("needs two consecutive overloaded windows before stepping down", () => {
+describe("slowdown detection", () => {
+  it("reports only after three overloaded windows in a row, once, and never changes settings itself", () => {
     const g = new Governor();
-    expect(run(g, [{ decoded: 40, dropped: 20 }, { decoded: 58, dropped: 2 }, { decoded: 40, dropped: 20 }])).toEqual([false, false, false]);
-    expect(g.level).toBe(0);
-    expect(run(new Governor(), [{ decoded: 40, dropped: 20 }, { decoded: 40, dropped: 20 }])).toEqual([false, true]);
+    expect(run(g, [heavy, heavy, { decoded: 58, dropped: 2 }, heavy, heavy])).toEqual([false, false, false, false, false]);
+    expect(g.slow).toBe(false);
+    const h = new Governor();
+    expect(run(h, [heavy, heavy, heavy, heavy, heavy])).toEqual([false, false, true, false, false]);
+    expect(h.slow).toBe(true);
+    // The governor has no level or plan of its own: nothing is lowered behind the user's back.
+    expect(Object.keys(h)).not.toContain("level");
   });
   it("treats GPU time near the frame budget as overload", () => {
     const g = new Governor();
-    run(g, [{ decoded: 60, dropped: 0, gpuMs: 31 }, { decoded: 60, dropped: 0, gpuMs: 31 }]);
-    expect(g.level).toBe(1);
+    expect(run(g, Array.from({ length: 3 }, () => ({ decoded: 60, dropped: 0, gpuMs: 31 })))).toEqual([false, false, true]);
   });
-  it("cools down after a change and never exceeds the limit", () => {
+  it("ignores skipped frames while the GPU is well below its budget (a slider drag, a rebuild, a busy page)", () => {
+    // Live report: 1920x1080 at 24 fps (42 ms budget), 455 frames skipped while the GPU took 0.7 ms.
     const g = new Governor();
-    const heavy = Array.from({ length: 12 }, () => ({ decoded: 30, dropped: 30 }));
-    run(g, heavy, 2);
-    expect(g.level).toBe(2);
+    const windows = Array.from({ length: 8 }, () => ({ decoded: 10, dropped: 120, gpuMs: 0.7 }));
+    expect(run(g, windows, 24)).toEqual(windows.map(() => false));
+    expect(g.slow).toBe(false);
+    expect(overloaded(10, 455, { gpuMs: 0.7, fps: 24 })).toBe(false);
+    // The same skipping with a GPU over half its budget is a real slowdown.
+    expect(overloaded(10, 455, { gpuMs: 25, fps: 24 })).toBe(true);
+    // Without a GPU timer (WebGL, no timestamp queries), sustained skipping alone decides.
+    expect(overloaded(10, 455, { gpuMs: null, fps: 24 })).toBe(true);
+    expect(overloaded(58, 2, { gpuMs: null, fps: 30 })).toBe(false);
+  });
+  it("ignores everything inside the grace window after an adjustment or rebuild", () => {
+    const g = new Governor();
+    let now = 1000,
+      decoded = 0,
+      dropped = 0;
+    const reports: boolean[] = [];
+    for (let i = 0; i < 12; i++) {
+      // A slider is being dragged: every change settles the governor again.
+      g.settle(now, 2500);
+      now += 2100;
+      decoded += 40;
+      dropped += 20;
+      reports.push(g.observe({ now, decoded, dropped, gpuMs: null, fps: 30, playing: true }));
+    }
+    expect(reports.every((r) => !r)).toBe(true);
+    expect(g.slow).toBe(false);
+  });
+  it("starts over after reset (a change of quality, size or engine)", () => {
+    const g = new Governor();
+    run(g, [heavy, heavy, heavy]);
+    expect(g.slow).toBe(true);
+    g.reset();
+    expect(g.slow).toBe(false);
+    expect(run(g, [heavy, heavy, heavy], 30, 100000)).toEqual([false, false, true]);
   });
   it("ignores paused video and tiny samples", () => {
     const g = new Governor();
-    g.observe({ now: 0, decoded: 0, dropped: 0, gpuMs: null, fps: 30, playing: true }, 3);
+    g.observe({ now: 0, decoded: 0, dropped: 0, gpuMs: null, fps: 30, playing: true });
     for (let i = 1; i < 6; i++)
-      g.observe({ now: i * 2100, decoded: i * 2, dropped: i * 5, gpuMs: null, fps: 30, playing: true }, 3);
-    expect(g.level).toBe(0);
+      g.observe({ now: i * 2100, decoded: i * 2, dropped: i * 5, gpuMs: null, fps: 30, playing: true });
+    expect(g.slow).toBe(false);
     for (let i = 6; i < 12; i++)
-      g.observe({ now: i * 2100, decoded: i * 30, dropped: i * 30, gpuMs: null, fps: 30, playing: false }, 3);
-    expect(g.level).toBe(0);
+      g.observe({ now: i * 2100, decoded: i * 30, dropped: i * 30, gpuMs: null, fps: 30, playing: false });
+    expect(g.slow).toBe(false);
   });
 });

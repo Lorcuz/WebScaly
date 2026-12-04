@@ -171,8 +171,8 @@ test.describe("with Chrome in English", () => {
     await page.goto(`chrome-extension://${id}/options.html?section=Behavior`);
     const options = page.getByRole("combobox", { name: "Language", exact: true }).locator("option");
     await expect(options).toHaveText([
-      "Chrome default (English)", "English", "Deutsch", "Español", "Français", "Italiano", "日本語", "한국어",
-      "Português (Brasil)", "Português (Portugal)", "Română", "Русский", "简体中文", "繁體中文",
+      "Chrome default (English)", "English", "Deutsch", "Español", "Français", "Italiano", "日本語", "한국어", "Polski",
+      "Português (Brasil)", "Português (Portugal)", "Română", "Русский", "Türkçe", "简体中文", "繁體中文",
     ]);
     await page.close();
   });
@@ -186,5 +186,221 @@ test.describe("with Chrome in English", () => {
     await page.getByRole("button", { name: ja.sites_add_button, exact: true }).click();
     await expect(page.getByRole("alert")).toHaveText(ja.error_site_specific);
     await page.close();
+  });
+});
+
+// ---- Layout guardrails: long (ru, de, pl, tr) and CJK (ja, zh-CN) languages must fit every fixed-width surface.
+/**
+ * Runs in the page: every layout problem a reader would see. The page must not scroll sideways, and visible
+ * controls, headings and pills must stay inside the window, keep their whole text (unless they truncate with an
+ * ellipsis on purpose), stay inside their own radio group, and not overlap each other.
+ */
+function layoutProblems() {
+  const problems: string[] = [];
+  const doc = document.documentElement;
+  const width = doc.clientWidth;
+  if (doc.scrollWidth > width + 1) problems.push(`page scrolls sideways: ${doc.scrollWidth}px content in ${width}px`);
+  const shown = (el: Element) => {
+    if (el.closest('[aria-hidden="true"], [hidden], .visually-hidden, [role="tooltip"], details:not([open]) > :not(summary)'))
+      return false;
+    const r = el.getBoundingClientRect(),
+      s = getComputedStyle(el);
+    return r.width >= 1 && r.height >= 1 && s.visibility !== "hidden" && s.display !== "none";
+  };
+  const describe = (el: Element) =>
+    `<${el.tagName.toLowerCase()}${typeof el.className === "string" && el.className ? "." + el.className.trim().split(/\s+/).join(".") : ""}> "${(el.textContent || el.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ").slice(0, 48)}"`;
+  const items = [
+    ...document.querySelectorAll<HTMLElement>(
+      'button, select, a.btn, [role="radio"], [role="switch"], [role="tab"], .pill, .chip, .light, h1, h2, h3, summary, .label',
+    ),
+  ].filter(shown);
+  for (const el of items) {
+    const r = el.getBoundingClientRect();
+    if (r.left < -1 || r.right > width + 1) problems.push(`${describe(el)} sticks out of the window (${Math.round(r.left)} to ${Math.round(r.right)} of ${width})`);
+    const s = getComputedStyle(el);
+    if (s.display !== "inline" && el.scrollWidth > el.clientWidth + 1 && s.textOverflow !== "ellipsis")
+      problems.push(`${describe(el)} cuts its text (${el.scrollWidth}px in ${el.clientWidth}px)`);
+    const group = el.getAttribute("role") === "radio" ? el.closest('[role="radiogroup"]') : null;
+    if (group) {
+      const g = group.getBoundingClientRect();
+      if (r.left < g.left - 1 || r.right > g.right + 1) problems.push(`${describe(el)} leaves its option group`);
+    }
+  }
+  // Overlaps between controls that are not nested in each other.
+  const leaves = items.filter((el) => !items.some((o) => o !== el && el.contains(o)));
+  for (let i = 0; i < leaves.length; i++)
+    for (let j = i + 1; j < leaves.length; j++) {
+      const a = leaves[i].getBoundingClientRect(),
+        b = leaves[j].getBoundingClientRect();
+      const x = Math.min(a.right, b.right) - Math.max(a.left, b.left),
+        y = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      if (x > 2 && y > 2 && !leaves[i].contains(leaves[j]) && !leaves[j].contains(leaves[i]))
+        problems.push(`${describe(leaves[i])} overlaps ${describe(leaves[j])}`);
+    }
+  return problems;
+}
+const LAYOUT_LOCALES = ["en", "ru", "de", "pl", "tr", "ja", "zh-CN"] as const;
+const diagnostics = (state: string, extra: object = {}) => ({
+  state, message: "raw", algorithm: "anime4k", quality: "quality", sourceFps: 30, outputFps: 30, gpuMs: 4.2, dropped: 3, decoded: 900,
+  resolution: "1280×720 → 2560×1440", backend: "WebGPU", ...extra,
+});
+const STATES: Record<string, object> = {
+  enhancing: { videos: 1, renderers: [diagnostics("active", { quality: "fast", adaptive: "Battery saver", adaptiveSteps: [{ key: "note_battery" }], picture: { quality: "fast", maxHeight: 1080 } })], embeds: [], frames: [{ frameId: 0, origin, videos: 1 }] },
+  // 0.7 banners: one at a time (a slowdown comes before an engine suggestion), alone and with the embed card.
+  slowdown: { videos: 1, renderers: [diagnostics("active", { slowdown: true })], embeds: [], frames: [{ frameId: 0, origin, videos: 1 }] },
+  suggestion: { videos: 1, renderers: [diagnostics("active", { hint: "live", recommend: "fsrcnnx" })], embeds: [], frames: [{ frameId: 0, origin, videos: 1 }] },
+  "enhancing with an embedded player, slowdown": { videos: 1, renderers: [diagnostics("active", { slowdown: true })], embeds: [{ origin: "https://player.long-video-platform-example.com", approved: false }, { origin: "https://cdn.second-embedded-player.example.net", approved: false }], frames: [{ frameId: 0, origin, videos: 1 }] },
+  "enhancing with an embedded player, suggestion": { videos: 1, renderers: [diagnostics("active", { hint: "live", recommend: "fsrcnnx" })], embeds: [{ origin: "https://player.long-video-platform-example.com", approved: false }, { origin: "https://cdn.second-embedded-player.example.net", approved: false }], frames: [{ frameId: 0, origin, videos: 1 }] },
+  // No player attached: the reload hint and button.
+  "no video": { videos: 0, renderers: [], embeds: [], frames: [] },
+  "enhancing with an embedded player": { videos: 1, renderers: [diagnostics("active")], embeds: [{ origin: "https://player.long-video-platform-example.com", approved: false }, { origin: "https://cdn.second-embedded-player.example.net", approved: false }], frames: [{ frameId: 0, origin, videos: 1 }] },
+  // Access to all websites (Setup): the card says "Not turned on" and offers "Turn on".
+  "all websites, embedded player": { allSites: true, videos: 0, renderers: [], embeds: [{ origin: "https://player.long-video-platform-example.com", approved: false }, { origin: "https://cdn.second-embedded-player.example.net", approved: false }], frames: [] },
+  "all websites, enhancing with an embedded player": { allSites: true, videos: 1, renderers: [diagnostics("active")], embeds: [{ origin: "https://player.long-video-platform-example.com", approved: false }], frames: [{ frameId: 0, origin, videos: 1 }] },
+  "embedded player": { videos: 0, renderers: [], embeds: [{ origin: "https://player.long-video-platform-example.com", approved: false }, { origin: "https://cdn.second-embedded-player.example.net", approved: false }], frames: [] },
+  protected: { videos: 1, renderers: [diagnostics("unavailable", { reason: "protected" })], embeds: [], frames: [] },
+  "cross-origin": { videos: 1, renderers: [diagnostics("unavailable", { reason: "cross-origin" })], embeds: [], frames: [] },
+  error: { videos: 1, renderers: [diagnostics("unavailable", { reason: "error", message: "GPUValidationError: Texture size exceeds the device limit for this adapter" })], embeds: [], frames: [] },
+  preview: { videos: 0, previews: 3, renderers: [], embeds: [], frames: [] },
+};
+
+test.describe("layout in long and CJK languages", () => {
+  let context: BrowserContext, worker: Worker, id: string;
+  test.beforeAll(async () => ({ context, worker, id } = await launch("en-US", "layout")));
+  test.afterAll(async () => context?.close());
+
+  test("the checker reports text that is cut, overlaps and sideways scrolling", async () => {
+    await configure(worker, "en");
+    const page = await context.newPage();
+    await page.goto(`chrome-extension://${id}/options.html?section=About`);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    expect(await page.evaluate(layoutProblems)).toEqual([]);
+    await page.evaluate(() => {
+      const cut = Object.assign(document.createElement("button"), { textContent: "Unbreakablewordthatcannotfitinsixtypixels" });
+      Object.assign(cut.style, { width: "60px", overflow: "hidden", whiteSpace: "nowrap", position: "fixed", top: "300px", left: "10px" });
+      const over = Object.assign(document.createElement("button"), { textContent: "Covering button" });
+      Object.assign(over.style, { position: "fixed", top: "300px", left: "20px", width: "120px", height: "30px" });
+      const wide = Object.assign(document.createElement("div"), { textContent: "x" });
+      Object.assign(wide.style, { width: "3000px" });
+      document.body.append(cut, over, wide);
+    });
+    const found = (await page.evaluate(layoutProblems)).join("\n");
+    expect(found).toContain("cuts its text");
+    expect(found).toContain("overlaps");
+    expect(found).toContain("page scrolls sideways");
+    await page.close();
+  });
+
+  test("the popup fits at 360 and 380 px in every state", async () => {
+    test.setTimeout(300000);
+    const findings: string[] = [];
+    // Tallest popup per language, kept for the report (test-results/layout/popup-heights.json).
+    const tallest: Record<string, { height: number; state: string }> = {};
+    for (const locale of LAYOUT_LOCALES) {
+      await configure(worker, locale);
+      for (const [name, status] of Object.entries(STATES))
+        for (const width of [360, 380]) {
+          const popup = await context.newPage();
+          await popup.addInitScript((s) => {
+            const tab = { id: 4242, url: "http://127.0.0.1:5173/tests/browser/fixture.html", title: "Video" };
+            chrome.tabs.get = (async () => tab) as unknown as typeof chrome.tabs.get;
+            chrome.tabs.query = (async () => [tab]) as unknown as typeof chrome.tabs.query;
+            const send = chrome.runtime.sendMessage.bind(chrome.runtime) as (...a: unknown[]) => Promise<unknown>;
+            chrome.runtime.sendMessage = (async (m: { type?: string }, ...rest: unknown[]) =>
+              m?.type === "webscaly:tab-status"
+                ? { ok: true, value: { hiddenVideos: 0, previews: 0, ...s } }
+                : send(m, ...rest)) as unknown as typeof chrome.runtime.sendMessage;
+            // Chrome's grant for all websites, as after Setup's "Allow on all websites".
+            if ((s as { allSites?: boolean }).allSites) chrome.permissions.contains = (async () => true) as unknown as typeof chrome.permissions.contains;
+          }, status);
+          await popup.setViewportSize({ width, height: 600 });
+          await popup.goto(`chrome-extension://${id}/popup.html?tab=4242`);
+          await expect(popup.locator("html")).toHaveAttribute("lang", locale);
+          // Wait for the live part of the state to be drawn.
+          await expect(popup.locator(name.endsWith(", embedded player") || name === "embedded player" ? ".embed-steps" : ".stage").first()).toBeVisible();
+          if (name.includes("embedded")) await expect(popup.locator(".embed-steps")).toBeVisible();
+          if (name.startsWith("all websites")) {
+            const c = await catalog(locale);
+            await expect(popup.locator(".embed-steps")).toContainText(c.popup_embed_not_on);
+            await expect(popup.locator(".embed-steps .btn").first()).toHaveText(c.popup_embed_turn_on);
+          }
+          if (name === "enhancing") await expect(popup.locator(".picture")).toBeVisible();
+          if (name.endsWith("slowdown")) await expect(popup.locator(".stage .slowdown")).toBeVisible();
+          if (name.endsWith("suggestion")) await expect(popup.locator(".recommend")).toBeVisible();
+          if (name === "no video") await expect(popup.locator(".stage .reload .btn")).toBeVisible();
+          for (const p of await popup.evaluate(layoutProblems)) findings.push(`${locale} popup ${name} ${width}px: ${p}`);
+          // Chrome caps an extension popup at 600 px; taller content would scroll.
+          const height = await popup.locator("main.popup").evaluate((e) => Math.ceil(e.getBoundingClientRect().height));
+          if (height > 600) findings.push(`${locale} popup ${name} ${width}px: ${height}px tall, over Chrome's 600 px popup limit`);
+          if (height > (tallest[locale]?.height ?? 0)) tallest[locale] = { height, state: `${name} ${width}px` };
+          if (locale !== "en" && width === 360) await popup.screenshot({ path: `test-results/layout/popup-${locale}-${name.replace(/\W+/g, "-")}.png`, fullPage: true });
+          await popup.close();
+        }
+    }
+    await mkdir(resolve("test-results/layout"), { recursive: true });
+    await writeFile(resolve("test-results/layout/popup-heights.json"), JSON.stringify(tallest, null, 2));
+    expect(findings).toEqual([]);
+  });
+
+  test("Setup and every Settings section fit", async () => {
+    test.setTimeout(300000);
+    const findings: string[] = [];
+    const page = await context.newPage();
+    for (const locale of LAYOUT_LOCALES) {
+      await configure(worker, locale);
+      for (const width of [1280, 760]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(`chrome-extension://${id}/setup.html`);
+        await expect(page.locator("html")).toHaveAttribute("lang", locale);
+        await expect(page.getByRole("radiogroup").first()).toBeVisible();
+        for (const p of await page.evaluate(layoutProblems)) findings.push(`${locale} setup ${width}px: ${p}`);
+        for (const section of ["Enhancement", "Websites", "Presets", "Behavior", "Diagnostics", "About"]) {
+          await page.goto(`chrome-extension://${id}/options.html?section=${section}`);
+          await expect(page.locator("html")).toHaveAttribute("lang", locale);
+          await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+          for (const p of await page.evaluate(layoutProblems)) findings.push(`${locale} ${section} ${width}px: ${p}`);
+        }
+      }
+    }
+    await page.close();
+    expect(findings).toEqual([]);
+  });
+
+  test("the in-player toolbar fits inside the player", async () => {
+    test.setTimeout(300000);
+    const findings: string[] = [];
+    for (const playerWidth of [640, 480]) {
+      await configure(worker, "en", { controls: true });
+      const page = await context.newPage();
+      await page.goto(url);
+      await page.evaluate((w) => window.fixture.create(30, w), playerWidth);
+      await expect(page.locator("webscaly-player")).toHaveAttribute("data-state", "active");
+      for (const locale of LAYOUT_LOCALES) {
+        const c = await catalog(locale);
+        await worker.evaluate(async (language) => {
+          const { webscalyConfig: v } = (await chrome.storage.local.get("webscalyConfig")) as { webscalyConfig: { preferences: object } };
+          await chrome.storage.local.set({ webscalyConfig: { ...v, preferences: { ...v.preferences, language } } });
+        }, locale);
+        const toolbar = page.frameLocator('iframe[src*="role=toolbar"]');
+        await expect(toolbar.getByRole("button", { name: c.toolbar_enhance, exact: true })).toBeAttached();
+        await expect(toolbar.locator("html")).toHaveAttribute("lang", locale);
+        // The frame resizes to its new content after the relabel.
+        await page.waitForTimeout(300);
+        const frame = page.frames().find((f) => f.url().includes("role=toolbar"))!;
+        for (const p of await frame.evaluate(layoutProblems)) findings.push(`${locale} toolbar ${playerWidth}px: ${p}`);
+        const fits = await page.evaluate(() => {
+          const video = document.querySelector("video")!.getBoundingClientRect();
+          // The toolbar frame may sit in the page or in an open shadow root next to the video.
+          const find = (root: Document | ShadowRoot): Element | null =>
+            root.querySelector('iframe[src*="role=toolbar"]') ??
+            [...root.querySelectorAll("*")].reduce<Element | null>((hit, el) => hit ?? (el.shadowRoot ? find(el.shadowRoot) : null), null);
+          const host = find(document)!.getBoundingClientRect();
+          return { left: host.left >= video.left - 1, right: host.right <= video.right + 1, width: Math.round(host.width), player: Math.round(video.width) };
+        });
+        if (!fits.left || !fits.right) findings.push(`${locale} toolbar ${playerWidth}px: ${fits.width}px toolbar leaves the ${fits.player}px player`);
+      }
+      await page.close();
+    }
+    expect(findings).toEqual([]);
   });
 });
