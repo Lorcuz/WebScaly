@@ -1,5 +1,5 @@
 {
-  "version": "0.6.0",
+  "version": "0.7.0",
   "footage": "Comparison images use real captures of the extension on credited footage (docs/store/frames); other pictures use a locally generated demo video",
   "screenshots": "Actual installed extension with test-only loopback approval; popup and settings are unaltered captures inside the framed layouts",
   "files": [
