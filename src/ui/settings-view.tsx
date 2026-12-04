@@ -13,6 +13,8 @@ import {
 import {
   BUILTIN_PRESETS,
   DEFAULTS,
+  ENGINE_KEYS,
+  engineDefaults,
   expandPicture,
   PICTURE_KEYS,
   hostLabel,
@@ -31,6 +33,7 @@ import { engineName, errorText, qualityName, useLocale } from "./i18n";
 import { AccessChoice, LanguagePicker, openSetup } from "./setup-parts";
 import type { Diagnostics } from "../shared/player-status";
 import { useStore, settingsFor, type Store, type Target } from "./state";
+import { CopyDiagnostics } from "./copy-diagnostics";
 import {
   Disclosure,
   Feedback,
@@ -311,6 +314,18 @@ function Enhancement({ store, target }: { store: Store; target: Target }) {
       <Group
         title={t("enh_detail")}
         note={t("enh_detail_note")}
+        aside={
+          // Only this engine's quality and detail return to its defaults (its Setup level, Deblock off);
+          // colour, size and the other engines' remembered values stay.
+          <button
+            className="link subtle"
+            style={{ fontSize: 13 }}
+            disabled={ENGINE_KEYS.every((k) => settings[k] === engineDefaults(settings.algorithm, config.preferences.levels)[k])}
+            onClick={() => set(engineDefaults(settings.algorithm, config.preferences.levels))}
+          >
+            {t("enh_restore_engine", { engine: engineName(settings.algorithm) })}
+          </button>
+        }
       >
         <div className="rows">
           <Row wide>
@@ -333,8 +348,16 @@ function Enhancement({ store, target }: { store: Store; target: Target }) {
             <Slider
               label={t("picture_deband")}
               value={settings.deband}
-              help={t("picture_deband_help")}
+              help={t("picture_deband_note")}
               onChange={(deband) => set({ deband }, 150)}
+            />
+          </Row>
+          <Row wide>
+            <Slider
+              label={t("picture_deblock")}
+              value={settings.deblock}
+              help={t("picture_deblock_help")}
+              onChange={(deblock) => set({ deblock }, 150)}
             />
           </Row>
         </div>
@@ -823,7 +846,7 @@ function Presets({ store, target }: { store: Store; target: Target }) {
                 <button
                   className={`btn small ${same(p.picture) ? "" : "primary"}`}
                   disabled={same(p.picture)}
-                  onClick={() => store.patch(target, p.picture)}
+                  onClick={() => store.patch(target, expandPicture(settings, p.picture, config.preferences.levels))}
                 >
                   {same(p.picture) ? t("presets_in_use") : t("common_apply")}
                 </button>
@@ -876,7 +899,7 @@ function Presets({ store, target }: { store: Store; target: Target }) {
                 <button
                   className="btn small"
                   disabled={same(pictureOf(p.settings))}
-                  onClick={() => store.patch(target, pictureOf(p.settings))}
+                  onClick={() => store.patch(target, expandPicture(settings, pictureOf(p.settings), config.preferences.levels))}
                 >
                   {t("common_apply")}
                 </button>
@@ -947,6 +970,15 @@ function Behavior({ store }: { store: Store }) {
               checked={prefs.batterySaver}
               disabled={!isExtension}
               onChange={(batterySaver) => void store.preferences({ batterySaver })}
+            />
+          </div>
+          <div className="row">
+            <Switch
+              label={t("behavior_slowdown")}
+              description={t("behavior_slowdown_desc")}
+              checked={prefs.slowdownPrompt}
+              disabled={!isExtension}
+              onChange={(slowdownPrompt) => void store.preferences({ slowdownPrompt })}
             />
           </div>
         </div>
@@ -1024,28 +1056,11 @@ async function deviceFacts(): Promise<DeviceFacts> {
 }
 function DiagnosticsPage({ store }: { store: Store }) {
   const [device, setDevice] = useState<DeviceFacts>();
-  const [copied, setCopied] = useState(false);
   useEffect(() => {
     void deviceFacts().then(setDevice);
   }, []);
   const status = store.status;
   const browser = /Chrome\/([\d.]+)/.exec(navigator.userAgent)?.[1] ?? t("diag_unknown");
-  const copy = async () => {
-    const report = {
-      webscaly: VERSION,
-      chrome: browser,
-      device,
-      tab: status && {
-        videos: status.videos,
-        hiddenVideos: status.hiddenVideos,
-        renderers: status.renderers,
-        frames: status.frames.map((f) => ({ videos: f.videos, renderers: f.renderers })),
-      },
-    };
-    await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
   return (
     <>
       {store.lastError && (
@@ -1072,13 +1087,7 @@ function DiagnosticsPage({ store }: { store: Store }) {
       </Group>
       <Group
         title={t("diag_tab")}
-        aside={
-          status ? (
-            <button className="link" style={{ fontSize: 13 }} onClick={() => void copy()}>
-              {copied ? t("diag_copied") : t("diag_copy")}
-            </button>
-          ) : undefined
-        }
+        aside={<CopyDiagnostics status={status} />}
         note={
           status
             ? `${plural("diag_players", status.videos)} · ${plural("diag_hidden", status.hiddenVideos ?? 0)}`

@@ -57,7 +57,9 @@ let stream: MediaStream | undefined,
   crop: Crop | undefined,
   selecting = false,
   anchor: { x: number; y: number } | undefined,
-  previousCrop: Crop | undefined;
+  previousCrop: Crop | undefined,
+  /** Whether enhancement was running when area selection started; a cancelled selection restores it. */
+  wasEnhancing = false;
 let settings: Settings = { ...DEFAULTS, enabled: true, scale: "2" };
 /** What the status line says, kept as a message (or a renderer status) so it follows the language. */
 let said: Msg | Diagnostics | string | (() => string) = msg("viewer_status_begin");
@@ -124,6 +126,7 @@ function stop() {
   selection.hidden = true;
   selecting = false;
   anchor = undefined;
+  wasEnhancing = false;
   preview.classList.remove("selecting");
   say(msg("viewer_stopped"));
   step(1);
@@ -177,6 +180,9 @@ share.addEventListener("click", async () => {
 });
 cropButton.addEventListener("click", async () => {
   if (document.fullscreenElement) await document.exitFullscreen();
+  // While dragging, the native picture is shown so the area can be framed on what the tab really shows.
+  // A selection started during another selection keeps the state from before the first one.
+  if (!selecting) wasEnhancing = !!renderer;
   renderer?.dispose();
   renderer = undefined;
   selecting = true;
@@ -185,9 +191,11 @@ cropButton.addEventListener("click", async () => {
   preview.classList.add("selecting");
   say(msg("viewer_drag"));
 });
-// Escape leaves area selection and keeps the previous area (or the whole picture).
-document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || !selecting) return;
+/**
+ * Leaves area selection without a new area: the previous area (or the whole picture) is kept, and
+ * enhancement is on again only if it was on before the selection started.
+ */
+function restoreSelection(message: Msg, tone: "info" | "error" = "info") {
   selecting = false;
   anchor = undefined;
   // A drag in progress has already written a partial area.
@@ -195,7 +203,14 @@ document.addEventListener("keydown", (e) => {
   selection.hidden = true;
   enhanceLabel();
   preview.classList.remove("selecting");
-  say(msg(crop ? "viewer_cancel_kept" : "viewer_cancel_whole"));
+  say(message, tone);
+  if (wasEnhancing) void enable(message);
+  wasEnhancing = false;
+}
+// Escape leaves area selection and keeps the previous area (or the whole picture).
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !selecting) return;
+  restoreSelection(msg(previousCrop ? "viewer_cancel_kept" : "viewer_cancel_whole"));
 });
 fullscreen.addEventListener("click", () => {
   void preview.requestFullscreen().catch((error) => {
@@ -239,26 +254,34 @@ preview.addEventListener("pointermove", (e) => {
 });
 preview.addEventListener("pointerup", () => {
   if (!anchor) return;
+  if (!crop || crop.width < 0.02 || crop.height < 0.02) {
+    restoreSelection(msg(previousCrop ? "viewer_too_small_kept" : "viewer_too_small"), "error");
+    return;
+  }
   anchor = undefined;
   selecting = false;
+  wasEnhancing = false;
   preview.classList.remove("selecting");
-  if (!crop || crop.width < 0.02 || crop.height < 0.02) {
-    crop = previousCrop;
-    selection.hidden = true;
-    enhanceLabel();
-    say(msg(previousCrop ? "viewer_too_small_kept" : "viewer_too_small"), "error");
-  } else {
-    enhanceLabel();
-    // Built when shown, so the quoted button name follows a language change too.
-    say(() => t("viewer_selected", { button: t("viewer_enhance_area") }));
-    step(3);
-    enhance.focus();
-  }
+  enhanceLabel();
+  step(3);
+  // A completed selection is the request to enhance it: no second click on Enhance.
+  const selected = msg("viewer_selected_enhancing");
+  say(selected);
+  void enable(selected);
+  enhance.focus();
 });
-async function enable() {
+/**
+ * Starts (or restarts) enhancement of the shared picture. With `note`, the status line keeps that message
+ * instead of the renderer's progress, unless enhancement fails.
+ */
+async function enable(note?: Msg) {
   if (!stream) return;
   renderer?.dispose();
   selection.hidden = true;
+  const report = (d: Diagnostics) => {
+    if (note && d.state !== "unavailable") return;
+    say(d, d.state === "unavailable" ? "error" : "info");
+  };
   renderer = new VideoRenderer(
     video,
     settings,
@@ -269,11 +292,13 @@ async function enable() {
     {
       crop,
       // Keep the status line in step with the renderer (failures included), not just its first state.
-      onState: (d) => say(d, d.state === "unavailable" ? "error" : "info"),
+      onState: report,
     },
   );
-  await renderer.start();
-  say(renderer.diagnostics, renderer.diagnostics.state === "unavailable" ? "error" : "info");
+  const started = renderer;
+  await started.start();
+  // A newer selection or a stop may have replaced this renderer while it started.
+  if (renderer === started) report(started.diagnostics);
 }
 enhance.addEventListener("click", () => {
   void enable();

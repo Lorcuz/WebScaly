@@ -28,16 +28,19 @@ export const LOCALE_NAMES: Record<Locale, string> = {
   it: "Italiano",
   ja: "日本語",
   ko: "한국어",
+  pl: "Polski",
   "pt-BR": "Português (Brasil)",
   "pt-PT": "Português (Portugal)",
   ro: "Română",
   ru: "Русский",
+  tr: "Türkçe",
   "zh-CN": "简体中文",
   "zh-TW": "繁體中文",
 };
 
 /** Maps a browser language tag (en-GB, pt-BR, zh-HK, es-419…) to a supported locale; English otherwise. */
 export function matchLocale(tag: string | undefined | null): Locale {
+  // toLowerCase, not toLocaleLowerCase: tags are ASCII, and a Turkish runtime locale must not turn "I" into "ı".
   const parts = String(tag ?? "").replace(/_/g, "-").toLowerCase().split("-");
   const [language, ...rest] = parts;
   if (language === "zh") {

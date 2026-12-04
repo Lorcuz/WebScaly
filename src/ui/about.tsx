@@ -8,6 +8,7 @@ import {
 } from "@tabler/icons-react";
 import { t } from "../shared/i18n";
 import { useLocale } from "./i18n";
+import { CopyDiagnostics } from "./copy-diagnostics";
 
 export function About() {
   useLocale();
@@ -41,6 +42,16 @@ export function About() {
             <span>{t("about_noads_text")}</span>
           </li>
         </ul>
+      </section>
+
+      <section className="group about-diagnostics">
+        <header>
+          <h2>{t("about_diagnostics_title")}</h2>
+          <p>{t("about_diagnostics_text")}</p>
+        </header>
+        <div>
+          <CopyDiagnostics />
+        </div>
       </section>
 
       <div className="about-grid">

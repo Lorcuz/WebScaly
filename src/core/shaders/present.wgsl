@@ -1,8 +1,11 @@
 // Final pass at display resolution: contrast-adaptive sharpening, colour
-// adjustment and the original/enhanced comparison split.
+// adjustment, the original/enhanced comparison split and the inspection loupe.
 struct Params {
   split: f32, compare: f32, strength: f32, vibrance: f32,
-  contrast: f32, brightness: f32, pad0: f32, pad1: f32,
+  contrast: f32, brightness: f32,
+  // Loupe: centre in 0–1 canvas coordinates, radius as a fraction of the canvas height, zoom (≤ 1 = off).
+  loupeX: f32, loupeY: f32, loupeRadius: f32, loupeZoom: f32,
+  pad0: f32, pad1: f32,
 }
 @group(0) @binding(0) var scaled: texture_2d<f32>;
 @group(0) @binding(1) var original: texture_2d<f32>;
@@ -40,9 +43,26 @@ fn grade(c: vec3f) -> vec3f {
   x = mix(vec3f(l), x, 1.0 + params.vibrance * (1.0 - chroma));
   return clamp(x, vec3f(0.0), vec3f(1.0));
 }
-@fragment fn frag(v: VertexOutput) -> @location(0) vec4f {
-  if (params.compare > 0.5 && v.uv.x < params.split) {
-    return vec4f(textureSampleLevel(original, linearSampler, v.uv, 0.0).rgb, 1.0);
+fn shade(uv: vec2f, p: vec2i) -> vec3f {
+  if (params.compare > 0.5 && uv.x < params.split) {
+    return textureSampleLevel(original, linearSampler, uv, 0.0).rgb;
   }
-  return vec4f(grade(sharpen(vec2i(v.pos.xy))), 1.0);
+  return grade(sharpen(p));
+}
+@fragment fn frag(v: VertexOutput) -> @location(0) vec4f {
+  if (params.loupeZoom > 1.0) {
+    let size = vec2f(textureDimensions(scaled));
+    let centre = vec2f(params.loupeX, params.loupeY) * size;
+    let radius = params.loupeRadius * size.y;
+    let d = distance(v.pos.xy, centre);
+    if (d < radius) {
+      // Magnified with whole output pixels (nearest), so single-pixel detail and artefacts stay visible.
+      let q = centre + (v.pos.xy - centre) / params.loupeZoom;
+      var c = shade(q / size, vec2i(floor(q)));
+      // A two-tone rim keeps the lens visible on both dark and bright pictures.
+      if (d > radius - 2.0) { c = vec3f(1.0); } else if (d > radius - 4.0) { c = vec3f(0.0); }
+      return vec4f(c, 1.0);
+    }
+  }
+  return vec4f(shade(v.uv, vec2i(v.pos.xy)), 1.0);
 }

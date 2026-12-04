@@ -94,6 +94,8 @@ export async function approveSite(
   url: string,
   subdomains: boolean,
   settings: Settings,
+  /** The page whose embedded player this is (two-step card): the worker remembers the pair on success. */
+  pairWith?: string,
 ): Promise<Configuration> {
   if (!isExtension)
     throw keyed("error_preview_access", "Website access requires the installed extension. This is an interface preview.");
@@ -104,7 +106,7 @@ export async function approveSite(
     subdomains,
     settings,
   };
-  return request("approve", site as unknown as Record<string, unknown>);
+  return request("approve", { ...site, ...(pairWith ? { pairWith } : {}) } as unknown as Record<string, unknown>);
 }
 export interface Tab {
   id?: number;

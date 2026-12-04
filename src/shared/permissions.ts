@@ -1,4 +1,4 @@
-import { matchesSite, type SiteProfile } from "./settings";
+import { matchesSite, type OriginPair, type SiteProfile } from "./settings";
 export interface ApprovalIntent {
   id: string;
   origin: string;
@@ -6,12 +6,25 @@ export interface ApprovalIntent {
   settings: SiteProfile["settings"];
   created: number;
   cancelled?: boolean;
+  /** Page origin from the two-step card: the page/player pair is remembered when this approval succeeds. */
+  pairWith?: string;
 }
 export interface ApprovalRequest {
   type: "webscaly:approve";
   origin: string;
   subdomains: boolean;
   settings: SiteProfile["settings"];
+  /** The page whose embedded player this approval is for (two-step card): the pair is remembered on success. */
+  pairWith?: string;
+}
+/**
+ * Pairs that survive a revocation of `revoked` host patterns: a pair goes when either of its origins is
+ * covered by a revoked pattern. Without a list (Chrome did not say what was revoked) none can be matched; the
+ * popup checks live access before it shows a remembered pair anyway.
+ */
+export function withoutRevoked(pairs: readonly OriginPair[], revoked: readonly string[] | undefined): OriginPair[] {
+  if (!revoked?.length) return [...pairs];
+  return pairs.filter((p) => !revoked.some((r) => permissionCovers(r, p.page + "/") || permissionCovers(r, p.player + "/")));
 }
 export function permissionCovers(pattern: string, url: string): boolean {
   try {

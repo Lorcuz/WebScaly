@@ -1,4 +1,6 @@
 import { Anime4KPipeline, Conv2dPipelineDescriptor } from '../../interfaces';
+// WebScaly: compiled pipelines are shared per device (see src/core/pipeline-cache.ts).
+import { cachedStage } from '../../../../../core/pipeline-cache';
 
 /**
  * Conv2d pipeline
@@ -53,32 +55,56 @@ export class Conv2d implements Anime4KPipeline {
       format: 'rgba16float',
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
     });
-    const shaderModule = device.createShaderModule({
-      label: `${name}: conv2dModule`,
-      code: shaderWGSL,
-    });
-
-    // BindGroupLayout
-    const bindGroupLayoutEntries: GPUBindGroupLayoutEntry[] = [];
-    for (let i = 0; i < inputLength; i += 1) {
-      bindGroupLayoutEntries.push({
-        binding: i,
-        visibility: GPUShaderStage.COMPUTE,
-        texture: {},
+    // WebScaly: the module, layout and pipeline depend only on the shader and the number of inputs, so they
+    // are compiled once per device; the output texture and bind group below stay per stage.
+    const { layout: bindGroupLayout, pipeline } = cachedStage(device, `conv2d:${inputLength}:${shaderWGSL}`, () => {
+      const shaderModule = device.createShaderModule({
+        label: `${name}: conv2dModule`,
+        code: shaderWGSL,
       });
-    }
-    bindGroupLayoutEntries.push({
-      binding: inputLength,
-      visibility: GPUShaderStage.COMPUTE,
-      storageTexture: {
-        access: 'write-only',
-        format: 'rgba16float',
-      },
+
+      // BindGroupLayout
+      const bindGroupLayoutEntries: GPUBindGroupLayoutEntry[] = [];
+      for (let i = 0; i < inputLength; i += 1) {
+        bindGroupLayoutEntries.push({
+          binding: i,
+          visibility: GPUShaderStage.COMPUTE,
+          texture: {},
+        });
+      }
+      bindGroupLayoutEntries.push({
+        binding: inputLength,
+        visibility: GPUShaderStage.COMPUTE,
+        storageTexture: {
+          access: 'write-only',
+          format: 'rgba16float',
+        },
+      });
+      const layout = device.createBindGroupLayout({
+        label: `${name}: ${inputLength} to 1 convolution bind group layout`,
+        entries: bindGroupLayoutEntries,
+      });
+
+      // Pipeline Layout
+      const pipelineLayout = device.createPipelineLayout({
+        label: `${name}: pipeline layout`,
+        bindGroupLayouts: [layout],
+      });
+
+      // Pipeline
+      return {
+        layout,
+        pipeline: device.createComputePipeline({
+          label: `${name}: pipeline`,
+          layout: pipelineLayout,
+          compute: {
+            module: shaderModule,
+            entryPoint: 'computeMain',
+          },
+        }),
+      };
     });
-    const bindGroupLayout = device.createBindGroupLayout({
-      label: `${name}: ${inputLength} to 1 convolution bind group layout`,
-      entries: bindGroupLayoutEntries,
-    });
+    this.pipeline = pipeline;
 
     // BindGroup
     const bindGroupEntries: GPUBindGroupEntry[] = [];
@@ -96,22 +122,6 @@ export class Conv2d implements Anime4KPipeline {
       label: `${name}: bind group`,
       layout: bindGroupLayout,
       entries: bindGroupEntries,
-    });
-
-    // Pipeline Layout
-    const pipelineLayout = device.createPipelineLayout({
-      label: `${name}: pipeline layout`,
-      bindGroupLayouts: [bindGroupLayout],
-    });
-
-    // Pipeline
-    this.pipeline = device.createComputePipeline({
-      label: `${name}: pipeline`,
-      layout: pipelineLayout,
-      compute: {
-        module: shaderModule,
-        entryPoint: 'computeMain',
-      },
     });
   }
 

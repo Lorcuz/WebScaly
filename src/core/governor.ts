@@ -1,4 +1,4 @@
-import type { Quality, Settings } from "../shared/settings-core";
+import type { Settings } from "../shared/settings-core";
 import { english, msg, type Msg } from "../shared/i18n";
 
 /** Effective processing for one renderer after runtime constraints. */
@@ -8,65 +8,22 @@ export interface Plan {
   workScale: number;
   /** Human-readable (English) reason when the plan is lighter than the saved settings. */
   note: string;
-  /** The same reason as translatable steps; the last is an adaptive step when `adaptiveLast` is set. */
+  /** The same reason as translatable steps. */
   steps: Msg[];
-  adaptiveLast: boolean;
 }
-const lighter: Record<Quality, Quality> = {
-  quality: "balanced",
-  balanced: "fast",
-  fast: "fast",
-};
-type Step = (s: Settings, plan: Plan) => Msg | null;
-// Each step trades a little picture for a lot of GPU time, cheapest loss first.
-const STEPS: Step[] = [
-  (s) => {
-    if (s.quality === "fast") return null;
-    s.quality = lighter[s.quality];
-    return msg(s.quality === "fast" ? "note_quality_fast" : "note_quality_balanced");
-  },
-  (s, plan) => {
-    plan.workScale *= 0.75;
-    s.maxHeight = Math.max(360, Math.round(s.maxHeight * 0.75));
-    return msg("note_height_limit", { height: s.maxHeight });
-  },
-  (s) => {
-    if (s.algorithm === "spatial") return null;
-    s.algorithm = "spatial";
-    return msg("engine_spatial");
-  },
-];
-/** Applies `level` load reductions and, optionally, battery saving to saved settings. */
-export function plan(
-  saved: Settings,
-  level: number,
-  battery = false,
-): Plan & { applied: number } {
+/**
+ * The saved settings, lightened only by battery saver (Fast quality and at most 1080p while unplugged).
+ * Slowdowns never change the plan: the popup offers "Lower quality" and the user decides.
+ */
+export function plan(saved: Settings, battery = false): Plan {
   const settings = { ...saved };
-  const result: Plan & { applied: number } = { settings, workScale: 1, note: "", steps: [], adaptiveLast: false, applied: 0 };
-  const notes = result.steps;
+  const steps: Msg[] = [];
   if (battery) {
-    if (settings.quality !== "fast") settings.quality = "fast";
+    settings.quality = "fast";
     settings.maxHeight = Math.min(settings.maxHeight, 1080);
-    notes.push(msg("note_battery"));
+    steps.push(msg("note_battery"));
   }
-  for (const step of STEPS) {
-    if (result.applied >= level) break;
-    const note = step(settings, result);
-    if (note) {
-      notes.push(note);
-      result.applied++;
-    }
-  }
-  result.adaptiveLast = result.applied > 0;
-  result.note = notes
-    .map((m, i) => (result.adaptiveLast && i === notes.length - 1 ? english("note_adaptive", { step: english(m.key, m.params) }) : english(m.key, m.params)))
-    .join(" · ");
-  return result;
-}
-/** Highest level that still changes something for these settings. */
-export function maxLevel(saved: Settings, battery = false): number {
-  return plan(saved, STEPS.length, battery).applied;
+  return { settings, workScale: 1, steps, note: steps.map((m) => english(m.key, m.params)).join(" · ") };
 }
 
 export interface Sample {
@@ -78,13 +35,18 @@ export interface Sample {
   playing: boolean;
 }
 /**
- * Watches 2-second windows of decoded/skipped frames and GPU time. Two overloaded
- * windows in a row raise the level by one; a cooldown follows every change so the
- * restart itself is not mistaken for overload. Levels only rise until reset, which
- * avoids oscillating between settings while a video plays.
+ * Watches 2-second windows of decoded/skipped frames and GPU time and reports a sustained slowdown once;
+ * it never changes settings itself.
+ *
+ * A window counts as overloaded when the GPU time nears the frame budget, or when frames are skipped while
+ * the GPU is genuinely busy. Skipped frames while the GPU sits well below its budget (a slider being dragged,
+ * a pipeline being rebuilt, a busy page) are not a graphics problem, and lowering quality would not help, so
+ * they never count. Only `sustained` overloaded windows in a row report a slowdown, and measurements are
+ * ignored during the grace window that follows every adjustment or rebuild (settle).
  */
 export class Governor {
-  level = 0;
+  /** A sustained slowdown was reported; stays set until reset (a change of quality, size or engine). */
+  slow = false;
   private strikes = 0;
   private start = 0;
   private decoded = 0;
@@ -93,21 +55,25 @@ export class Governor {
   constructor(
     private readonly window = 2000,
     private readonly threshold = 0.15,
+    private readonly sustained = 3,
   ) {}
   reset() {
-    this.level = 0;
+    this.slow = false;
     this.settle(0);
   }
-  /** Ignore measurements until `now + delay` (after a pipeline restart). */
+  /** Ignore measurements until `now + delay` (after an adjustment or a pipeline rebuild). */
   settle(now: number, delay = 0) {
     this.strikes = 0;
     this.start = 0;
-    this.cooldown = now + delay;
+    this.cooldown = Math.max(this.cooldown, now + delay);
+    if (!delay) this.cooldown = now;
   }
-  observe(sample: Sample, limit: number): boolean {
+  /** True once, when a sustained slowdown is first seen. */
+  observe(sample: Sample): boolean {
+    if (this.slow) return false;
     if (!sample.playing || sample.now < this.cooldown) {
       this.start = 0;
-      this.strikes = sample.playing ? this.strikes : 0;
+      this.strikes = 0;
       return false;
     }
     if (!this.start) {
@@ -123,14 +89,17 @@ export class Governor {
     this.decoded = sample.decoded;
     this.dropped = sample.dropped;
     if (decoded + dropped < 8) return false;
-    const budget = sample.fps > 0 ? 1000 / sample.fps : 0,
-      overloaded =
-        dropped / (decoded + dropped) > this.threshold ||
-        (sample.gpuMs !== null && budget > 0 && sample.gpuMs > budget * 0.85);
-    this.strikes = overloaded ? this.strikes + 1 : 0;
-    if (this.strikes < 2 || this.level >= limit) return false;
-    this.level++;
-    this.settle(sample.now, 3000);
+    this.strikes = overloaded(decoded, dropped, sample, this.threshold) ? this.strikes + 1 : 0;
+    if (this.strikes < this.sustained) return false;
+    this.slow = true;
     return true;
   }
+}
+/** One window: GPU time near the budget, or skipped frames while the GPU is busy (or its time is unknown). */
+export function overloaded(decoded: number, dropped: number, sample: Pick<Sample, "gpuMs" | "fps">, threshold = 0.15) {
+  const budget = sample.fps > 0 ? 1000 / sample.fps : 0,
+    known = sample.gpuMs !== null && budget > 0,
+    skipping = dropped / Math.max(1, decoded + dropped) > threshold;
+  if (!known) return skipping;
+  return sample.gpuMs! > budget * 0.85 || (skipping && sample.gpuMs! > budget * 0.5);
 }

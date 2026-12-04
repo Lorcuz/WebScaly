@@ -42,7 +42,24 @@ export interface OverlayActions {
   change: (patch: Partial<Settings>, commit?: boolean) => void;
   original: (on: boolean) => void;
   snapshot: () => void;
+  /** Inspection loupe: [centre x, centre y (0–1 of the picture), radius (fraction of its height), zoom], or off. */
+  loupe?: (state: [number, number, number, number] | undefined) => void;
 }
+/**
+ * Where a picture of `width` × `height` pixels is drawn inside a box under CSS object-fit (centred, as the
+ * default object-position): the offset and size of the drawn picture in the box's own units.
+ */
+export function pictureBox(boxWidth: number, boxHeight: number, width: number, height: number, fit: string) {
+  if (fit === "fill" || !width || !height || !boxWidth || !boxHeight) return { x: 0, y: 0, width: boxWidth, height: boxHeight };
+  const scale = fit === "cover" ? Math.max(boxWidth / width, boxHeight / height) : Math.min(boxWidth / width, boxHeight / height);
+  const w = width * scale,
+    h = height * scale;
+  return { x: (boxWidth - w) / 2, y: (boxHeight - h) / 2, width: w, height: h };
+}
+/** Loupe zoom steps; the toolbar button cycles off → 2× → 4× → off. */
+export const LOUPE_STEPS = [0, 2, 4] as const;
+/** Loupe radius on screen (CSS pixels). */
+const LOUPE_RADIUS = 84;
 type Role = "toolbar" | "compare";
 /**
  * A UUID-shaped token for the UI frames. crypto.randomUUID exists only in
@@ -73,10 +90,29 @@ canvas{width:100%;height:100%;pointer-events:none!important;display:none;backgro
 .hud .budget{height:4px;border-radius:2px;background:#ffffff1f;overflow:hidden}
 .hud .budget i{display:block;height:100%;background:var(--accent);border-radius:2px}
 .hud .note{color:#ddc48d;font-size:11px}
-.divider{position:absolute;top:0;width:1px;background:var(--accent);pointer-events:none;box-shadow:0 0 0 1px #0009}
-.divider span{position:absolute;top:96px;padding:3px 7px;border-radius:5px;background:var(--panel);font-size:10.5px;white-space:nowrap}
-.divider .before{right:8px;color:var(--dim)}.divider .after{left:8px;color:var(--accent)}
-:host([data-layout=preview]) .divider span{top:10px}
+.divider{position:absolute;top:0;width:0;pointer-events:none!important}
+/* A bright core with a dark outline and soft shadow: visible over a bright sky and a night scene alike. */
+.divider .line{position:absolute;top:0;bottom:0;left:-1px;width:2px;background:#fff;pointer-events:none!important;
+  box-shadow:0 0 0 1px #000000a6,0 0 6px #00000073}
+/* Pill badges flanking the line. Every text property is set here: page styles on the host element must
+   never turn them italic, uppercase or spaced. A badge fades out when its side is narrower than the badge. */
+.divider .badge{position:absolute;top:12px;box-sizing:border-box;padding:3px 9px;border-radius:999px;
+  font:600 11px/1.35 "WebScaly Inter",Inter,"Segoe UI",system-ui,sans-serif;font-style:normal;letter-spacing:.2px;
+  text-transform:none;text-decoration:none;text-shadow:none;white-space:nowrap;pointer-events:none!important;
+  background:#0b1117e0;border:1px solid #ffffff47;box-shadow:0 2px 8px #0009;color:#fff;transition:opacity .16s ease}
+.divider .before{right:10px}
+.divider .after{left:10px;color:var(--accent);border-color:#79dfbd73}
+.divider .badge.gone{opacity:0}
+/* The only interactive part drawn on the page: the pill handle. The line, the badges and the overlay let
+   pointer events through to the player. */
+.divider .grip{position:absolute;top:50%;left:0;width:30px;height:46px;box-sizing:border-box;transform:translate(-50%,-50%);
+  display:grid;place-items:center;border-radius:15px;background:#0b1117e6;border:1.5px solid #fff;color:#fff;
+  box-shadow:0 0 0 1px #000000a6,0 4px 14px #000000b3;cursor:ew-resize;touch-action:none;outline:none;
+  pointer-events:auto!important;transition:transform .12s ease,background-color .12s ease,border-color .12s ease,color .12s ease}
+.divider .grip svg{width:20px;height:14px;display:block}
+.divider .grip:hover{background:#15212be8;border-color:var(--accent);color:var(--accent)}
+.divider .grip[data-active]{transform:translate(-50%,-50%) scale(1.08);border-color:var(--accent);color:var(--accent)}
+.divider .grip:focus-visible{box-shadow:0 0 0 1px #000000a6,0 0 0 4px #79dfbd8c}
 .captions{position:absolute;left:0;right:0;bottom:24px;text-align:center;pointer-events:none!important;padding:0 5%}
 .captions span{display:inline-block;max-width:100%;padding:.08em .35em;background:#000c;color:#fff;
   font:400 1em/1.3 Arial,"Helvetica Neue",Helvetica,sans-serif;white-space:pre-line;text-shadow:none}
@@ -86,7 +122,7 @@ canvas{width:100%;height:100%;pointer-events:none!important;display:none;backgro
 .toast.show{opacity:1;transform:translate(-50%,0)}
 .toast b{color:var(--accent);font-weight:600}
 [hidden]{display:none!important}
-@media (prefers-reduced-motion:reduce){.toast{transition:none}}`;
+@media (prefers-reduced-motion:reduce){.toast,.divider .badge,.divider .grip{transition:none}}`;
 
 export class PlayerOverlay {
   readonly host = document.createElement("webscaly-player");
@@ -115,6 +151,15 @@ export class PlayerOverlay {
   private announcedWidth = 0;
   private restoreVideoStyle: string | null = null;
   private resize: ResizeObserver;
+  private grip = document.createElement("i");
+  private badges = { before: document.createElement("span"), after: document.createElement("span") };
+  private dragging?: number;
+  /** Arrow-key moves are applied at once and saved once the keys rest. */
+  private keyCommit?: ReturnType<typeof setTimeout>;
+  /** Loupe zoom (0 = off); transient view state, never saved. */
+  private loupeZoom = 0;
+  private loupePoint?: [number, number];
+  private loupeFrame = 0;
   constructor(
     readonly video: HTMLVideoElement,
     settings: Settings,
@@ -131,9 +176,20 @@ export class PlayerOverlay {
     this.hud.className = "hud";
     this.hud.setAttribute("aria-live", "off");
     this.divider.className = "divider";
-    this.divider.append(document.createElement("span"), document.createElement("span"));
-    this.divider.firstElementChild!.className = "before";
-    this.divider.lastElementChild!.className = "after";
+    const line = document.createElement("i");
+    line.className = "line";
+    this.badges.before.className = "badge before";
+    this.badges.after.className = "badge after";
+    this.grip.className = "grip";
+    // A slider for keyboard and assistive technology: Left/Right (Shift for larger steps), Home and End.
+    this.grip.tabIndex = 0;
+    this.grip.setAttribute("role", "slider");
+    this.grip.setAttribute("aria-valuemin", "0");
+    this.grip.setAttribute("aria-valuemax", "100");
+    this.grip.setAttribute("aria-orientation", "horizontal");
+    this.grip.innerHTML =
+      '<svg viewBox="0 0 20 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 2.5 2.5 7 7 11.5M13 2.5 17.5 7 13 11.5"/></svg>';
+    this.divider.append(line, this.badges.before, this.badges.after, this.grip);
     this.relabel();
     // Text drawn on the page follows the interface language, without rebuilding anything.
     this.unsubscribeLocale = subscribeLocale(() => this.relabel());
@@ -185,6 +241,7 @@ export class PlayerOverlay {
     );
     // Auto-hide follows pointer activity over the video, like native player chrome.
     document.addEventListener("pointermove", this.pointer, passive);
+    this.watchGrip(opts);
     for (const event of ["play", "pause"])
       video.addEventListener(event, () => this.wake(), opts);
     this.resize = new ResizeObserver(() => this.requestLayout());
@@ -196,15 +253,154 @@ export class PlayerOverlay {
   }
   private pointer = (e: PointerEvent) => {
     const r = this.rect;
-    if (
-      r &&
+    const inside =
+      !!r &&
       e.clientX >= r.left &&
       e.clientX <= r.right &&
       e.clientY >= r.top &&
-      e.clientY <= r.bottom
-    )
-      this.wake();
+      e.clientY <= r.bottom;
+    if (inside) this.wake();
+    // The loupe only reads the pointer position (passive listener): every click still reaches the player.
+    if (this.loupeZoom) {
+      this.loupePoint = inside ? [e.clientX, e.clientY] : undefined;
+      if (!this.loupeFrame) this.loupeFrame = requestAnimationFrame(() => this.sendLoupe());
+    }
   };
+  /** The drawn picture inside the player, in client coordinates (object-fit letterboxing excluded). */
+  private picture() {
+    const r = this.rect ?? this.video.getBoundingClientRect();
+    const box = pictureBox(r.width, r.height, this.canvas.width, this.canvas.height, this.canvas.style.objectFit || "contain");
+    return { left: r.left + box.x, top: r.top + box.y, width: box.width, height: box.height, rect: r };
+  }
+  private sendLoupe() {
+    this.loupeFrame = 0;
+    const point = this.loupePoint;
+    if (!this.loupeZoom || !point || !this.canvasShown) {
+      this.actions.loupe?.(undefined);
+      return;
+    }
+    const p = this.picture(),
+      inset = this.video.controls ? 72 : 0;
+    const u = (point[0] - p.left) / p.width,
+      v = (point[1] - p.top) / p.height;
+    // Outside the picture, or over the native control band (never covered by the canvas), there is nothing to magnify.
+    if (u < 0 || u > 1 || v < 0 || v > 1 || point[1] > p.rect.bottom - inset) {
+      this.actions.loupe?.(undefined);
+      return;
+    }
+    this.actions.loupe?.([u, v, Math.min(0.4, LOUPE_RADIUS / Math.max(1, p.height)), this.loupeZoom]);
+  }
+  /** Cycles the loupe off → 2× → 4× → off (toolbar button). */
+  cycleLoupe() {
+    const i = LOUPE_STEPS.indexOf(this.loupeZoom as (typeof LOUPE_STEPS)[number]);
+    this.loupeZoom = LOUPE_STEPS[(i + 1) % LOUPE_STEPS.length];
+    this.host.dataset.loupe = String(this.loupeZoom);
+    this.sendLoupe();
+    this.sendState();
+  }
+  get loupe() {
+    return this.loupeZoom;
+  }
+  /**
+   * Dragging the split line. Only real (trusted) pointer input on the narrow grip is accepted; the grip
+   * captures that pointer for the drag, so the player never sees it, and nothing else on the page changes
+   * hit-testing. Moves update the split live without saving; releasing saves it once.
+   */
+  private watchGrip(opts: AddEventListenerOptions) {
+    const g = this.grip;
+    const at = (e: PointerEvent) => {
+      const p = this.picture();
+      return Math.min(1, Math.max(0, (e.clientX - p.left) / Math.max(1, p.width)));
+    };
+    const labels = () => g.toggleAttribute("data-active", this.dragging !== undefined);
+    g.addEventListener(
+      "pointerdown",
+      (e) => {
+        if (!e.isTrusted || e.button !== 0 || this.dragging !== undefined) return;
+        e.preventDefault();
+        e.stopPropagation();
+        g.setPointerCapture(e.pointerId);
+        this.dragging = e.pointerId;
+        labels();
+        this.wake();
+      },
+      opts,
+    );
+    g.addEventListener(
+      "pointermove",
+      (e) => {
+        if (!e.isTrusted || e.pointerId !== this.dragging) return;
+        e.stopPropagation();
+        this.actions.change({ split: at(e) }, false);
+      },
+      opts,
+    );
+    const end = (e: PointerEvent) => {
+      if (e.pointerId !== this.dragging) return;
+      this.dragging = undefined;
+      labels();
+      if (e.isTrusted && e.type === "pointerup") {
+        e.stopPropagation();
+        this.actions.change({ split: at(e) }, true);
+      } else this.actions.change({ split: this.settings.split }, true);
+    };
+    for (const event of ["pointerup", "pointercancel", "lostpointercapture"] as const)
+      g.addEventListener(event, end, opts);
+    // A click on the grip ends a drag; it must not reach the player (play/pause on click).
+    g.addEventListener("click", (e) => e.stopPropagation(), opts);
+    // Arrow keys move the split while the handle has focus. They never reach the player (which would seek or
+    // change the volume) and never scroll the page.
+    g.addEventListener(
+      "keydown",
+      (e) => {
+        if (!e.isTrusted) return;
+        const step = e.shiftKey ? 0.1 : 0.02,
+          current = this.settings.split;
+        const next =
+          e.key === "ArrowLeft" || e.key === "ArrowDown"
+            ? current - step
+            : e.key === "ArrowRight" || e.key === "ArrowUp"
+              ? current + step
+              : e.key === "Home"
+                ? 0
+                : e.key === "End"
+                  ? 1
+                  : undefined;
+        if (next === undefined) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const split = Math.round(Math.min(1, Math.max(0, next)) * 1000) / 1000;
+        this.wake();
+        this.actions.change({ split }, false);
+        clearTimeout(this.keyCommit);
+        this.keyCommit = setTimeout(() => this.actions.change({ split: this.settings.split }, true), 400);
+      },
+      opts,
+    );
+    g.addEventListener("keyup", (e) => {
+      if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) e.stopPropagation();
+    }, opts);
+  }
+  /**
+   * Places the split line over the drawn picture (object-fit letterboxing included) and fades out a badge whose
+   * side of the picture is narrower than the badge, so a label is never clipped or drawn outside the video.
+   */
+  private placeDivider() {
+    const split = this.settings.split,
+      r = this.rect;
+    this.grip.setAttribute("aria-valuenow", String(Math.round(split * 100)));
+    let width = 0;
+    if (!r || !r.width) this.divider.style.left = `${split * 100}%`;
+    else {
+      const box = pictureBox(r.width, r.height, this.canvas.width, this.canvas.height, this.canvas.style.objectFit || "contain");
+      this.divider.style.left = `${((box.x + split * box.width) / r.width) * 100}%`;
+      width = box.width;
+    }
+    // 10 px from the line and at least 6 px clear of the picture's edge.
+    const room = (badge: HTMLElement, side: number) => !width || badge.offsetWidth + 16 <= side;
+    this.badges.before.classList.toggle("gone", !room(this.badges.before, split * width));
+    this.badges.after.classList.toggle("gone", !room(this.badges.after, (1 - split) * width));
+  }
   private wake() {
     this.awake = true;
     clearTimeout(this.sleepTimer);
@@ -270,6 +466,7 @@ export class PlayerOverlay {
         this.actions.original(m.value);
       if (m.action === "snapshot") this.actions.snapshot();
       if (m.action === "fullscreen") this.fullscreen();
+      if (m.action === "loupe") this.cycleLoupe();
     }
     if (
       role === "compare" &&
@@ -312,6 +509,7 @@ export class PlayerOverlay {
             state: this.host.dataset.state ?? "",
             reason: this.host.dataset.reason ?? "",
             fullscreen: !!document.fullscreenElement,
+            loupe: this.loupeZoom,
             // Room for the controls; a small player gets a more compact toolbar.
             available: Math.max(0, Math.floor((this.rect?.width ?? 0) - 16)),
           },
@@ -405,6 +603,7 @@ export class PlayerOverlay {
     this.host.style.height = `${r.height / sy}px`;
     this.canvas.style.objectFit = style.objectFit;
     this.canvas.style.objectPosition = style.objectPosition;
+    this.placeDivider();
     // Chrome's native controls include a button row above the seek bar.
     // Reserve the complete band so enhancement cannot cover its upper buttons.
     const nativeControlsInset = video.controls ? 72 : 0;
@@ -460,13 +659,16 @@ export class PlayerOverlay {
       f.style.top = `${top}px`;
       if (top < r.top + r.height / 2) band = Math.max(band, top - r.top + h);
     }
-    this.toastNode.style.top = `${band ? band + 8 : 14}px`;
+    // The badges sit just below the top control band; toasts go below them while the split is shown.
+    const badgeTop = band ? band + 8 : 12;
+    this.badges.before.style.top = this.badges.after.style.top = `${badgeTop}px`;
+    this.toastNode.style.top = `${this.divider.hidden ? (band ? band + 8 : 14) : badgeTop + 30}px`;
   }
   update(s: Settings) {
     this.settings = s;
     this.hud.hidden = !s.hud;
-    this.divider.style.left = `${s.split * 100}%`;
     this.divider.hidden = !s.comparison || !this.canvasShown;
+    this.placeDivider();
     this.syncFrame("toolbar", s.controls);
     this.syncFrame("compare", s.comparison);
     this.sendState();
@@ -504,8 +706,11 @@ export class PlayerOverlay {
   /** Labels drawn on the page, in the current interface language. */
   private relabel() {
     this.host.lang = getLocale();
-    this.divider.firstElementChild!.textContent = tr("overlay_original");
-    this.divider.lastElementChild!.textContent = tr("overlay_enhanced");
+    this.badges.before.textContent = tr("overlay_original");
+    this.badges.after.textContent = tr("overlay_enhanced");
+    this.grip.setAttribute("aria-label", tr("toolbar_split"));
+    // Another language changes the badges' widths.
+    this.placeDivider();
     for (const frame of this.frames.values())
       if (frame.dataset.titleKey) frame.title = tr(frame.dataset.titleKey as Key);
     if (this.lastHud && !this.hud.hidden) this.renderHud(this.lastHud);
@@ -525,7 +730,10 @@ export class PlayerOverlay {
     this.canvasShown = show;
     this.canvas.style.display = show ? "block" : "none";
     this.divider.hidden = !show || !this.settings.comparison;
+    // The badges can only be measured while shown.
+    this.placeDivider();
     this.syncCaptions();
+    if (this.loupeZoom) this.sendLoupe();
   }
   /** Draws the cues of every showing caption or subtitle track over the enhanced picture. */
   private syncCaptions() {
@@ -577,9 +785,11 @@ export class PlayerOverlay {
   destroy() {
     this.unsubscribeLocale?.();
     clearInterval(this.tick);
+    clearTimeout(this.keyCommit);
     clearTimeout(this.sleepTimer);
     clearTimeout(this.toastTimer);
     cancelAnimationFrame(this.frame);
+    cancelAnimationFrame(this.loupeFrame);
     this.resize.disconnect();
     this.abort.abort();
     if (this.restoreVideoStyle !== null)

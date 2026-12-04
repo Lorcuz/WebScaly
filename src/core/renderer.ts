@@ -1,4 +1,6 @@
 import { checkedShader, gpuDevice, holdDevice } from "./device";
+import { cachedPipeline, forgetPipelines } from "./pipeline-cache";
+import { canvasColorSpace, screenIsP3, videoPrimaries, type CanvasColorSpace } from "./color-space";
 import { Enhancement, HINT_SIZE } from "./enhancement";
 import { GpuTimer } from "./gpu-timer";
 import { FpsEstimator, outputSize, RateCounter } from "./timing";
@@ -8,15 +10,15 @@ import type {
   RendererState,
   UnavailableReason,
 } from "../shared/player-status";
-import { expandPicture, type EngineLevels, type Settings } from "../shared/settings-core";
-import { english, msg, text, type Msg } from "../shared/i18n";
+import { expandPicture, lowerQuality, pictureOf, type EngineLevels, type Picture, type Settings } from "../shared/settings-core";
+import { english, msg, type Msg } from "../shared/i18n";
 import { keyOf } from "../shared/keyed-error";
 import { captureError, releaseSnapshot, snapshot } from "./source-frame";
 import { WebGLSpatial } from "./webgl";
 import { pixelCrop, type Crop } from "./crop";
-import { Governor, maxLevel, plan, type Plan } from "./governor";
+import { Governor, plan, type Plan } from "./governor";
 import type { Layout } from "./overlay";
-import { animationScore, ContentHint } from "./content-hint";
+import { animationScore, ContentHint, recommendEngine } from "./content-hint";
 import captureCode from "./shaders/capture.wgsl?raw";
 
 export interface RendererServices {
@@ -27,7 +29,11 @@ export interface RendererServices {
   layout?: Layout;
   /** Default quality level per engine (Setup), applied when the toolbar switches engine. */
   levels?: () => EngineLevels;
+  /** Whether a slowdown may be announced on the video (the "Don't show again" preference). */
+  prompt?: () => boolean;
 }
+/** Skipped frames during this long after an adjustment, a seek, play or a rebuild are not a slowdown (ms). */
+const GRACE_MS = 2500;
 const HINT_INTERVAL = 3000;
 /** How long a lost WebGL context may take to come back before the renderer reports a graphics failure (ms). */
 const WEBGL_RESTORE_MS = 4000;
@@ -51,8 +57,21 @@ export class VideoRenderer {
    * keep everything. Tests may shorten it.
    */
   static hiddenReleaseMs = 60_000;
+  /**
+   * A video that stays paused this long (not seeking, no snapshot or loupe in use) gives back its working
+   * surfaces and hides the canvas; compiled pipelines and the device stay, so play, a seek or a snapshot
+   * rebuilds at once. Tests may shorten it.
+   */
+  static pausedReleaseMs = 30_000;
   private hiddenTimer?: ReturnType<typeof setTimeout>;
+  private pausedTimer?: ReturnType<typeof setTimeout>;
   private suspended = false;
+  /** Set while released after a long pause; holds the device so its compiled pipelines stay warm. */
+  private parked?: () => void;
+  /** The video is shown in Picture-in-Picture: nothing is drawn on the page meanwhile. */
+  private pip = false;
+  private loupeState?: [number, number, number, number];
+  private colorSpace: CanvasColorSpace = "srgb";
   readonly view: PlayerOverlay;
   readonly diagnostics: Diagnostics;
   private device?: GPUDevice;
@@ -79,7 +98,6 @@ export class VideoRenderer {
   private statusAt = 0;
   /** Display resizes applied in place since construction (diagnostics and tests). */
   resizes = 0;
-  private limit?: { settings: Settings; battery: boolean; value: number };
   private snapshotRequest?: (blob: Blob | null) => void;
   private epoch = 0;
   private active = false;
@@ -136,6 +154,7 @@ export class VideoRenderer {
         change: (patch, commit = true) => this.change(patch, commit),
         original: (on) => this.setOriginal(on),
         snapshot: () => void this.saveSnapshot(),
+        loupe: (state) => this.setLoupe(state),
       },
       asset,
       services?.layout,
@@ -154,11 +173,12 @@ export class VideoRenderer {
       "emptied",
       () => {
         this.terminal = false;
+        // A new source: its content and its load are measured again.
         this.hint.reset();
-        const stepped = this.governor.level > 0;
+        this.diagnostics.hint = "";
         this.governor.reset();
-        // The running plan was reduced for the previous source; return it to the saved settings.
-        if (stepped) this.applyPlan();
+        this.setSlowdown(false);
+        this.recommendation();
         if (this.diagnostics.state === "skipped") this.diagnostics.state = "idle";
       },
       options,
@@ -196,20 +216,31 @@ export class VideoRenderer {
             // The display may have changed while the source was empty (resizeOutput waits for a frame).
             this.resizeOutput();
             this.render(video.currentTime, false);
+            // A seek on a paused video is inspection: the long-pause release waits again.
+            this.armPark();
           }
         },
         options,
       );
     video.addEventListener("ratechange", () => this.reset(), options);
+    // Starting, seeking and rate changes skip a few frames on their own; they are not a slowdown.
+    for (const event of ["play", "seeked", "ratechange"])
+      video.addEventListener(event, () => this.governor.settle(performance.now(), GRACE_MS), options);
     video.addEventListener(
       "pause",
       () => {
         this.output.reset();
         this.diagnostics.outputFps = 0;
         this.view.status(this.diagnostics);
+        this.armPark();
       },
       options,
     );
+    for (const event of ["play", "seeking", "emptied"])
+      video.addEventListener(event, () => clearTimeout(this.pausedTimer), options);
+    // Picture-in-Picture shows the native video in its own window, so drawing on the page would be wasted.
+    video.addEventListener("enterpictureinpicture", () => this.setPip(true), options);
+    video.addEventListener("leavepictureinpicture", () => this.setPip(false), options);
     // When the <video> element itself is fullscreen the canvas cannot be shown (the overlay hides it),
     // so frames are not processed; one frame is rendered again on exit.
     document.addEventListener(
@@ -224,12 +255,13 @@ export class VideoRenderer {
       "visibilitychange",
       () => {
         this.reset();
-        this.governor.settle(performance.now(), 2000);
+        this.governor.settle(performance.now(), GRACE_MS);
         clearTimeout(this.hiddenTimer);
         if (document.hidden) {
           this.hiddenTimer = setTimeout(() => this.suspend(), VideoRenderer.hiddenReleaseMs);
           return;
         }
+        if (this.pip) return;
         if (this.suspended) {
           this.suspended = false;
           void this.start();
@@ -268,11 +300,7 @@ export class VideoRenderer {
     );
   }
   private computePlan() {
-    return plan(
-      this.settings,
-      this.settings.adaptive ? this.governor.level : 0,
-      this.battery,
-    );
+    return plan(this.settings, this.battery);
   }
   private change(request: Partial<Settings>, commit = true) {
     // An engine or quality chosen on the toolbar brings its own detail settings, as in the popup.
@@ -283,7 +311,7 @@ export class VideoRenderer {
   }
   async start() {
     if (this.disposed || !this.settings.enabled) return;
-    if (this.suspended && document.hidden) return;
+    if (this.suspended && (document.hidden || this.pip)) return;
     // A lost WebGL context is being waited for: its restore (or timeout) decides, not a media event.
     if (this.webglRestore !== undefined) return;
     this.suspended = false;
@@ -295,6 +323,8 @@ export class VideoRenderer {
       })
       .finally(() => {
         this.init = undefined;
+        // The rebuilt pipeline now holds the device itself (or failed); the hold that kept it warm can go.
+        this.unpark();
       });
     return this.init;
   }
@@ -381,17 +411,13 @@ export class VideoRenderer {
         await engine.initialize(format, ow > w || oh > h);
       }
       if (generation !== this.epoch || this.disposed) return;
-      const pipeline = await device.createComputePipelineAsync({
-        layout: "auto",
-        compute: {
-          module: await checkedShader(
-            device,
-            captureCode,
-            "Decoded frame import",
-          ),
-          entryPoint: "main",
-        },
-      });
+      const pipeline = await cachedPipeline(
+        device,
+        "core:capture",
+        () => checkedShader(device, captureCode, "Decoded frame import"),
+        (module) =>
+          device.createComputePipelineAsync({ label: "Decoded frame import", layout: "auto", compute: { module, entryPoint: "main" } }),
+      );
       if (generation !== this.epoch || this.disposed) return;
       buffer = device.createBuffer({
         size: 16,
@@ -409,7 +435,9 @@ export class VideoRenderer {
       );
       this.view.canvas.width = ow;
       this.view.canvas.height = oh;
-      context.configure({ device, format, alphaMode: "opaque" });
+      const colorSpace = canvasColorSpace(screenIsP3(), videoPrimaries(this.video));
+      context.configure({ device, format, alphaMode: "opaque", colorSpace });
+      this.colorSpace = colorSpace;
       this.device = device;
       this.releaseDevice = holdDevice();
       this.context = context;
@@ -428,9 +456,12 @@ export class VideoRenderer {
       this.diagnostics.algorithm = fallback ? "spatial" : settings.algorithm;
       this.diagnostics.quality = settings.quality;
       this.diagnostics.source = [region.width, region.height];
+      this.diagnostics.work = [w, h];
       this.diagnostics.output = [ow, oh];
+      this.diagnostics.colorSpace = colorSpace;
       this.diagnostics.resolution = `${size(region.width, region.height)} → ${size(ow, oh)}`;
       this.note(current);
+      if (this.loupeState) engine.loupe(...this.loupeState);
       this.runningMessage = fallback
         ? msg("status_neural_fallback")
         : msg("status_engine_active", { engine: settings.algorithm });
@@ -461,6 +492,8 @@ export class VideoRenderer {
       if (!committed) {
         engine.destroy();
         buffer?.destroy();
+        // A setup that failed (not one superseded by a newer start) may have left an invalid pipeline behind.
+        if (generation === this.epoch && !this.disposed) forgetPipelines(device);
       }
     }
   }
@@ -498,10 +531,14 @@ export class VideoRenderer {
       this.diagnostics.quality = current.settings.quality;
       this.diagnostics.gpuMs = null;
       this.diagnostics.source = [r.width, r.height];
+      this.diagnostics.work = [r.width, r.height];
       this.diagnostics.output = [w, h];
+      this.diagnostics.colorSpace = "srgb";
       this.diagnostics.resolution = `${size(r.width, r.height)} → ${size(w, h)}`;
       this.note(current);
-      this.runningMessage = msg("status_webgl_active", { backend: engine.backend });
+      if (this.loupeState) engine.loupe(...this.loupeState);
+      // WebGL2 runs the cleanup pass (deblock, denoise, deband); WebGL1 has only the single pass.
+      this.runningMessage = msg(engine.backend === "WebGL2" ? "status_webgl2_active" : "status_webgl_active", { backend: engine.backend });
       // A lost context (driver reset, GPU process restart, context limit) is recovered when the browser
       // restores it; until then the native video shows and nothing is drawn with dead objects.
       this.webglEvents?.abort();
@@ -530,10 +567,78 @@ export class VideoRenderer {
   }
   /** Releases the GPU pipeline of a tab that has stayed in the background (see hiddenReleaseMs). */
   private suspend() {
-    if (!document.hidden || !this.active || this.disposed) return;
+    if (!(document.hidden || this.pip) || !this.active || this.disposed) return;
     this.stop();
     this.suspended = true;
-    this.setState("waiting", msg("status_background"));
+    if (this.pip) this.setState("waiting", msg("status_pip"));
+    else this.setState("waiting", msg("status_background"));
+  }
+  /** Starts (or restarts) the long-pause release timer when the video is paused and drawn. */
+  private armPark() {
+    clearTimeout(this.pausedTimer);
+    if (!this.active || this.disposed || !this.video.paused) return;
+    this.pausedTimer = setTimeout(() => this.park(), VideoRenderer.pausedReleaseMs);
+  }
+  /**
+   * Releases the working surfaces of a video that has stayed paused (see pausedReleaseMs). A second hold
+   * keeps the shared device, and with it the compiled pipelines, alive until the next start. Not while the
+   * user inspects the frame (seeking, a snapshot, the loupe): those re-arm the timer instead.
+   */
+  private park() {
+    if (!this.active || this.disposed || !this.video.paused) return;
+    if (this.video.seeking || this.snapshotRequest || (this.loupeState?.[3] ?? 0) > 1) {
+      this.armPark();
+      return;
+    }
+    const hold = this.device ? holdDevice() : undefined;
+    this.stop();
+    this.parked = hold ?? (() => {});
+    this.diagnostics.parked = true;
+    this.setState("waiting", msg("status_paused_released"));
+  }
+  private unpark() {
+    const release = this.parked;
+    this.parked = undefined;
+    this.diagnostics.parked = undefined;
+    release?.();
+  }
+  /** Picture-in-Picture: stop drawing on the page; resume (or rebuild) when the video comes back. */
+  private setPip(on: boolean) {
+    if (this.pip === on) return;
+    this.pip = on;
+    this.diagnostics.pip = on || undefined;
+    clearTimeout(this.hiddenTimer);
+    if (on) {
+      if (!this.active) return;
+      this.reset();
+      this.view.showCanvas(false);
+      this.setState("waiting", msg("status_pip"));
+      // A long Picture-in-Picture session gives its pipeline back, as a background tab does.
+      this.hiddenTimer = setTimeout(() => this.suspend(), VideoRenderer.hiddenReleaseMs);
+      return;
+    }
+    if (this.suspended) {
+      this.suspended = false;
+      void this.start();
+    } else if (this.active) {
+      this.setState("active", this.runningMessage);
+      this.render(this.video.currentTime, false, true);
+    } else if (this.parked) void this.start();
+  }
+  /**
+   * The inspection loupe from the overlay: centre (0–1), radius and zoom (≤ 1 = off). Only uniforms change.
+   * Using it counts as activity: a released paused frame is rebuilt and the pause timer starts again.
+   */
+  setLoupe(state: [number, number, number, number] | undefined) {
+    this.loupeState = state && state[3] > 1 ? state : undefined;
+    const [x, y, r, zoom] = this.loupeState ?? [0, 0, 0, 0];
+    this.enhancement?.loupe(x, y, r, zoom);
+    this.webgl?.loupe(x, y, r, zoom);
+    if (this.parked && this.loupeState) void this.start();
+    else if (this.active) {
+      this.armPark();
+      this.render(this.video.currentTime, false);
+    }
   }
   private webglLost() {
     this.active = false;
@@ -573,8 +678,10 @@ export class VideoRenderer {
     this.diagnostics.reason = undefined;
     this.active = true;
     this.failures = 0;
-    this.governor.settle(performance.now(), 2500);
+    this.governor.settle(performance.now(), GRACE_MS);
     this.setState("active", this.runningMessage);
+    // The backend may have changed (WebGL fallback or back to WebGPU): the suggestion follows it.
+    this.recommendation();
     this.render(this.video.currentTime, false);
     this.requestFrame();
     // The player may have been resized while the pipeline was being built.
@@ -585,6 +692,13 @@ export class VideoRenderer {
       clearTimeout(this.hiddenTimer);
       this.hiddenTimer = setTimeout(() => this.suspend(), VideoRenderer.hiddenReleaseMs);
     }
+    // In Picture-in-Picture (entered before or while this renderer started): report it and draw nothing.
+    if (document.pictureInPictureElement === this.video) this.pip = true;
+    if (this.pip) {
+      this.pip = false;
+      this.setPip(true);
+    }
+    this.armPark();
   }
   /**
    * Follows a new display size without stopping: the canvas, the display-size surface and Anime4K's 2×
@@ -622,6 +736,8 @@ export class VideoRenderer {
     this.diagnostics.output = [ow, oh];
     this.diagnostics.resolution = `${size(sw, sh)} → ${size(ow, oh)}`;
     this.resizes++;
+    // Fullscreen and theatre transitions skip frames while the page relays out.
+    this.governor.settle(performance.now(), GRACE_MS);
     this.render(this.video.currentTime, false, true);
     this.view.status(this.diagnostics);
   }
@@ -637,6 +753,7 @@ export class VideoRenderer {
     if (
       !this.active ||
       document.hidden ||
+      this.pip ||
       document.fullscreenElement === this.video ||
       this.video.seeking ||
       this.video.readyState < 2
@@ -668,7 +785,7 @@ export class VideoRenderer {
     try {
       if (this.webgl) {
         // A lost context draws nothing; the lost event switches to the native video and waits.
-        if (!this.webgl.render(this.video, mediaTime, compare)) return;
+        if (!this.webgl.render(this.video, mediaTime, compare, !capture)) return;
       } else {
         const device = this.device!,
           engine = this.enhancement!,
@@ -677,6 +794,8 @@ export class VideoRenderer {
           submitted = false;
         try {
           if (capture && settings.comparison) engine.update(settings, false);
+          // A saved snapshot is the plain enhanced frame: no loupe.
+          if (capture && this.loupeState) engine.loupe(0, 0, 0, 0);
           const encoder = device.createCommandEncoder();
           timing =
             decoded && this.diagnostics.decoded % 10 === 0
@@ -687,7 +806,7 @@ export class VideoRenderer {
             entries: [
               {
                 binding: 0,
-                resource: device.importExternalTexture({ source: frame }),
+                resource: device.importExternalTexture({ source: frame, colorSpace: this.colorSpace }),
               },
               { binding: 1, resource: engine.work.createView() },
               { binding: 2, resource: this.sampler! },
@@ -711,6 +830,7 @@ export class VideoRenderer {
           // A failed encode must not keep a timer slot (three leaks freeze GPU time) or leave the split off.
           if (!submitted) this.timer?.cancel(timing);
           if (capture && settings.comparison) engine.update(settings);
+          if (capture && this.loupeState) engine.loupe(...this.loupeState);
           releaseSnapshot(frame);
         }
         this.busy = true;
@@ -739,7 +859,7 @@ export class VideoRenderer {
         this.output.add(now);
         this.diagnostics.decoded++;
         this.observeLoad(now);
-        // An adaptive rebuild stopped this session: its new canvas is not configured yet.
+        // A rebuild stopped this session meanwhile: its new canvas is not configured yet.
         if (epoch !== this.epoch) return;
         if (now - this.hintAt > HINT_INTERVAL && !this.video.paused)
           this.sampleHint(now);
@@ -775,49 +895,37 @@ export class VideoRenderer {
       } else this.fail(e);
     }
   }
+  /**
+   * Watches for a sustained slowdown and reports it; nothing is changed behind the user's back. The popup
+   * then offers "Lower quality" (and "Don't show again"); the video shows a short notice unless that was chosen.
+   */
   private observeLoad(now: number) {
     if (!this.settings.adaptive) return;
-    if (
-      this.limit?.settings !== this.settings ||
-      this.limit.battery !== this.battery
-    )
-      this.limit = {
-        settings: this.settings,
-        battery: this.battery,
-        value: maxLevel(this.settings, this.battery),
-      };
-    const limit = this.limit.value;
-    if (
-      this.governor.observe(
-        {
-          now,
-          decoded: this.diagnostics.decoded,
-          dropped: this.diagnostics.dropped,
-          gpuMs: this.diagnostics.gpuMs,
-          fps: this.diagnostics.sourceFps,
-          playing: !this.video.paused,
-        },
-        limit,
-      )
-    ) {
-      const next = this.computePlan();
-      const step = next.steps.at(-1);
-      this.view.toast(msg("toast_lighter", { step: step ? text(step) : "" }));
-      this.applyPlan(next);
-    }
+    const slow = this.governor.observe({
+      now,
+      decoded: this.diagnostics.decoded,
+      dropped: this.diagnostics.dropped,
+      gpuMs: this.diagnostics.gpuMs,
+      fps: this.diagnostics.sourceFps,
+      playing: !this.video.paused,
+    });
+    // At Fast and 360p there is nothing lighter to offer. Measured against what runs: battery saver may
+    // already run Fast at 1080p.
+    if (!slow || !lowerQuality(this.plan?.settings ?? this.settings)) return;
+    this.setSlowdown(true);
+    if (this.services?.prompt?.() !== false) this.view.toast(msg("toast_slowdown"));
   }
-  /** Applies the current plan: uniforms in place when possible, a rebuild only when surfaces or networks change. */
-  private applyPlan(next = this.computePlan()) {
-    if (!this.active || !this.plan) return;
-    if (needsRebuild(this.plan, next)) {
-      void this.restart();
-      return;
-    }
-    this.plan = next;
-    this.note(next);
-    this.diagnostics.quality = next.settings.quality;
-    this.enhancement?.update(next.settings);
-    this.webgl?.update(next.settings);
+  private setSlowdown(on: boolean) {
+    if (!!this.diagnostics.slowdown === on) return;
+    this.diagnostics.slowdown = on;
+    this.services?.onState?.(this.diagnostics);
+  }
+  /** The engine suggestion follows the content estimate, the engine in use and the graphics backend. */
+  private recommendation() {
+    const next = recommendEngine(this.diagnostics.hint, this.settings.algorithm, this.diagnostics.backend);
+    if (next === this.diagnostics.recommend) return;
+    this.diagnostics.recommend = next;
+    this.services?.onState?.(this.diagnostics);
   }
   private sampleHint(now: number) {
     this.hintAt = now;
@@ -828,6 +936,7 @@ export class VideoRenderer {
       this.diagnostics.hint = this.hint.observe(
         animationScore(thumb.data, HINT_SIZE[0], HINT_SIZE[1], thumb.stride),
       );
+      this.recommendation();
     });
   }
   async configure(s: Settings) {
@@ -837,12 +946,21 @@ export class VideoRenderer {
     if (!s.enabled) {
       this.terminal = false;
       this.stop();
+      this.unpark();
       this.setState("disabled", msg("status_disabled"));
       return;
     }
-    // Only changes of cost or target reset adaptive steps; sharpening and colour sliders are uniforms.
-    if (COST_KEYS.some((k) => old[k] !== s[k]) || old.adaptive !== s.adaptive)
+    // A settings change on a paused video is inspection, not idling.
+    this.armPark();
+    // A change of cost or target (quality, size, engine) is a fresh start for the slowdown check.
+    if (COST_KEYS.some((k) => old[k] !== s[k]) || old.adaptive !== s.adaptive) {
       this.governor.reset();
+      this.setSlowdown(false);
+    }
+    // Every adjustment (a slider being dragged included) starts a grace window: frames skipped while it
+    // applies are not a slowdown.
+    this.governor.settle(performance.now(), GRACE_MS);
+    this.recommendation();
     if (this.terminal) return; // retried explicitly from the toolbar or by a new source
     if (old.skipAbove !== s.skipAbove) {
       await this.restart();
@@ -855,9 +973,12 @@ export class VideoRenderer {
     }
     this.plan = next;
     this.note(next);
+    // Applied in place (a quality change on Spatial or FSRCNNX, battery saver): report what now runs.
+    this.diagnostics.quality = next.settings.quality;
     this.enhancement?.update(next.settings);
     this.webgl?.update(next.settings);
     this.render(this.video.currentTime, false);
+    this.armPark();
   }
   /** Battery saver from the content script; rebuilds only when the plan changes. */
   setBattery(on: boolean) {
@@ -871,8 +992,10 @@ export class VideoRenderer {
     if (!on) this.render(this.video.currentTime, false);
   }
   /** Resolves with a PNG of the current enhanced frame (comparison split excluded). */
-  snapshot(): Promise<Blob | null> {
-    if (!this.active) return Promise.resolve(null);
+  async snapshot(): Promise<Blob | null> {
+    // A paused video whose surfaces were released is rebuilt first, then captured.
+    if (!this.active && this.parked) await this.start();
+    if (!this.active) return null;
     this.snapshotRequest?.(null);
     return new Promise((resolve) => {
       this.snapshotRequest = resolve;
@@ -892,11 +1015,11 @@ export class VideoRenderer {
   toast(message: Msg) {
     this.view.toast(message);
   }
-  /** The load-reduction note, in English for reports and as keys for the interface. */
+  /** The battery-saver note, in English for reports and as keys for the interface. */
   private note(p: Plan) {
+    this.diagnostics.picture = pictureOf(p.settings) as Picture;
     this.diagnostics.adaptive = p.note;
     this.diagnostics.adaptiveSteps = p.steps;
-    this.diagnostics.adaptiveLast = p.adaptiveLast;
   }
   private async restart() {
     this.stop();
@@ -969,7 +1092,9 @@ export class VideoRenderer {
   dispose() {
     this.disposed = true;
     clearTimeout(this.hiddenTimer);
+    clearTimeout(this.pausedTimer);
     this.stop();
+    this.unpark();
     this.resize.disconnect();
     clearTimeout(this.resizeTimer);
     this.abort.abort();

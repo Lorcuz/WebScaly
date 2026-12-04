@@ -13,12 +13,13 @@ import {
   normalizePreferences,
   normalizeSettings,
   profileFor,
+  rememberPair,
   siteOrigin,
   type Configuration,
   type Settings,
   type SiteProfile,
 } from "../shared/settings";
-import { ALL_SITES, isBroad, permissionCovers, type ApprovalIntent, revokes } from "../shared/permissions";
+import { ALL_SITES, isBroad, permissionCovers, type ApprovalIntent, revokes, withoutRevoked } from "../shared/permissions";
 import {
   readConfiguration,
   writeConfiguration,
@@ -247,6 +248,11 @@ async function finishIntent(intent: ApprovalIntent, settled = false) {
           site.settings,
       },
     ],
+    // Pruned on normalization unless the page has a profile too (it was approved in the card's first step).
+    pairs:
+      typeof intent.pairWith === "string" && intent.pairWith !== site.origin
+        ? rememberPair(c.pairs, intent.pairWith, site.origin)
+        : c.pairs,
   }));
   await clearIntent(intent.id);
   return next;
@@ -323,6 +329,7 @@ async function tabStatus(tabId: number): Promise<PlayerStatus> {
   const result: PlayerStatus = {
       videos: 0,
       hiddenVideos: 0,
+      previews: 0,
       renderers: [],
       embeds: [],
       frames: [],
@@ -343,7 +350,11 @@ async function tabStatus(tabId: number): Promise<PlayerStatus> {
           if (!s) throw keyed("error_no_player_script", "No player script in this frame.");
           result.videos += s.videos ?? 0;
           result.hiddenVideos! += s.hiddenVideos ?? 0;
-          result.renderers.push(...(s.renderers ?? []));
+          result.previews! += s.previews ?? 0;
+          // Each player carries its frame's origin, so the popup knows which website profile it runs.
+          result.renderers.push(
+            ...((s.renderers ?? []) as PlayerStatus["renderers"]).map((r) => ({ ...r, origin: s.origin ?? known[frameId] ?? "" })),
+          );
           result.frames.push({
             frameId,
             origin: s.origin ?? known[frameId] ?? "",
@@ -379,10 +390,16 @@ async function tabStatus(tabId: number): Promise<PlayerStatus> {
   return result;
 }
 
-/* Toolbar badge: one state per frame, combined per tab. */
-type BadgeState = "active" | "unavailable" | "paused" | "idle";
+/*
+ * Toolbar badge: one state per frame, combined per tab. "suggest" is "active" with a better-suited engine
+ * suggested for the video: "ON*" on lavender, a hue far from the mint "ON", the pink "!" and the sand "II", so
+ * it stands out at badge size (Chrome shows at most 4 characters). It only ever replaces "ON"; an error ("!")
+ * or the global pause ("II") is never replaced by it.
+ */
+type BadgeState = "active" | "suggest" | "unavailable" | "paused" | "idle";
 const BADGE: Record<Exclude<BadgeState, "idle">, [string, string]> = {
   active: ["ON", "#79dfbd"],
+  suggest: ["ON*", "#c4a5ff"],
   unavailable: ["!", "#ff9aa4"],
   paused: ["II", "#ddc48d"],
 };
@@ -390,7 +407,9 @@ const BADGE: Record<Exclude<BadgeState, "idle">, [string, string]> = {
 const badgeStates = sessionRecord<Record<number, Record<number, BadgeState>>>(BADGES);
 async function paintBadge(tabId: number) {
   const values = Object.values((await badgeStates.read())[tabId] ?? {});
-  const state: BadgeState = values.includes("active")
+  const state: BadgeState = values.includes("suggest")
+    ? "suggest"
+    : values.includes("active")
     ? "active"
     : values.includes("unavailable")
       ? "unavailable"
@@ -565,10 +584,17 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, reply) => {
         scope = hostPattern(site);
       let operation = approving.get(scope);
       if (!operation) {
+        let pairWith: string | undefined;
+        try {
+          pairWith = typeof m.pairWith === "string" ? siteOrigin(m.pairWith) : undefined;
+        } catch {
+          pairWith = undefined;
+        }
         const intent: ApprovalIntent = {
           ...site,
           id: crypto.randomUUID(),
           created: Date.now(),
+          ...(pairWith ? { pairWith } : {}),
         };
         activeIntents.add(intent.id);
         const permission = chrome.permissions.request({ origins: [scope] });
@@ -752,7 +778,14 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, reply) => {
       if (!trusted || !ALGORITHMS.includes(m.algorithm as Algorithm) || !QUALITIES.includes(m.quality as Quality))
         throw keyed("error_unsupported", "Unsupported request.");
       const algorithm = m.algorithm as Algorithm, quality = m.quality as Quality;
-      const retune = (s: Settings) => (s.algorithm === algorithm ? normalizeSettings({ ...s, ...tuned(algorithm, quality) }) : s);
+      // The engine's values change wherever the profile keeps them: in use, or remembered for when it is chosen
+      // again (Deblock stays as the user set it).
+      const retune = (s: Settings) =>
+        s.algorithm === algorithm
+          ? normalizeSettings({ ...s, ...tuned(algorithm, quality) })
+          : s.engines?.[algorithm]
+            ? normalizeSettings({ ...s, engines: { ...s.engines, [algorithm]: { ...s.engines[algorithm], ...tuned(algorithm, quality) } } })
+            : s;
       return update((c) => ({
         ...c,
         preferences: { ...c.preferences, levels: { ...c.preferences.levels, [algorithm]: quality } },
@@ -833,6 +866,10 @@ chrome.permissions.onRemoved.addListener((removed) => {
     // Only frames covered by the revoked patterns stop (all frames if Chrome did not say which).
     await invalidate(removed?.origins?.length ? removed.origins : undefined);
     await forgetReconciled();
+    // Remembered page/player pairs touching a revoked website are forgotten.
+    const c = await readConfiguration();
+    const pairs = withoutRevoked(c.pairs, removed?.origins);
+    if (pairs.length !== c.pairs.length) await writeConfiguration(normalizeConfiguration({ ...c, pairs }));
     await boot();
   }).catch(() => {});
 });
