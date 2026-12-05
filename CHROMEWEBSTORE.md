@@ -13,9 +13,9 @@ Last updated: 2026-12-04. Published version: 0.6.0. 0.7.0 is prepared and not ye
 | Category | Entertainment |
 | Language | English |
 | Global promo video | The YouTube URL of the 0.4.0 presentation once it is published there; leave empty until then. |
-| Official URL | None. Use a verified site only if you actually own it. |
-| Homepage URL | https://github.com/Lorcuz/WebScaly |
-| Support URL | https://github.com/Lorcuz/WebScaly/blob/main/SUPPORT.md |
+| Official URL | https://webscaly.com, once the domain is verified in Google Search Console for the publisher account; leave None until then. |
+| Homepage URL | https://webscaly.com |
+| Support URL | https://webscaly.com/help/ |
 | Mature content | No / off. WebScaly and the supplied original demo imagery contain no mature content. |
 | Item support | On / visible. Monitor the support email and GitHub issues. |
 | Distribution visibility | Public |
@@ -23,13 +23,15 @@ Last updated: 2026-12-04. Published version: 0.6.0. 0.7.0 is prepared and not ye
 | Public contact email | notlorcuz@gmail.com |
 | Publisher/display name | Lorcuz, if available. Use your verified account details where the dashboard requires them. |
 
-The repository, support and privacy links are public on GitHub. Settings → About also links to the repository with a GitHub icon. Official URL is separate from Homepage URL; no Search Console registration is needed to use your repository as the homepage.
+The website, webscaly.com, carries the features, help, privacy policy and download links; the same documents stay public on GitHub. Settings → About links to the repository with a GitHub icon. Official URL is separate from Homepage URL: the Homepage URL needs no verification, while the Official URL shows only after Search Console verifies the domain.
 
 ## Detailed description
 
 Paste the plain text from `docs/store/description.txt` into Description (under 16,000 characters):
 
 Enhance the videos you watch, right in your browser. WebScaly sharpens detail, cleans up noise and banding, and upscales video on websites you approve, while your usual player keeps control of playback and sound.
+
+See before-and-after comparisons, a tour of the popup and every setting at https://webscaly.com
 
 CHOOSE YOUR ENHANCEMENT
 Spatial Detail: light, works on any video.
@@ -61,10 +63,12 @@ The optional compatibility player lets you explicitly share your source tab and 
 COMPATIBILITY
 Requires Chrome 121 or newer. Performance and available engines depend on your browser, GPU and video player. A lighter spatial fallback is available when supported. Protected video and browser security restrictions can prevent enhancement; protected video is left untouched. WebScaly is developed and tested on Windows with an NVIDIA graphics card; other systems and graphics cards may work but have not been tested. Support is not guaranteed for every website or device.
 
-SUPPORT
+WEBSITE AND SUPPORT
+Website: https://webscaly.com
+Help and contact: https://webscaly.com/help/
 Questions or feedback: notlorcuz@gmail.com
 Bug reports: https://github.com/Lorcuz/WebScaly/issues
-Privacy: https://github.com/Lorcuz/WebScaly/blob/main/PRIVACY.md
+Privacy policy: https://webscaly.com/privacy/
 
 WebScaly is free, and its source code is published on GitHub. WebScaly-authored code is under the MIT License; the bundled FSRCNNX weights and derived shaders are under LGPL-3.0-or-later, and their corresponding source is included with the extension (see THIRD_PARTY_NOTICES.md). Optional support is available in Settings → About.
 
