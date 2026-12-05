@@ -2,7 +2,7 @@
 
 <h1 align="center">WebScaly</h1>
 <p align="center">Local video enhancement for Chrome.</p>
-<p align="center"><a href="https://chromewebstore.google.com/detail/webscaly/hdcnniaagmhkocoeahemlpgjecgpchfa"><strong>Install from the Chrome Web Store</strong></a> · <a href="#see-it-in-action">Watch the film</a> · <a href="#getting-started">Get started</a> · <a href="PRIVACY.md">Privacy</a> · <a href="SUPPORT.md">Support</a> · <a href="THIRD_PARTY_NOTICES.md">Licenses</a></p>
+<p align="center"><a href="https://chromewebstore.google.com/detail/webscaly/hdcnniaagmhkocoeahemlpgjecgpchfa"><strong>Install from the Chrome Web Store</strong></a> · <a href="https://webscaly.com"><strong>Website</strong></a> · <a href="#see-it-in-action">Watch the film</a> · <a href="#getting-started">Get started</a> · <a href="PRIVACY.md">Privacy</a> · <a href="SUPPORT.md">Support</a> · <a href="THIRD_PARTY_NOTICES.md">Licenses</a></p>
 
 WebScaly is a Chrome extension that enhances accessible web video on websites you choose. It sharpens detail, reduces light noise and banding, and upscales video on your own graphics card, while the website's player keeps control of playback and sound.
 
@@ -20,7 +20,7 @@ WebScaly is a Chrome extension that enhances accessible web video on websites yo
 
 Processing follows decoded frames at their native cadence. WebScaly does not generate intermediate frames or increase the source frame rate.
 
-For the design and its limits, see [rendering, permissions and player integration](docs/LOCAL_VIDEO_ENHANCEMENT.md).
+For the design and its limits, see [rendering, permissions and player integration](docs/LOCAL_VIDEO_ENHANCEMENT.md). The website, [webscaly.com](https://webscaly.com), has interactive before-and-after comparisons, a tour of the popup and a [help page](https://webscaly.com/help/).
 
 ## See it in action
 
@@ -135,7 +135,7 @@ The GitHub Actions workflow runs the unit tests, lint, build, package and a depe
 
 ## Support and feedback
 
-Report a reproducible problem through [GitHub Issues](https://github.com/Lorcuz/WebScaly/issues), email [notlorcuz@gmail.com](mailto:notlorcuz@gmail.com), or contact [Lorcuz on Discord](https://discord.com/users/754255237195235369). Avoid posting configuration exports, private video addresses or browser profiles. For security issues, use the private email process in [SECURITY.md](SECURITY.md). See [SUPPORT.md](SUPPORT.md) for what to include.
+Start with [webscaly.com/help](https://webscaly.com/help/). Report a reproducible problem through [GitHub Issues](https://github.com/Lorcuz/WebScaly/issues), email [notlorcuz@gmail.com](mailto:notlorcuz@gmail.com), or contact [Lorcuz on Discord](https://discord.com/users/754255237195235369). Avoid posting configuration exports, private video addresses or browser profiles. For security issues, use the private email process in [SECURITY.md](SECURITY.md). See [SUPPORT.md](SUPPORT.md) for what to include.
 
 Optional PayPal support is available from **Settings → About → Support WebScaly**. A donation is never required to use the extension.
 

@@ -1,5 +1,7 @@
 Enhance the videos you watch, right in your browser. WebScaly sharpens detail, cleans up noise and banding, and upscales video on websites you approve, while your usual player keeps control of playback and sound.
 
+See before-and-after comparisons, a tour of the popup and every setting at https://webscaly.com
+
 CHOOSE YOUR ENHANCEMENT
 Spatial Detail: light, works on any video.
 Anime4K: restores line art and flat colour in animation.
@@ -30,9 +32,11 @@ The optional compatibility player lets you explicitly share your source tab and 
 COMPATIBILITY
 Requires Chrome 121 or newer. Performance and available engines depend on your browser, GPU and video player. A lighter spatial fallback is available when supported. Protected video and browser security restrictions can prevent enhancement; protected video is left untouched. WebScaly is developed and tested on Windows with an NVIDIA graphics card; other systems and graphics cards may work but have not been tested. Support is not guaranteed for every website or device.
 
-SUPPORT
+WEBSITE AND SUPPORT
+Website: https://webscaly.com
+Help and contact: https://webscaly.com/help/
 Questions or feedback: notlorcuz@gmail.com
 Bug reports: https://github.com/Lorcuz/WebScaly/issues
-Privacy: https://github.com/Lorcuz/WebScaly/blob/main/PRIVACY.md
+Privacy policy: https://webscaly.com/privacy/
 
 WebScaly is free, and its source code is published on GitHub. WebScaly-authored code is under the MIT License; the bundled FSRCNNX weights and derived shaders are under LGPL-3.0-or-later, and their corresponding source is included with the extension (see THIRD_PARTY_NOTICES.md). Optional support is available in Settings → About.
