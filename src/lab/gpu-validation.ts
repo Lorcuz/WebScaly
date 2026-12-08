@@ -2,6 +2,8 @@ import { gpuDevice, texture } from "../core/device";
 import { Enhancement } from "../core/enhancement";
 import { DEFAULTS, type Algorithm } from "../shared/settings";
 import { qualityCase, qualityCases, type CaseResult } from "./gpu-quality";
+import { frameGenCases, frameGenEngineTimings, frameGenTimings } from "./gpu-framegen";
+import { fastMotionCases } from "./gpu-fastmotion";
 
 async function readPixels(device: GPUDevice, tex: GPUTexture) {
   const pitch = Math.ceil((tex.width * 4) / 256) * 256;
@@ -116,6 +118,12 @@ export async function validateGpu() {
   // Every engine, quality mode and scaling path on deterministic patterns (see gpu-quality.ts).
   const cases: CaseResult[] = [];
   for (const c of qualityCases()) cases.push(await qualityCase(device, c));
+  // Frame generation: motion midpoints at 2×/3×/4×, static overlays, scene cuts (see gpu-framegen.ts), and
+  // fast objects crossing textured backgrounds, with what they uncover and cover (see gpu-fastmotion.ts).
+  cases.push(...(await frameGenCases(device)));
+  cases.push(...(await fastMotionCases(device)));
+  const frameGen = await frameGenTimings(device);
+  const frameGenEngines = await frameGenEngineTimings(device);
   await device.queue.onSubmittedWorkDone();
   return {
     browser: navigator.userAgent,
@@ -129,6 +137,8 @@ export async function validateGpu() {
     features: [...device.features],
     results,
     cases,
+    frameGen,
+    frameGenEngines,
     validationErrors: failures,
   };
 }

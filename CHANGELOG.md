@@ -1,5 +1,73 @@
 # Changelog
 
+## 0.8.0 — 8 December 2026
+
+Real-time frame generation: 2×, 3× or 4× frames per video frame for smoother motion on high-refresh displays, with Fast, Balanced and Quality interpolation written for WebScaly in WGSL, adapted to the measured refresh rate (60 Hz to 240 Hz and above), protected against scene cuts and covered or uncovered background, and never touching sound, speed or the video timeline. An optional FPS counter on the video and FG and FPS buttons on the on-player toolbar. A redesigned popup (separate Upscaler and Frame gen boxes), Settings (one large live preview, comparison cards, no save bar) and Setup (a new Frame generation step), with "Engine" renamed "Upscaler". Switching back from Allow on all websites to Ask for each website now really removes the all-sites access. WebGPU is needed for frame generation. No new permissions and no network access; frame generation and the counter are off by default, and settings carry over.
+
+### Frame generation
+- The popup's Frame gen box (under the Upscaler and Quality box), the Frame generation card in Settings and an FG button on the on-player toolbar show 2×, 3× or 4× frames per video frame: 24 fps becomes 48, 72 or 96 fps. The added frames sit at ½; ⅓ and ⅔; or ¼, ½ and ¾ of the way between two decoded frames.
+- Three interpolation qualities. Every shader is written for WebScaly in WGSL (`src/core/shaders/fg-*.wgsl`), with no external weights or optical-flow code:
+  - **Fast:** block motion in both directions from 1/16 to ¼ of the working size, with sub-pixel vectors at ¼. Static subtitles and interface keep zero motion and stay sharp.
+  - **Balanced:** motion from 1/16 to ½ of the working size, with sub-pixel vectors at ½ and more candidate vectors per pixel at motion edges.
+  - **Quality:** four pyramid levels from 1/16 to ½, with 5×5 patches, a larger synthesis patch and sub-pixel vectors. Static high-contrast edges such as subtitles are held explicitly.
+- Added frames keep the detail of decoded ones: the blend between frames supplies only the coarse picture, and fine detail comes from the nearer decoded frame, resampled with a ringing-free Lanczos kernel. Sharpness no longer pulses at 2×–4×.
+- Fast-moving objects keep clean edges. Every mode estimates motion in both directions, cleans it with a vector median and checks each direction against the other. Where an object covers or uncovers background, an added frame takes that background from the one frame that shows it, with no ghost of the object and no torn copy of the background. `npm run test:gpu` checks this in every mode at five positions between frames, on a wide object over a subtitle, an object against a pan and two objects passing each other.
+- A dark object too thin or small for the motion fields to follow, one that moves further than its own width between two frames (such as a pole in a fast pan), is shown once, where the nearer decoded frame has it (the next one halfway between frames), instead of as two half-transparent copies. It does not glide through the added frames, and it can look partly see-through in them. Bright, textured objects that small and fast can still show in both places, weighted toward the nearer frame.
+- Added frames keep more fine detail when the motion is a fraction of a pixel: halfway between frames, 0.93–0.94 of a decoded frame's detail, up from 0.74–0.79. Sub-pixel motion is now fitted to the uncapped matching costs around the final vector.
+- Frame generation needs less GPU time. At 720p, 2× adds 0.63, 0.87 and 1.05 ms per decoded frame with Fast, Balanced and Quality, down from 0.72, 1.02 and 1.32 ms; synthesis of an added frame takes 0.20, 0.24 and 0.24 ms, down from 0.24, 0.26 and 0.41 ms (both measured the same way; see docs/PERFORMANCE.md).
+- It runs at the working resolution, at most 720p, before the neural upscaler or spatial upscaling. Every upscaler, the comparison split and the loupe therefore work on the added frames.
+- The video itself is never touched: its audio, `playbackRate` and media timeline stay as they are. Frames are paced on the video's own presentation clock at a constant delay of at most 45 ms, within lip-sync tolerance. A frame that cannot be shown in time is dropped, never queued, and frames are never shown out of order.
+- The display refresh rate is measured. A multiplier the display cannot show is lowered (30 fps at 4× on a 60 Hz display runs at 2×) or skipped (60 fps on 60 Hz). Videos under 20 fps are left as they are.
+- On 120, 144 and 240 Hz displays every multiplier the display can show runs in full: on 240 Hz, 24 fps becomes 48, 72 or 96 fps and 60 fps becomes 120, 180 or 240 fps. Frames are timed on the measured refresh grid, so a jittery animation clock no longer shows one frame for two refreshes and skips the next (seen with 24 fps at 3× on 240 Hz).
+- Scene cuts are detected on the graphics card from motion that cannot be matched, scattered motion vectors and the change in brightness distribution. Across a cut the previous frame is held, never morphed.
+- Pausing, seeking, a speed change, a hidden tab, Picture-in-Picture or Hold for original stop interpolation at once, and a paused video shows its exact frame. A snapshot always captures a decoded frame.
+- Frame generation stays off on the WebGL fallback, and Settings → Diagnostics says why. Battery saver uses Fast interpolation.
+- After a slowdown, Lower quality lightens interpolation first: Quality → Balanced → Fast, then a lower multiplier. With Anime4K or FSRCNNX the multiplier goes first, since every added frame runs the network again (1.2–3.6 ms from 720p to 1440p) while a lighter interpolation saves at most about 0.4 ms. While interpolating, the slowdown check compares GPU time with the budget of each shown frame.
+- While 2×, 3× or 4× is selected, videos are processed at up to 720p, even when the display makes frame generation skip.
+
+### FPS counter
+- The FPS toggle in the popup's tool row, the Frame generation card in Settings and an FPS button on the on-player toolbar add a small translucent pill in the corner of the video. It is off by default.
+- While frame generation runs it shows "original → shown" frames per second; otherwise it shows the shown rate. Both are measured from presentation timestamps, and the pill never takes clicks.
+- Figures use tabular numerals, so they do not jitter. While frames are added, the pill gets an accent dot and border, distinct from a plain shown rate.
+- The pill moves out of the way of the HUD, the comparison labels, toasts and WebScaly's toolbar and slider, and it never takes clicks.
+
+### Diagnostics
+- While interpolating, the popup's live card shows a badge such as "4× · Quality" next to "24 → 96 fps".
+- When frame generation is selected but not running, the card says why in plain words: the display limit (for example "60 Hz display limit"), a source that is already smooth, a paused video, the WebGL fallback or an error.
+- Settings → Diagnostics and Copy diagnostics report:
+  - the requested and running multiplier, and why it is lowered or skipped;
+  - the display rate and the measured rates;
+  - the added delay, scene cuts and dropped frames.
+
+### Popup, Settings and toolbar
+- The popup groups its picture settings in two boxes: Upscaler and Quality, then Frame gen (Off, 2×, 3× or 4×) with an Interpolation row of Fast, Balanced and Quality buttons that appears only while frame generation is on. Each mode has a one-line hint. The popup stays within 600 px in every state and language; while the two-step card for an embedded player shows, the footer hint gives way.
+- Hold for original and Snapshot moved into the live status card as icon buttons. The tool row now holds four on-video toggles (Compare, Controls, HUD and FPS).
+- "Engine" is now called "Upscaler" (and the section "Upscaling") in the popup, Settings, Setup, the on-player toolbar, notifications and the keyboard shortcut list, in all 15 languages.
+- Settings has a Frame generation card of its own, right after Upscaling. It shows whether WebGPU is ready, compares the three modes for motion, subtitle and edge preservation, and graphics card demand, previews the FPS pill (for example "24 → 72 fps") and resets frame generation on its own.
+- Picture presets and Restore [upscaler] defaults keep the frame generation choice.
+- Settings → Enhancement opens with an Upscaling card in the same style: the upscaler and the quality level are comparison cards that say what each is for and what it changes on screen, with meters for natural detail, line art, sharpness, cleanup and graphics card load behind a divider, and a pill for what this browser can run ("WebGPU: all upscalers" or "WebGL: Spatial Detail only").
+- Sharpening, Denoise, Deband and Deblock now say under each slider what they change on screen and when to raise or lower them. The quality levels and the built-in presets have new plain-language descriptions; Balanced's hint reads "Everyday" instead of "Bicubic".
+- Settings → Presets lists the built-in presets one per row: who each is for, what it does, its height limit, the same meters and an Apply button ("In use" for the current one, which is also marked).
+- The on-player toolbar has an FG button that cycles Off → 2× → 3× → 4× and confirms with a toast, and an FPS button for the counter.
+- Settings is a centred column sized to each page, so fields and lists keep a readable width on any monitor. Enhancement shows one large live preview of generated test footage, enhanced on your device, with one-click preset chips under it; every change to the upscaler, quality, detail and frame generation shows there. On wide windows the title, preview and presets stay in place and only the settings column beside them scrolls (the mouse wheel anywhere on the page scrolls it). Behavior, Diagnostics and About use two balanced columns. On narrow windows everything stacks, without sideways scrolling.
+- Setup has a Frame generation step: Off, 2×, 3× or 4×, the interpolation mode and the FPS counter, with plain guidance, whether WebGPU is ready, the display's measured refresh rate and what that allows for 24, 30 and 60 fps video. It sets the default for websites allowed from then on.
+- Settings links to webscaly.com: how the upscalers compare and the frame generation guide (Enhancement), troubleshooting and compatibility results (Diagnostics), and the website, features, help, changelog and privacy policy (About). The links open in a new tab; WebScaly itself still makes no network requests.
+- Settings no longer has a save bar under every page. Pages that change settings (Enhancement, Websites, Presets and Behavior) say "Saving…" and then, for a few seconds, "All changes saved" in the space above the page title, where it takes no room. If a change could not be saved, "Last change not saved" stays there, and the message under the title says why. Diagnostics and About change no settings and show no save status.
+- A Settings page that fits the window no longer scrolls by its own bottom padding, and on wide windows the Enhancement settings column reaches the bottom edge of the window.
+- "WebScaly" in the sidebar note links to webscaly.com in a new tab.
+
+### Website access
+- Switching Settings → Website access from Allow on all websites back to Ask for each website now removes every scheme-wide grant that Chrome still holds (`http://*/*`, `https://*/*` and any other all-sites pattern). Approvals for single websites, including their subdomains, are kept, and other websites ask again.
+- If Chrome keeps access to all websites anyway, for example because it was set in Chrome's own extension page, Settings stays on Allow on all websites, says so and links to that page.
+
+### Fixes
+- Turning frame generation on or off no longer rebuilds the pipeline (and briefly blanks the picture) when the working size stays the same, as for any source of 720p or less.
+- Fast and Balanced follow fast camera pans instead of smearing them.
+- Keyboard help in Settings stays visible when focusing a control scrolls it into view, and still hides when the page, or the settings column it sits in, is scrolled until the control is off screen.
+
+### Translations
+- The new text is available in all 15 interface languages. As with the other translations, native speakers have not reviewed it yet.
+
 ## 0.7.0 — 4 December 2026
 
 One-click picture presets, a Deblock filter, a draggable comparison split with a loupe, an engine suggestion, per-engine settings, no more automatic quality drops, and Polish and Turkish for 15 interface languages. No new permissions; settings, approvals and presets carry over.

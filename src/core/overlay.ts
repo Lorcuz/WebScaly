@@ -1,5 +1,5 @@
 import type { Settings } from "../shared/settings-core";
-import { ALGORITHM_LABELS, QUALITY_LABELS } from "../shared/settings-core";
+import { ALGORITHM_LABELS, MULTIPLIERS, QUALITY_LABELS } from "../shared/settings-core";
 import { getLocale, resolveParams, subscribeLocale, t as tr, type Key, type Msg } from "../shared/i18n";
 import { setRich } from "../shared/i18n-dom";
 import { adaptiveText } from "../shared/status-text";
@@ -90,6 +90,23 @@ canvas{width:100%;height:100%;pointer-events:none!important;display:none;backgro
 .hud .budget{height:4px;border-radius:2px;background:#ffffff1f;overflow:hidden}
 .hud .budget i{display:block;height:100%;background:var(--accent);border-radius:2px}
 .hud .note{color:#ddc48d;font-size:11px}
+/* Mini FPS counter: a frosted pill in the top-left corner, placed clear of the HUD, the comparison labels, the
+   controls and toasts. Tabular figures keep its width steady as the numbers change. Every text property is set:
+   page styles on the host must never restyle it. */
+.fps{position:absolute;left:10px;top:10px;display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;
+  padding:3px 10px 3px 9px;border-radius:999px;background:#0b1117b3;border:1px solid #ffffff24;
+  -webkit-backdrop-filter:blur(10px) saturate(1.4);backdrop-filter:blur(10px) saturate(1.4);
+  box-shadow:0 2px 10px #00000059,inset 0 1px 0 #ffffff12;color:#dfe7ee;
+  font:500 11px/1.35 "WebScaly Inter",Inter,"Segoe UI",system-ui,sans-serif;font-style:normal;letter-spacing:.15px;
+  text-transform:none;text-decoration:none;text-shadow:none;white-space:nowrap;
+  font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1;
+  pointer-events:none!important;user-select:none;transition:top .16s ease,border-color .2s ease}
+.fps b{color:#fff;font-weight:600}
+/* Interpolating: an accent dot and border, and the shown rate in the accent; passthrough stays neutral. */
+.fps[data-fg]{border-color:#79dfbd59}
+.fps[data-fg]::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent);
+  box-shadow:0 0 0 2px #79dfbd33,0 0 6px #79dfbd99}
+.fps[data-fg] b{color:var(--accent)}
 .divider{position:absolute;top:0;width:0;pointer-events:none!important}
 /* A bright core with a dark outline and soft shadow: visible over a bright sky and a night scene alike. */
 .divider .line{position:absolute;top:0;bottom:0;left:-1px;width:2px;background:#fff;pointer-events:none!important;
@@ -122,7 +139,7 @@ canvas{width:100%;height:100%;pointer-events:none!important;display:none;backgro
 .toast.show{opacity:1;transform:translate(-50%,0)}
 .toast b{color:var(--accent);font-weight:600}
 [hidden]{display:none!important}
-@media (prefers-reduced-motion:reduce){.toast,.divider .badge,.divider .grip{transition:none}}`;
+@media (prefers-reduced-motion:reduce){.toast,.divider .badge,.divider .grip,.fps{transition:none}}`;
 
 export class PlayerOverlay {
   readonly host = document.createElement("webscaly-player");
@@ -132,6 +149,9 @@ export class PlayerOverlay {
   private toastNode = document.createElement("div");
   private unsubscribeLocale?: () => void;
   private lastHud?: Diagnostics;
+  /** The mini FPS counter (Settings: "Show FPS counter"); text only, never interactive. */
+  private fpsNode = document.createElement("div");
+  private lastFps?: Diagnostics;
   private captions = document.createElement("div");
   private frames = new Map<Role, HTMLIFrameElement>();
   private ready = new Set<HTMLIFrameElement>();
@@ -175,6 +195,9 @@ export class PlayerOverlay {
     style.textContent = STYLE;
     this.hud.className = "hud";
     this.hud.setAttribute("aria-live", "off");
+    this.fpsNode.className = "fps";
+    this.fpsNode.setAttribute("aria-hidden", "true");
+    this.fpsNode.hidden = true;
     this.divider.className = "divider";
     const line = document.createElement("i");
     line.className = "line";
@@ -207,6 +230,7 @@ export class PlayerOverlay {
       this.divider,
       this.captions,
       this.hud,
+      this.fpsNode,
       this.toastNode,
     );
     video.insertAdjacentElement("afterend", this.host);
@@ -467,6 +491,13 @@ export class PlayerOverlay {
       if (m.action === "compare")
         this.actions.change({ comparison: !this.settings.comparison });
       if (m.action === "hud") this.actions.change({ hud: !this.settings.hud });
+      if (m.action === "fps") this.actions.change({ fpsCounter: !this.settings.fpsCounter });
+      if (m.action === "framegen") {
+        // Off → 2× → 3× → 4× → Off, confirmed on the video (useful in fullscreen, where the popup is out of reach).
+        const next = MULTIPLIERS[(MULTIPLIERS.indexOf(this.settings.frameGen) + 1) % MULTIPLIERS.length];
+        this.actions.change({ frameGen: next });
+        this.toast({ key: "toast_frame_gen", params: { value: next > 1 ? `${next}×` : tr("toolbar_frame_gen_off") } });
+      }
       if (m.action === "quality" && Object.hasOwn(QUALITY_LABELS, m.value))
         this.actions.change({ quality: m.value });
       if (m.action === "engine" && Object.hasOwn(ALGORITHM_LABELS, m.value))
@@ -672,6 +703,7 @@ export class PlayerOverlay {
     const badgeTop = band ? band + 8 : 12;
     this.badges.before.style.top = this.badges.after.style.top = `${badgeTop}px`;
     this.toastNode.style.top = `${this.divider.hidden ? (band ? band + 8 : 14) : badgeTop + 30}px`;
+    this.placeFps();
   }
   update(s: Settings) {
     this.settings = s;
@@ -683,6 +715,7 @@ export class PlayerOverlay {
     this.sendState();
     this.layout();
     this.applyVisibility();
+    this.renderFps();
   }
   status(d: Diagnostics) {
     const reason = d.state === "unavailable" ? (d.reason ?? "") : "";
@@ -697,7 +730,63 @@ export class PlayerOverlay {
       ? [...this.frames.values()].every((f) => this.ready.has(f))
       : undefined;
     if (!this.hud.hidden) this.renderHud(d);
+    this.lastFps = d;
+    this.renderFps();
     if (changed) this.sendState();
+  }
+  /**
+   * "Original → Output fps" while frames are interpolated, otherwise "Output fps"; both measured from
+   * presentation timestamps. Shown only over the enhanced picture.
+   */
+  private renderFps() {
+    const d = this.lastFps,
+      show = !!this.settings.fpsCounter && this.canvasShown && d?.state === "active";
+    this.fpsNode.hidden = !show;
+    if (!show || !d) return;
+    const rate = (v: number) => (v > 0 ? String(Math.round(v)) : "–"),
+      output = d.fps?.output ?? d.outputFps,
+      original = d.fps?.original ?? d.sourceFps;
+    const b = document.createElement("b");
+    b.textContent = rate(output);
+    const interpolating = d.frameGen?.state === "interpolating";
+    if (interpolating) this.fpsNode.replaceChildren(`${rate(original)} → `, b, " fps");
+    else this.fpsNode.replaceChildren(b, " fps");
+    this.fpsNode.toggleAttribute("data-fg", interpolating);
+    this.placeFps();
+    this.host.dataset.fps = this.fpsNode.textContent ?? "";
+  }
+  /**
+   * Keeps the FPS pill in the top-left corner but clear of everything else drawn there: the HUD, the comparison
+   * labels, the toolbar and slider frames (on a narrow player) and a toast. Obstacles are taken top to bottom;
+   * each one the pill would touch pushes it below. Only runs while the pill is shown.
+   */
+  private placeFps() {
+    if (this.fpsNode.hidden) return;
+    const base = this.host.getBoundingClientRect();
+    if (!base.width) return;
+    const shown = (e: Element | undefined) =>
+      e && !(e as HTMLElement).hidden && e.isConnected && !e.classList.contains("gone");
+    const obstacles = [
+      shown(this.hud) && this.hud,
+      !this.divider.hidden && shown(this.badges.before) && this.badges.before,
+      !this.divider.hidden && shown(this.badges.after) && this.badges.after,
+      this.toastNode.classList.contains("show") && this.toastNode,
+      ...this.frames.values(),
+    ]
+      .filter((e): e is HTMLElement => !!e && (e as HTMLElement).style?.display !== "none")
+      .map((e) => e.getBoundingClientRect())
+      .filter((r) => r.width > 1 && r.height > 1)
+      .map((r) => ({ left: r.left - base.left, right: r.right - base.left, top: r.top - base.top, bottom: r.bottom - base.top }))
+      .sort((a, b) => a.top - b.top);
+    const left = 10,
+      width = this.fpsNode.offsetWidth || 72,
+      height = this.fpsNode.offsetHeight || 20,
+      gap = 6;
+    let top = 10;
+    for (const o of obstacles)
+      if (o.right > left - gap && o.left < left + width + gap && o.top < top + height + gap && o.bottom > top - gap)
+        top = o.bottom + gap;
+    this.fpsNode.style.top = `${Math.round(top)}px`;
   }
   private renderHud(d: Diagnostics) {
     const budget = d.sourceFps > 0 ? 1000 / d.sourceFps : 0,
@@ -728,16 +817,18 @@ export class PlayerOverlay {
   toast(message: Msg) {
     setRich(this.toastNode, tr(message.key), resolveParams(message.params));
     this.toastNode.classList.add("show");
+    this.placeFps();
     clearTimeout(this.toastTimer);
-    this.toastTimer = setTimeout(
-      () => this.toastNode.classList.remove("show"),
-      1800,
-    );
+    this.toastTimer = setTimeout(() => {
+      this.toastNode.classList.remove("show");
+      this.placeFps();
+    }, 1800);
   }
   showCanvas(show: boolean) {
     if (show === this.canvasShown) return;
     this.canvasShown = show;
     this.canvas.style.display = show ? "block" : "none";
+    this.renderFps();
     this.divider.hidden = !show || !this.settings.comparison;
     // The badges can only be measured while shown.
     this.placeDivider();

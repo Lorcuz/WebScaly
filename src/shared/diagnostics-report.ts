@@ -75,6 +75,19 @@ const pair = (p?: [number, number]) => (p ? `${p[0]}x${p[1]}` : "—");
 const percent = (v: number | undefined) => (v === undefined ? "—" : String(Math.round(v * 100)));
 const fixed = (v: number, digits: number) => (Number.isFinite(v) ? v.toFixed(digits) : "—");
 
+/** Frame generation for the report (English, untranslated): request, what runs, why, and the measured rates. */
+export function frameGenLine(d: Diagnostics): string {
+  const g = d.frameGen;
+  if (!g) return "off";
+  const facts = [
+    `${g.state}${g.reason ? ` (${g.reason})` : ""}`,
+    `requested ${g.requested}x; running ${g.multiplier}x; quality ${scrub(g.quality)}`,
+    `display ${g.displayHz ? `${fixed(g.displayHz, 0)} Hz` : "—"}`,
+    `fps original ${fixed(g.originalFps, 1)}; output ${fixed(g.outputFps, 1)}`,
+    `delay ${fixed(g.latencyMs, 1)} ms; scene cuts ${g.cuts}; missed ${g.missed}`,
+  ];
+  return facts.join("; ");
+}
 export function diagnosticsReport(input: ReportInput): string {
   const chrome = /Chrome\/([\d.]+)/.exec(input.userAgent)?.[1] ?? "unknown";
   const adapter = input.adapter
@@ -103,6 +116,7 @@ export function diagnosticsReport(input: ReportInput): string {
       `  FPS: source ${fixed(d.sourceFps, 2)}; enhanced ${fixed(d.outputFps, 1)}; GPU ${d.gpuMs === null ? "—" : `${fixed(d.gpuMs, 2)} ms`}`,
       // Slowdowns are reported, never applied: "detected" means the popup offered "Lower quality".
       `  Slowdown: ${d.slowdown ? "detected" : "none"}; suggested engine: ${d.recommend ?? "—"}`,
+      `  Frame generation: ${frameGenLine(d)}`,
     );
   });
   return lines.join("\n");

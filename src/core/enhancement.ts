@@ -17,7 +17,7 @@ import type { Settings } from "../shared/settings-core";
  * created value plus a promise that rejects if either scope captured an error. Push and pop happen in the
  * same task, so concurrent renderers on the shared device never capture each other's errors.
  */
-function scoped<T>(device: GPUDevice, label: string, create: () => T): [T, Promise<void>] {
+export function scoped<T>(device: GPUDevice, label: string, create: () => T): [T, Promise<void>] {
   device.pushErrorScope("out-of-memory");
   device.pushErrorScope("validation");
   let value: T;
@@ -293,6 +293,10 @@ export interface EngineVariant {
 export class Enhancement {
   readonly work: GPUTexture;
   private pre: GPUTexture;
+  /** The cleaned working frame the engine reads; frame generation keeps copies and writes interpolations here. */
+  get prefiltered(): GPUTexture {
+    return this.pre;
+  }
   /** Display-size copy, only when the enhanced picture is not already the output size. */
   private scaled?: GPUTexture;
   private allocated: Promise<void>;
@@ -493,7 +497,15 @@ export class Enhancement {
   }
   /** Encodes everything after the capture pass into `target` (the canvas texture). */
   encode(encoder: GPUCommandEncoder, target: GPUTexture) {
+    this.encodeClean(encoder);
+    this.encodeOutput(encoder, target);
+  }
+  /** The prefilter alone: working frame → cleaned frame (`prefiltered`), which frame generation keeps. */
+  encodeClean(encoder: GPUCommandEncoder) {
     dispatch(encoder, this.prePipeline, this.preGroup, this.work.width, this.work.height);
+  }
+  /** The cleaned (or interpolated) frame in `prefiltered` through the engine, scaling and presentation. */
+  encodeOutput(encoder: GPUCommandEncoder, target: GPUTexture) {
     this.neural?.encode(encoder);
     if (this.scaled)
       dispatch(encoder, this.scalePipeline, this.scaleGroup, this.scaled.width, this.scaled.height);

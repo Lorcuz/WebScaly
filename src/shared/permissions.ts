@@ -63,6 +63,46 @@ export const ALL_SITES = ["http://*/*", "https://*/*"];
 export function isBroad(pattern: string): boolean {
   return pattern === "<all_urls>" || /^(\*|https?):\/\/\*\/\*$/.test(pattern);
 }
+/** The part of chrome.permissions that switching back to per-website approval uses (injectable for tests). */
+export type GrantApi = Pick<typeof chrome.permissions, "getAll" | "remove" | "contains">;
+export interface Revocation {
+  /** Scheme-wide patterns Chrome reported as removed. */
+  removed: string[];
+  /** Scheme-wide patterns Chrome still grants afterwards. */
+  remaining: string[];
+  /**
+   * Chrome still lets WebScaly read every website (or every website of one scheme), for example because Site
+   * access is set to "On all sites" on chrome://extensions, which the extension itself cannot undo.
+   */
+  stillAll: boolean;
+}
+const broadHeld = async (api: GrantApi) => ((await api.getAll()).origins ?? []).filter(isBroad);
+/**
+ * "Ask for each website": removes every scheme-wide grant (`http://*\/*`, `https://*\/*`, `*://*\/*`,
+ * `<all_urls>`) so Chrome prompts for each website again. Per-website grants, including subdomain approvals
+ * such as `https://*.example.com/*`, are kept. One batch is tried first; if Chrome refuses it (a pattern it
+ * cannot remove makes the whole call fail), each pattern is removed on its own. Chrome's answer is then read
+ * back, because a grant made from Chrome's own Site access menu can outlive the removal.
+ */
+export async function revokeAllSites(api: GrantApi = chrome.permissions): Promise<Revocation> {
+  const wanted = [...new Set([...ALL_SITES, ...(await broadHeld(api).catch((): string[] => []))])];
+  const removed: string[] = [];
+  try {
+    if (await api.remove({ origins: wanted })) removed.push(...wanted);
+  } catch {
+    for (const origin of wanted)
+      try {
+        if (await api.remove({ origins: [origin] })) removed.push(origin);
+      } catch {
+        /* Chrome keeps this one; the read-back below reports it. */
+      }
+  }
+  const remaining: string[] = await broadHeld(api).catch((): string[] => []);
+  const all = await api.contains({ origins: ALL_SITES }).catch(() => false);
+  return { removed: removed.filter((p) => !remaining.includes(p)), remaining, stillAll: all || remaining.length > 0 };
+}
+/** Chrome's own page for WebScaly, where Site access can be changed (extensions may open it with tabs.create). */
+export const extensionPage = (id: string) => `chrome://extensions/?id=${id}`;
 export function coveringProfiles(origin: string, sites: SiteProfile[]) {
   return sites.filter((site) => matchesSite(origin, site));
 }

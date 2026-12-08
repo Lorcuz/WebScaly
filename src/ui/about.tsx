@@ -4,11 +4,26 @@ import {
   IconBrandGithub,
   IconExternalLink,
   IconHeart,
+  IconLifebuoy,
   IconMail,
+  IconNews,
+  IconShieldLock,
+  IconSparkles,
+  IconWorldWww,
 } from "@tabler/icons-react";
-import { t } from "../shared/i18n";
+import { t, type Key } from "../shared/i18n";
 import { useLocale } from "./i18n";
 import { CopyDiagnostics } from "./copy-diagnostics";
+import { SITE } from "./links";
+
+/** webscaly.com pages: what WebScaly does, help, what changed and the privacy policy. */
+const WEB_LINKS: { href: string; icon: typeof IconWorldWww; label: Key }[] = [
+  { href: SITE.home, icon: IconWorldWww, label: "link_home" },
+  { href: SITE.features, icon: IconSparkles, label: "link_features" },
+  { href: SITE.help, icon: IconLifebuoy, label: "link_help" },
+  { href: SITE.changelog, icon: IconNews, label: "link_changelog" },
+  { href: SITE.privacy, icon: IconShieldLock, label: "link_privacy" },
+];
 
 export function About() {
   useLocale();
@@ -44,17 +59,29 @@ export function About() {
         </ul>
       </section>
 
-      <section className="group about-diagnostics">
+      {/* Two balanced columns: webscaly.com | contact and support. */}
+      <div className="page-columns">
+      <section className="group about-web">
         <header>
-          <h2>{t("about_diagnostics_title")}</h2>
-          <p>{t("about_diagnostics_text")}</p>
+          <h2>{t("about_web_title")}</h2>
+          <p>{t("about_web_note")}</p>
         </header>
-        <div>
-          <CopyDiagnostics />
+        <div className="rows site-links">
+          {WEB_LINKS.map(({ href, icon: Icon, label }) => (
+            <a className="contact-link" href={href} target="_blank" rel="noopener noreferrer" key={href}>
+              <Icon size={20} stroke={1.7} aria-hidden="true" />
+              <span>
+                <small>{href.replace("https://", "").replace(/\/$/, "")}</small>
+                {t(label)}
+              </span>
+              <IconExternalLink className="external-mark" size={16} stroke={1.7} aria-hidden="true" />
+              <span className="visually-hidden"> {t("link_new_tab")}</span>
+            </a>
+          ))}
         </div>
       </section>
 
-      <div className="about-grid">
+      <div className="page-stack">
         <section className="group">
           <header>
             <h2>{t("about_contact")}</h2>
@@ -126,6 +153,16 @@ export function About() {
           </div>
         </section>
       </div>
+      </div>
+      <section className="group about-diagnostics">
+        <header>
+          <h2>{t("about_diagnostics_title")}</h2>
+          <p>{t("about_diagnostics_text")}</p>
+        </header>
+        <div>
+          <CopyDiagnostics />
+        </div>
+      </section>
       <p className="about-external-note">{t("about_third_party")}</p>
       <footer className="about-credit">
         <p>

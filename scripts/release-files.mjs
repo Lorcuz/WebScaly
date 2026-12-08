@@ -52,6 +52,8 @@ export const storeAssetNames = [
 ];
 // CODE_OF_CONDUCT.md is deliberately not in the root list below: it waits for the maintainer to approve its public
 // contact line. Add it to the roots again once approved.
+// Screenshots shown in README.md (captured from the built extension).
+export const readmeImageNames = ["popup-frame-generation.png","settings-enhancement.png","setup-frame-generation.png","player-fps-counter-toolbar.png"];
 export const localOnly = ["tests/browser/drm.spec.ts"];
 export async function collectSource() {
   const source = {};
@@ -65,7 +67,8 @@ export async function collectSource() {
   const docs = ["ARCHITECTURE","COMPATIBILITY","DELIVERY","DESIGN","LOCAL_VIDEO_ENHANCEMENT","PERFORMANCE","PLAN","RESEARCH","REVIEW","TESTING","UPGRADE"].map(n=>`docs/${n}.md`);
   for (const name of [...roots,...scripts.map(n=>"scripts/"+n),...docs,
     ...["README","PRIVACY","PERMISSIONS","LISTING"].map(n=>`docs/store/${n}.md`),
-    "docs/store/description.txt","docs/publishing/GITHUB.md",...storeAssetNames.map(n=>"docs/store/assets/"+n)])
+    "docs/store/description.txt","docs/publishing/GITHUB.md",...storeAssetNames.map(n=>"docs/store/assets/"+n),
+    ...readmeImageNames.map(n=>"docs/images/"+n)])
     source[name] = new Uint8Array(await readFile(name));
   // Local-only files: the EME-state test documents a paused internal investigation (its comments point to
   // private notes), so it stays out of the public source until the maintainer decides otherwise.

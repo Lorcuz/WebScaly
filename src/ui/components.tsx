@@ -55,6 +55,8 @@ export interface Option<T extends string | number> {
   value: T;
   label: ReactNode;
   hint?: ReactNode;
+  /** Shown on hover or focus of this option (the group's own help covers the rest). */
+  help?: string;
   disabled?: boolean;
 }
 export function Segmented<T extends string | number>({
@@ -83,7 +85,7 @@ export function Segmented<T extends string | number>({
       data-help={help}
     >
       {options.map((o) => (
-        <label key={String(o.value)}>
+        <label key={String(o.value)} data-help={o.help}>
           <input
             type="radio"
             name={name}
@@ -102,6 +104,103 @@ export function Segmented<T extends string | number>({
   );
 }
 
+/** One rating on a comparison card: a name and one to three filled segments (with its level in words for screen readers). */
+export interface Rating {
+  label: string;
+  level: 1 | 2 | 3;
+}
+const LEVEL_WORDS = ["fg_level_1", "fg_level_2", "fg_level_3"] as const;
+/** The ratings of a card, as segments beside their names. */
+export function Meters({ ratings }: { ratings: Rating[] }) {
+  return (
+    <span className="meters" aria-hidden="true">
+      {ratings.map((r) => (
+        <span className="meter" key={r.label}>
+          <span>{r.label}</span>
+          <i data-level={r.level}>
+            <b />
+            <b />
+            <b />
+          </i>
+        </span>
+      ))}
+    </span>
+  );
+}
+/** The same ratings as text ("Motion accuracy: High."), read after a card's description. */
+export const ratingText = (ratings: Rating[]) => ratings.map((r) => ` ${r.label}: ${t(LEVEL_WORDS[r.level - 1])}.`).join("");
+
+export interface Choice<T> {
+  value: T;
+  title: string;
+  /** A few words under the title (what it is for). */
+  tag?: string;
+  /** What the option changes on screen, in a sentence or two. */
+  description: string;
+  ratings: Rating[];
+  /** A status pill beside the title (for example "WebGPU required"). */
+  badge?: ReactNode;
+}
+/**
+ * Comparison cards for one choice (a radio group): title, what it is for, what it changes on screen and the
+ * same few ratings on every card, so options can be compared at a glance. Used by Settings for engines,
+ * quality levels and frame generation modes.
+ */
+export function ChoiceCards<T extends string>({
+  labelledBy,
+  value,
+  options,
+  onChange,
+  disabled = false,
+}: {
+  labelledBy: string;
+  value: T;
+  options: Choice<T>[];
+  onChange: (value: T) => void;
+  disabled?: boolean;
+}) {
+  const name = useId();
+  return (
+    <div className="mode-cards" role="radiogroup" aria-labelledby={labelledBy} aria-disabled={disabled || undefined}>
+      {options.map((o) => (
+        <label key={o.value} className="mode-card">
+          <input
+            type="radio"
+            name={name}
+            value={o.value}
+            checked={o.value === value}
+            disabled={disabled}
+            aria-describedby={`${name}-${o.value}`}
+            onChange={() => onChange(o.value)}
+          />
+          <span className="mode-name">
+            <span className="mode-title">
+              <strong>{o.title}</strong>
+              {o.badge}
+            </span>
+            {o.tag && <small>{o.tag}</small>}
+          </span>
+          <span className="mode-desc" id={`${name}-${o.value}`}>
+            {o.description}
+            <span className="visually-hidden">{ratingText(o.ratings)}</span>
+          </span>
+          <Meters ratings={o.ratings} />
+        </label>
+      ))}
+    </div>
+  );
+}
+
+/** A live status pill (green when ready, amber with what is missing). */
+export function ReadyBadge({ ok, children, small = false }: { ok: boolean; children: ReactNode; small?: boolean }) {
+  return (
+    <span className={`ready-badge ${ok ? "ok" : "warn"}${small ? " small" : ""}`} role="status">
+      <i aria-hidden="true" />
+      {children}
+    </span>
+  );
+}
+
 export function Slider({
   label,
   value,
@@ -111,6 +210,7 @@ export function Slider({
   step = 0.01,
   disabled = false,
   help,
+  description,
   format = (v) => `${Math.round(v * 100)}%`,
 }: {
   label: string;
@@ -121,6 +221,8 @@ export function Slider({
   step?: number;
   disabled?: boolean;
   help?: string;
+  /** Shown under the slider (Settings): what it changes and when to use it. */
+  description?: ReactNode;
   format?: (value: number) => string;
 }) {
   const id = useId();
@@ -151,7 +253,13 @@ export function Slider({
           } as React.CSSProperties
         }
         onChange={(e) => onChange(Number(e.target.value))}
+        aria-describedby={description ? `${id}-desc` : undefined}
       />
+      {description && (
+        <div className="slider-desc" id={`${id}-desc`}>
+          {description}
+        </div>
+      )}
     </div>
   );
 }

@@ -210,9 +210,9 @@ components:
 
 **Creative North Star: "The Quiet Instrument Panel"**
 
-WebScaly is used for a few seconds at a time, mid-video, often in a dim room. The interface behaves like a well-made instrument panel beside the picture: a dark slate field, flat surfaces separated by hairlines, and a single mint accent that marks only what is on, selected or live. Everything else is grey-blue and quiet, so a glance answers "is it running, on which engine, at what size and speed?"
+WebScaly is used for a few seconds at a time, mid-video, often in a dim room. The interface behaves like a well-made instrument panel beside the picture: a dark slate field, flat surfaces separated by hairlines, and a single mint accent that marks only what is on, selected or live. Everything else is grey-blue and quiet, so a glance answers "is it running, on which upscaler, at what size and speed?"
 
-Density is compact and even. The popup is a fixed 360 px column with no scrolling in resting states; the settings page is a sidebar plus a single readable column of grouped rows. Type is Inter at three weights, sentence case throughout, tabular figures everywhere numbers change. Decoration is refused: no gradients on surfaces, no glows, no badges, no theatrical colour. A warm amber-and-cream redesign was built and rejected; the slate-and-mint world is the binding identity.
+Density is compact and even. The popup is a fixed 360 px column with no scrolling in resting states; the settings page is a sidebar plus a main area that uses the window's width: grouped rows in a centred column, and on wide windows one large live preview that stays in place while only the Enhancement settings column beside it scrolls. Type is Inter at three weights, sentence case throughout, tabular figures everywhere numbers change. Decoration is refused: no gradients on surfaces, no glows, no badges, no theatrical colour. A warm amber-and-cream redesign was built and rejected; the slate-and-mint world is the binding identity.
 
 On the video itself the system shrinks to near nothing: translucent dark panels, 11 to 11.5 px labels, mint for the active state, hidden until the pointer moves, never over native controls or captions.
 
@@ -235,7 +235,7 @@ A cool dark slate palette with one mint signal and two reserved state colours.
 - **Mint Wash** (accent-soft) and **Mint Hairline** (accent-line): the tinted fill and border of selected chips, pressed tool buttons, suggestion strips and step numerals. The wash is about 9% mint; it reads as "selected", never as a coloured panel.
 
 ### Secondary
-- **Warm Sand** (warn): warnings and pause only. Paused status dot, pressed pause button, GPU budget bar above 85% of the frame budget, slowdown and battery-saver notes, preview labels, the notice strip (on a #2b281f well with a #514933 hairline).
+- **Warm Sand** (warn): warnings and pause only. Paused status dot, pressed pause button, GPU budget bar above 85% of the frame budget, slowdown and battery-saver notes, preview labels, a Settings change that was not saved, the notice strip (on a #2b281f well with a #514933 hairline).
 
 ### Tertiary
 - **Soft Alert Pink** (alert): errors and blocked access only. Blocked status, unavailable power state on the player toolbar. Danger buttons use a softer pink text (#efb4bc) on a transparent fill with Alert Hairline (alert-line); hover fills with Alert Well (alert-well). Error messages sit on Alert Well with #65404b border and #ffc4ca text.
@@ -283,11 +283,11 @@ A cool dark slate palette with one mint signal and two reserved state colours.
 
 ## Layout
 
-**Popup.** A single 360 px column with 12px 14px 10px padding and a 12 px gap between blocks, in a fixed order: header (24 px logo, wordmark, status light, pause, settings), website host with its switch and access line, status card, Engine and Quality segmented rows (52 px inline label column), Fine-tune disclosure, a five-column tool row, and a hairline footer with the shortcut and version. Resting states do not scroll.
+**Popup.** A single 360 px column with 12px 14px 10px padding and a 12 px gap between blocks, in a fixed order: header (24 px logo, wordmark, status light, pause, settings), website host with its switch and access line, status card, two picture boxes (Upscaler and Quality; Frame gen and, while it is on, Interpolation) that share one label column, the preset row with Custom, a four-column tool row, and a hairline footer with the shortcut and version (it gives way while the two-step card for an embedded player shows). No state scrolls: the tallest measures 587 px.
 
-**Settings.** A 228 px sticky sidebar (full viewport height, hairline right edge) beside a main column capped at 880 px with 36px 44px 48px padding and 28 px between groups. Each group is a heading block (15 px title, muted description) over a rows panel. Rows are a two-column grid (text left, controls right, max 300 px) with 12px 16px padding and a 54 px minimum height. The page head pairs the title with an optional field (the profile selector) on the right.
+**Settings.** A 228 px sticky sidebar (full viewport height, hairline right edge) beside a main area with 36px 44px 40px padding and 28 px between groups. A page that fits the window drops the bottom padding, so it never scrolls by the padding alone; there is no footer bar. The sidebar foot holds the privacy line and "WebScaly 0.x.y", the name a Signal Mint link to webscaly.com in a new tab. Each page is a centred column sized to its content (`--page-max`: 1080 px, Websites 920 px, Enhancement 1560 px, or 2000 px when it fits the window), so fields, lists and prose keep a readable width on any monitor; pages lay out by the width they get (container queries on `.page`). Enhancement puts one large 16:9 live preview with its caption and preset chips on the left and the settings in a column of 440–560 px (36%) on the right once the window is 1360 px wide; from 560 px of height the page then fits the window, so the title, profile picker, preview and chips stay put and only the settings column scrolls, down to the window's bottom edge (the wheel anywhere on the page scrolls it); the preview column keeps 28 px under its chips, the room the settings column leaves under its last card. Below that the preview (at most 66vh tall) stacks above the settings. Output and On the video sit side by side when each gets 400 px; Behavior, Diagnostics and About use two balanced columns that stack below 820 px; built-in presets are a list, one row each; text fields stop at 600 px. Prose keeps its 62–75ch measure at every width. Each group is a heading block (15 px title, muted description) over a rows panel. Rows are a two-column grid (text left, controls right, max 300 px) with 12px 16px padding and a 54 px minimum height, stacking when the panel is under 540 px. The page head pairs the title with an optional field (the profile selector, 240 px) on the right. Pages that change settings (Enhancement, Websites, Presets, Behavior) put their save status in the padding above the page head, at the right edge of the page column, so it takes no height: Label type in Slate Grey, "Saving…" while a change is written and "All changes saved" for 4 seconds after, nothing at rest, and "Last change not saved" in Warm Sand while a change has failed. Diagnostics and About have none.
 
-**Responsive.** At 960 px the sidebar narrows to 200 px, rows stack to one column with controls left-aligned, and multi-column panels (privacy points, About grid) become single column. At 640 px the sidebar becomes a top block with a two-column nav grid, the sidebar footer hides and main padding drops to 22px 16px 32px. The compatibility player stacks its three steps at 820 px.
+**Responsive.** A rows panel stacks its rows (label above control) whenever it is under 540 px wide, wherever it sits. At 960 px the sidebar narrows to 200 px, rows stack to one column with controls left-aligned, and multi-column panels (privacy points, About grid) become single column. At 960 px main padding is 28px 24px 32px. At 640 px the sidebar becomes a top block with a two-column nav grid, the sidebar footer hides and main padding drops to 22px 16px 24px. The compatibility player stacks its three steps at 820 px.
 
 **Other pages.** The compatibility player is a 1180 px max column (28 px padding, 18 px gap) with a three-step strip; lab and benchmark pages are a 1150 px column sharing all tokens.
 
@@ -329,10 +329,11 @@ Calm, outlined, compact.
 - 34 x 20 px track, slate #30434f with a #516774 border at rest; on, the track is deep mint #246b56 with a mint border and the 12 px knob slides 14 px and turns mint. The whole label row is the hit target.
 
 ### Segmented controls
-- A native radio group in a Slate Night well with a Hairline border (8px radius, 2 px padding). Options are Slate Grey; the selected option fills Selected Slate with mint text. The tall variant adds a muted sublabel line (Engine: "Spatial Detail / Light, any video").
+- A native radio group in a Slate Night well with a Hairline border (8px radius, 2 px padding). Options are Slate Grey; the selected option fills Selected Slate with mint text. The tall variant adds a muted sublabel line (Upscaler: "Spatial Detail / Light, any video").
 
 ### Sliders
 - 4 px pill track in #3a505d, filled mint from the start (or from the centre for signed values like vibrance), 14 px mint thumb, mint numeric value right-aligned above.
+- **Explained sliders (Settings → Detail):** under the track, one Fog line says what the slider changes on screen, and a second line with a small Tabler bulb icon says when to raise or lower it. Both are linked to the slider with `aria-describedby`, so they are read with it; they replace hover help, which stays for short colour hints.
 
 ### Chips
 - **Style:** pill, Hairline border, Fog text, 12 px weight 500.
@@ -354,21 +355,42 @@ Calm, outlined, compact.
 - Settings sidebar: 38 px rows with a Tabler icon and label, Slate Grey at rest, Slate Surface fill on hover, Slate Surface fill with mint text for the current page. No indicator bars. On narrow screens the nav becomes a two-column grid.
 
 ### Status card (signature)
-The popup's single flat readout: engine and backend label, in-to-out resolution as a Readout, mint fps, GPU time against the frame budget, skipped frames, and a 3 px budget bar that is mint and turns Warm Sand above 85%. When blocked, its border turns Alert Hairline and the label turns pink.
+The popup's single flat readout: upscaler and backend label, in-to-out resolution as a Readout, mint fps, GPU time against the frame budget, skipped frames, and a 3 px budget bar that is mint and turns Warm Sand above 85%. When blocked, its border turns Alert Hairline and the label turns pink.
+- **Actions:** Hold for original and Snapshot sit at the right end of the card's first line as 28 px icon buttons, so the card is the one place to look at and act on the picture.
+- **Frame generation badge:** while 2×, 3× or 4× is selected, the first line shows the resolution and the second line a pill. Running: a Mint Wash pill with a pulsing mint dot and "4× · Quality", beside the mint "24 → 96 fps". Not running: a muted grey pill with the struck-through multiplier and the reason in plain words ("60 Hz display limit", "Paused", "Needs WebGPU"). Hovering or focusing it explains more.
 
 ### Status light
 A 7 px dot plus a word ("Enhancing", "Standby", "Blocked", "Paused") in the popup header. Mint with the live ring when enhancing, grey on standby, Warm Sand when paused, pink when blocked.
 
 ### Tool row
-Five equal tool buttons (icon over an 11.5 px caption) at the bottom of the popup: Compare, Original, Controls, HUD, Snapshot. Pressed tools take the Mint Wash and mint text.
+Four equal on-video toggles (icon beside an 11.5 px caption) at the bottom of the popup: Compare, Controls, HUD, FPS. Pressed tools take the Mint Wash and mint text. One-off actions (Hold for original, Snapshot) live in the status card, not here.
+
+### Picture boxes (popup)
+The popup's picture settings sit in two boxes (Surface, 1 px Hairline, 10 px radius, 5px 5px 5px 10px padding) that share one label column through a subgrid, so every label and every segmented control lines up: Upscaler and Quality in the first; Frame gen (Off/2×/3×/4×) in the second and, only while a multiplier is on, Interpolation (Fast, Balanced, Quality) under it. Options are one line, 28 px tall (26 px while the embedded-player card shows), and each interpolation mode carries its one-line hint as a help bubble. No menu, no native select and no bars remain in the popup; when Off, the frame generation box is a single quiet row.
+
+### Upscaling card (Settings)
+The first card of Enhancement, in the Frame generation card's language: a heading with a hardware pill (mint "WebGPU: all upscalers", sand "WebGL: Spatial Detail only"); the Enhance video switch; the upscaler as three comparison cards (name, what it is for, a two-line description of what it changes on screen, and meters for natural detail, line art and graphics card load); and the quality level as three cards with meters for sharpness, cleanup and the load of the upscaler in use. In the settings column the meters sit right of the text behind a 1 px Hairline divider that runs the card's height (below the text, under a hairline, when the column is under 420 px). Cards are a native radio group (`ChoiceCards`); the selected card takes the Mint Wash and a mint name. Without WebGPU, Anime4K and FSRCNNX carry a small sand "WebGPU required" pill. Every card writes its meter values out for screen readers.
+
+### Preset list (Settings → Presets)
+Built-in presets are one row each in a rows panel: name, an upscaler · quality chip, who it is for and what it does on screen (with its height limit); meters for natural detail, cleanup and load behind a Hairline divider; and an Apply button. The preset in use has a 3 px mint bar at its left edge, a mint name and "In use" instead of Apply. Under 640 px the meters move below the text.
+
+### Frame generation card (Settings)
+A card of its own right after Upscaling: a heading with a WebGPU readiness pill (mint "WebGPU ready", sand "Unavailable: needs WebGPU") and a Reset link; the multiplier; three mode cards as a radio group, each with a one-line hint and three three-step meters (motion, subtitles and edges, graphics card demand) whose values are also written out for screen readers; and the FPS counter switch beside a 150 × 64 preview tile that shows the pill as it will appear ("24 → 72 fps"). Mode cards are muted and disabled while Off.
+
+### Live preview (Settings → Enhancement)
+One large 16:9 preview of generated test footage (480 × 270 at 30 fps), enhanced on this device by the real renderer and split original | enhanced with a draggable handle and an Original–Enhanced slider. Every setting on the page shows there; cards and sliders carry no pictures of their own. Under it: a one-line caption, then "Try a preset" with 30 px chips for the five built-in presets, the one matching the current picture pressed (Mint Wash). When the page fits the window, the preview takes its column's width, or less when the window is short, so the caption and chips always sit right under the picture.
+
+### Website links (Settings)
+Links to webscaly.com open in a new tab and say so to screen readers. In a card's header they are 13 px mint text with a small external-link mark ("How the upscalers compare", "Frame generation guide"); in Diagnostics (Help) and About (WebScaly on the web) they are contact-style rows: a Tabler icon, the page address in small muted text over its name, and the external mark at the end.
 
 ### In-player overlay
 Isolated so the host page cannot style or capture it.
-- **Toolbar** (isolated iframe): a 9px-radius translucent dark panel with an Overlay Hairline border and 4 px padding; 28 px transparent buttons and selects, 16 px icons, thin vertical separators. The power button reads "WebScaly" and is mint when on, grey when off and pink when unavailable.
+- **Toolbar** (isolated iframe): a 9px-radius translucent dark panel with an Overlay Hairline border and 4 px padding; 28 px transparent buttons and selects, 16 px icons, thin vertical separators. The power button reads "WebScaly" and is mint when on, grey when off and pink when unavailable. An FG button (a small "FG" tag over the multiplier, or "Off") cycles Off → 2× → 3× → 4× and turns mint while on; an FPS button toggles the counter. On a narrow player the FPS button hides with the quality menu, before the upscaler menu.
+- **FPS counter** (shadow root): a fully rounded frosted pill (translucent dark fill, backdrop blur, Overlay Hairline) in 11 px Inter with tabular figures, 10 px from the top-left, or below the HUD. While frames are added it gets a mint dot and a mint-tinted border, so "24 → 96 fps" reads differently from a plain "60 fps". It steps down past the HUD, split labels, a showing toast and WebScaly's toolbar and comparison slider, and never takes pointer input.
 - **Comparison slider** (isolated iframe): a 290 px pill with "Original" in grey and "Enhanced" in mint either side of a 3 px track and 13 px mint thumb.
 - **HUD** (shadow root): a 10px-radius translucent panel at the top-left with engine, backend, size, source and enhanced fps, GPU time and skipped frames in a two-column list, plus a 4 px budget bar. Never interactive.
 - **Toasts** (shadow root): a 7px-radius panel centred just below the top control band (14 px from the top when no controls are shown), never behind the toolbar or slider; it fades and settles 6 px in 180 ms, and the changed value is mint.
-- **Toolbar badge** (Chrome's action badge, per tab): ON on mint `#79dfbd`, ON* on lavender `#c4a5ff` (a better-suited engine is suggested; the one hue used only here, chosen to stand apart from mint, pink and sand at badge size), ! on pink `#ff9aa4`, II on sand `#ddc48d`, dark slate text.
+- **Toolbar badge** (Chrome's action badge, per tab): ON on mint `#79dfbd`, ON* on lavender `#c4a5ff` (a better-suited upscaler is suggested; the one hue used only here, chosen to stand apart from mint, pink and sand at badge size), ! on pink `#ff9aa4`, II on sand `#ddc48d`, dark slate text.
 - **Split labels** (shadow root): 1 px mint divider with "Original" and "Enhanced" labels on 5px-radius panels, 96 px from the top in player layout (clear of the toolbar) and 10 px from the top in preview layout.
 - **Behaviour:** controls auto-hide after 2.6 s without pointer activity, like native player chrome; nothing ever catches clicks over native controls or captions.
 

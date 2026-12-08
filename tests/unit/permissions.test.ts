@@ -4,7 +4,7 @@ import {
   EMPTY,
   normalizeConfiguration,
 } from "../../src/shared/settings";
-import { invalidates, isBroad, permissionCovers, withoutRevoked } from "../../src/shared/permissions";
+import { ALL_SITES, extensionPage, invalidates, isBroad, permissionCovers, revokeAllSites, withoutRevoked, type GrantApi } from "../../src/shared/permissions";
 import { MAX_PAIRS, pairedPlayers, prunePairs, rememberPair } from "../../src/shared/settings";
 import { LEGACY_PICTURE, tuned } from "../../src/shared/settings";
 let listener: any,
@@ -995,5 +995,92 @@ describe("remembered page/player pairs", () => {
     expect(local.webscalyConfig.pairs).toEqual([{ page, player }]);
     await send({ type: "webscaly:import", config: { ...file, sites: [site(page)] }, mode: "replace" });
     expect(local.webscalyConfig.pairs).toEqual([]);
+  });
+});
+
+// "Ask for each website" after "Allow on all websites": every scheme-wide grant goes, per-website ones stay, and
+// a grant Chrome keeps (Site access set on chrome://extensions) is reported instead of being shown as gone.
+describe("switching back to Ask for each website", () => {
+  const fake = (granted: string[], opts: { keep?: string[]; refuse?: string[]; batchFails?: boolean } = {}) => {
+    const held = new Set(granted),
+      calls: string[][] = [];
+    const api = {
+      getAll: async () => ({ origins: [...held] }),
+      contains: async ({ origins }: { origins?: string[] }) => (origins ?? []).every((o) => held.has(o)),
+      remove: async ({ origins }: { origins?: string[] }) => {
+        calls.push([...(origins ?? [])]);
+        if (opts.batchFails && (origins?.length ?? 0) > 1) throw new Error("Only permissions specified in the manifest may be removed.");
+        if (origins?.some((o) => opts.refuse?.includes(o))) throw new Error("Only permissions specified in the manifest may be removed.");
+        for (const o of origins ?? []) if (!opts.keep?.includes(o)) held.delete(o);
+        return true;
+      },
+    } as unknown as GrantApi;
+    return { api, held, calls };
+  };
+  it("removes every scheme-wide grant in one call and keeps per-website and subdomain approvals", async () => {
+    const { api, held, calls } = fake([...ALL_SITES, "https://www.example.com/*", "https://*.example.org/*"]);
+    const result = await revokeAllSites(api);
+    expect(calls).toEqual([ALL_SITES]);
+    expect(result).toEqual({ removed: ALL_SITES, remaining: [], stillAll: false });
+    expect([...held]).toEqual(["https://www.example.com/*", "https://*.example.org/*"]);
+  });
+  it("also removes other scheme-wide forms Chrome reports, retrying one by one when the batch is refused", async () => {
+    const { api, held, calls } = fake([...ALL_SITES, "*://*/*", "https://a.test/*"], { batchFails: true, refuse: ["*://*/*"] });
+    const result = await revokeAllSites(api);
+    expect(calls).toEqual([[...ALL_SITES, "*://*/*"], ["http://*/*"], ["https://*/*"], ["*://*/*"]]);
+    expect(result.removed).toEqual(ALL_SITES);
+    // Chrome still holds the wildcard it would not remove: access to every website has not ended.
+    expect(result.remaining).toEqual(["*://*/*"]);
+    expect(result.stillAll).toBe(true);
+    expect(held.has("https://a.test/*")).toBe(true);
+  });
+  it("reports access that Chrome keeps when Site access was set to all sites on chrome://extensions", async () => {
+    const { api } = fake([...ALL_SITES], { keep: ALL_SITES });
+    expect(await revokeAllSites(api)).toEqual({ removed: [], remaining: ALL_SITES, stillAll: true });
+  });
+  it("counts one scheme that is still granted as access to all websites of that scheme", async () => {
+    const { api } = fake([...ALL_SITES], { keep: ["https://*/*"] });
+    const result = await revokeAllSites(api);
+    expect(await api.contains({ origins: ALL_SITES })).toBe(false);
+    expect(result).toEqual({ removed: ["http://*/*"], remaining: ["https://*/*"], stillAll: true });
+  });
+  it("still asks Chrome to remove access to all websites when it cannot list the grants", async () => {
+    const { api, calls } = fake([...ALL_SITES]);
+    (api as { getAll: () => Promise<unknown> }).getAll = async () => {
+      throw new Error("unavailable");
+    };
+    const result = await revokeAllSites(api);
+    expect(calls).toEqual([ALL_SITES]);
+    expect(result.stillAll).toBe(false);
+  });
+  it("names WebScaly's own page in Chrome's extension settings", () => {
+    expect(extensionPage("abc")).toBe("chrome://extensions/?id=abc");
+  });
+  it("afterwards only websites with their own grant keep their content scripts, and Chrome asks for the rest", async () => {
+    scopes.add("http://*/*");
+    scopes.add("https://*/*");
+    scopes.add("https://a.test/*");
+    local.webscalyConfig.sites = [
+      { origin: "https://a.test", subdomains: false, settings: DEFAULTS },
+      { origin: "https://b.test", subdomains: false, settings: DEFAULTS },
+    ];
+    const register = (globalThis as any).chrome.scripting.registerContentScripts;
+    const onRemoved = (globalThis as any).chrome.permissions.onRemoved.addListener.mock.calls[0][0];
+    const { removed } = await revokeAllSites((globalThis as any).chrome.permissions);
+    expect(removed).toEqual(ALL_SITES);
+    register.mockClear();
+    onRemoved({ origins: removed });
+    await vi.waitFor(() => expect(register).toHaveBeenCalled());
+    expect(register.mock.calls.at(-1)[0].map((s: { matches: string[] }) => s.matches)).toEqual([["https://a.test/*"]]);
+    // Turning WebScaly on for b.test now goes through Chrome's prompt for that website only.
+    const permissions = (globalThis as any).chrome.permissions,
+      prompt = permissions.request,
+      asked: unknown[] = [];
+    permissions.request = (p: unknown) => (asked.push(p), prompt(p));
+    const pending = send({ type: "webscaly:approve", origin: "https://b.test", subdomains: false, settings: DEFAULTS });
+    await vi.waitFor(() => expect(requests).toBe(1));
+    expect(asked).toEqual([{ origins: ["https://b.test/*"] }]);
+    allow(false);
+    expect((await pending).ok).toBe(false);
   });
 });

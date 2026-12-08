@@ -58,8 +58,46 @@ export interface Diagnostics {
    * (cross-origin media), no usable graphics API, or another error.
    */
   reason?: UnavailableReason;
+  /**
+   * Frame rates from presentation timestamps: native frames the video presented per second, and frames this
+   * renderer drew per second (decoded and interpolated). Shown by the mini FPS counter.
+   */
+  fps?: { original: number; output: number };
+  /** Frame generation, present while it is requested (Settings: 2×, 3× or 4×). */
+  frameGen?: FrameGenStatus;
 }
 export type UnavailableReason = "protected" | "cross-origin" | "graphics" | "error";
+/**
+ * interpolating: synthetic frames are shown between decoded ones. starting: the cadence is being measured.
+ * bypassed: decoded frames are shown as they are (see reason). unavailable: WebGL fallback or a setup failure.
+ */
+export type FrameGenState = "interpolating" | "starting" | "bypassed" | "unavailable";
+/**
+ * measuring: the display or video rate is not known yet. display: the display cannot show more frames (60 fps
+ * on 60 Hz). source: the video is below 20 fps (the delay would hurt lip-sync). capped: a lower multiplier than
+ * requested runs. paused: the video is paused, seeking or hidden. webgl: frame generation needs WebGPU.
+ * error: its graphics setup failed (enhancement continues without it).
+ */
+export type FrameGenReason = "measuring" | "display" | "source" | "capped" | "paused" | "webgl" | "error";
+export interface FrameGenStatus {
+  /** Frames per decoded frame the settings ask for (2–4). */
+  requested: number;
+  /** Frames per decoded frame now shown (1 when bypassed). */
+  multiplier: number;
+  quality: string;
+  state: FrameGenState;
+  reason?: FrameGenReason;
+  /** Measured display refresh rate (Hz), 0 until known. */
+  displayHz: number;
+  originalFps: number;
+  outputFps: number;
+  /** Display delay that interpolation adds (ms); the audio and media timeline are never changed. */
+  latencyMs: number;
+  /** Scene cuts seen (shown without interpolation). */
+  cuts: number;
+  /** Output slots dropped because they could not be shown in time. */
+  missed: number;
+}
 export interface PlayerStatus {
   videos: number;
   hiddenVideos?: number;

@@ -12,7 +12,7 @@ Spatial Detail is the lightest option. Anime4K uses neural shaders intended for 
 
 These methods change the appearance of the available frames. They cannot recover a missing original master, guarantee better results for every video, or remove the browser's media protections. Excessive sharpening can accentuate compression artifacts; larger output sizes require more GPU work.
 
-WebScaly processes decoded frames at their native cadence. It does not generate intermediate frames or increase the source frame rate. The website continues to handle playback and audio.
+WebScaly processes decoded frames at their native cadence. Only when frame generation is turned on (2×, 3× or 4×, WebGPU) does it add interpolated frames between them, on the graphics card and within what the display can show; the video element, its sound and its timeline are never changed. The website continues to handle playback and audio.
 
 ## A real comparison
 

@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   IconActivity,
   IconBookmarks,
+  IconBulb,
   IconInfoCircle,
   IconKeyboard,
   IconExternalLink,
+  IconLifebuoy,
+  IconListDetails,
   IconWand,
   IconSparkles,
   IconWorld,
@@ -20,28 +23,36 @@ import {
   hostLabel,
   siteLabel,
   hostPattern,
+  MULTIPLIERS,
   normalizeConfiguration,
   pictureOf,
   type Algorithm,
   type Configuration,
+  type EngineLevels,
+  type Quality,
   type Settings as SettingsModel,
   type SkipAbove,
 } from "../shared/settings";
 import { formatNumber, plural, t, type Key } from "../shared/i18n";
-import { adaptiveText, statusText } from "../shared/status-text";
+import { adaptiveText, frameGenText, statusText } from "../shared/status-text";
 import { engineName, errorText, qualityName, useLocale } from "./i18n";
 import { AccessChoice, LanguagePicker, openSetup } from "./setup-parts";
 import type { Diagnostics } from "../shared/player-status";
 import { useStore, settingsFor, type Store, type Target } from "./state";
 import { CopyDiagnostics } from "./copy-diagnostics";
 import {
+  ChoiceCards,
   Disclosure,
+  ReadyBadge,
   Feedback,
+  Meters,
+  ratingText,
   Segmented,
   Shortcut,
   Slider,
   Switch,
   useConfirm,
+  type Rating,
 } from "./components";
 import {
   isExtension,
@@ -53,6 +64,7 @@ import {
 import { About } from "./about";
 import { VideoRenderer } from "../core/renderer";
 import { fixtureStream } from "../shared/fixture";
+import { SITE, SiteLink, WEBSITE } from "./links";
 
 // Section ids are stable (links use them); titles and descriptions are message keys.
 const SECTIONS: { id: string; icon: Icon; title: Key; description: Key }[] = [
@@ -63,6 +75,8 @@ const SECTIONS: { id: string; icon: Icon; title: Key; description: Key }[] = [
   { id: "Diagnostics", icon: IconActivity, title: "settings_diagnostics", description: "settings_diagnostics_desc" },
   { id: "About", icon: IconInfoCircle, title: "settings_about", description: "settings_about_desc" },
 ];
+// Sections that edit settings: only these say when changes are being saved.
+const EDITING = new Set(["Enhancement", "Websites", "Presets", "Behavior"]);
 // Section names from 0.3 links keep working.
 const LEGACY: Record<string, string> = {
   "Video Enhancement": "Enhancement",
@@ -71,18 +85,244 @@ const LEGACY: Record<string, string> = {
   // "Getting started" became the Setup page (0.6.0).
   Welcome: "Enhancement",
 };
-const engineOptions = () =>
-  (["spatial", "anime4k", "fsrcnnx"] as const).map((value) => ({
-    value,
-    label: engineName(value),
-    hint: t(`hint_${value}`),
-  }));
-const qualityOptions = () =>
-  (["fast", "balanced", "quality"] as const).map((value) => ({
-    value,
-    label: qualityName(value),
-    hint: t(`hint_${value}`),
-  }));
+const ENGINES = ["spatial", "anime4k", "fsrcnnx"] as const;
+const LEVELS_ORDER = ["fast", "balanced", "quality"] as const;
+type Level = 1 | 2 | 3;
+/**
+ * GPU load per engine and quality level, from the time per frame at the 720p working size shown at 1440p
+ * (npm run test:gpu on a mid-range card: Spatial Detail 0.9–1.1 ms, Anime4K 1.5, 2.1 and 3.9 ms, FSRCNNX
+ * 2.6–2.7 ms at every level, since only its scaling filter changes): up to 1.2 ms low, up to 2.5 ms medium.
+ */
+const GPU_LOAD: Record<Algorithm, Record<Quality, Level>> = {
+  spatial: { fast: 1, balanced: 1, quality: 1 },
+  anime4k: { fast: 2, balanced: 2, quality: 3 },
+  fsrcnnx: { fast: 3, balanced: 3, quality: 3 },
+};
+/** What each engine is good at: natural detail (faces, hair, texture) and clean line art (animation). */
+const ENGINE_STRENGTHS: Record<Algorithm, { detail: Level; lines: Level }> = {
+  spatial: { detail: 1, lines: 1 },
+  anime4k: { detail: 2, lines: 3 },
+  fsrcnnx: { detail: 3, lines: 2 },
+};
+/** Cleanup strength of a picture (denoise, deband and deblock together), for preset cards. */
+const cleanupLevel = (p: { denoise: number; deband: number; deblock: number }): Level => {
+  const sum = p.denoise + p.deband + p.deblock;
+  return sum <= 0.55 ? 1 : sum <= 0.95 ? 2 : 3;
+};
+const engineRatings = (algorithm: Algorithm, quality: Quality): Rating[] => [
+  { label: t("meter_detail"), level: ENGINE_STRENGTHS[algorithm].detail },
+  { label: t("meter_lines"), level: ENGINE_STRENGTHS[algorithm].lines },
+  { label: t("fg_meter_gpu"), level: GPU_LOAD[algorithm][quality] },
+];
+const multiplierOptions = () => MULTIPLIERS.map((value) => ({ value, label: value === 1 ? t("frame_gen_off") : `${value}×` }));
+const FG_MODES = LEVELS_ORDER;
+/**
+ * How the three interpolation modes compare, on a 1–3 scale: how precisely motion is followed, how well
+ * subtitles, interface and edges are protected, and how much GPU time it takes (measured: about 0.8, 1.2 and
+ * 1.4 ms per video frame at 2× and 720p on a mid-range card).
+ */
+const FG_METERS: readonly { key: Key; levels: Record<(typeof FG_MODES)[number], Level> }[] = [
+  { key: "fg_meter_motion", levels: { fast: 1, balanced: 2, quality: 3 } },
+  { key: "fg_meter_edges", levels: { fast: 2, balanced: 2, quality: 3 } },
+  { key: "fg_meter_gpu", levels: { fast: 1, balanced: 2, quality: 3 } },
+];
+/** Whether this browser offers WebGPU (frame generation needs it); undefined while it is checked. */
+function useWebGpu() {
+  const [ready, setReady] = useState<boolean>();
+  useEffect(() => {
+    let live = true;
+    void deviceFacts().then((f) => live && setReady(f.webgpu && !f.fallback));
+    return () => {
+      live = false;
+    };
+  }, []);
+  return ready;
+}
+const FG_DEFAULTS = { frameGen: 1, frameGenQuality: "balanced", fpsCounter: false } as const;
+function FrameGeneration({ settings, set }: { settings: SettingsModel; set: (patch: Partial<SettingsModel>) => void }) {
+  const ready = useWebGpu();
+  const on = settings.frameGen > 1;
+  const shown = 24 * settings.frameGen;
+  const unchanged = (Object.keys(FG_DEFAULTS) as (keyof typeof FG_DEFAULTS)[]).every((k) => settings[k] === FG_DEFAULTS[k]);
+  return (
+    <section className="group card-group" aria-labelledby="fg-title">
+      <header>
+        <div className="group-heading">
+          <h2 id="fg-title">{t("enh_frame_gen")}</h2>
+          {ready !== undefined && <ReadyBadge ok={ready}>{t(ready ? "enh_fg_ready" : "enh_fg_unready")}</ReadyBadge>}
+          <button
+            className="link subtle fg-reset"
+            style={{ fontSize: 13 }}
+            disabled={unchanged}
+            onClick={() => set({ ...FG_DEFAULTS })}
+          >
+            {t("enh_fg_reset")}
+          </button>
+        </div>
+        <p>{t("enh_frame_gen_note")}</p>
+        <p className="group-links">
+          <SiteLink href={SITE.frameGen}>{t("link_fg_guide")}</SiteLink>
+        </p>
+      </header>
+      <div className="rows">
+        <Row title={t("enh_frame_gen_multiplier")} note={t("enh_frame_gen_multiplier_note")}>
+          <Segmented
+            label={t("enh_frame_gen_multiplier")}
+            value={settings.frameGen}
+            options={multiplierOptions()}
+            onChange={(frameGen) => set({ frameGen })}
+          />
+        </Row>
+        <div className="row wide">
+          <div className="text">
+            <strong id="fg-mode-title">{t("enh_frame_gen_quality")}</strong>
+            <small>{t(on ? "enh_fg_modes_note" : "enh_fg_modes_off")}</small>
+          </div>
+          <ChoiceCards
+            labelledBy="fg-mode-title"
+            value={settings.frameGenQuality}
+            disabled={!on}
+            options={FG_MODES.map((mode) => ({
+              value: mode,
+              title: qualityName(mode),
+              tag: t(`frame_gen_hint_${mode}`),
+              description: t(`fg_mode_${mode}_desc` as Key),
+              ratings: FG_METERS.map((m) => ({ label: t(m.key), level: m.levels[mode] })),
+            }))}
+            onChange={(frameGenQuality) => set({ frameGenQuality })}
+          />
+        </div>
+        <div className="row fps-row">
+          <Switch
+            label={t("enh_fps_counter")}
+            description={t("enh_fps_counter_desc")}
+            checked={settings.fpsCounter}
+            onChange={(fpsCounter) => set({ fpsCounter })}
+          />
+          {/* What the pill looks like on the video, with the multiplier chosen above (24 fps film as the example). */}
+          <figure className={`fps-preview${settings.fpsCounter ? "" : " dim"}`} aria-label={t("enh_fps_preview")}>
+            <span className={`fps-pill${on ? " fg" : ""}`}>
+              {on ? (
+                <>
+                  24 → <b>{shown}</b> fps
+                </>
+              ) : (
+                <>
+                  <b>24</b> fps
+                </>
+              )}
+            </span>
+            <figcaption>{t("enh_fps_preview")}</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** What a setting changes on screen, then when to use it. */
+function Explain({ what, when }: { what: string; when: string }) {
+  return (
+    <>
+      <p>{what}</p>
+      <p className="when">
+        <IconBulb size={14} stroke={1.8} aria-hidden="true" />
+        <span>{when}</span>
+      </p>
+    </>
+  );
+}
+/**
+ * Upscaling: the engine and its quality level as comparison cards (what each is for, what it changes on
+ * screen, and the same ratings on every card), with a live pill for what this browser can run.
+ */
+function Upscaling({
+  settings,
+  set,
+  levels,
+  note,
+  toggleNote,
+}: {
+  settings: SettingsModel;
+  set: (patch: Partial<SettingsModel>) => void;
+  levels: EngineLevels;
+  note: string;
+  toggleNote: string;
+}) {
+  const ready = useWebGpu();
+  return (
+    <section className="group card-group" aria-labelledby="upscaling-title">
+      <header>
+        <div className="group-heading">
+          <h2 id="upscaling-title">{t("enh_engine")}</h2>
+          {ready !== undefined && <ReadyBadge ok={ready}>{t(ready ? "enh_hw_webgpu" : "enh_hw_webgl")}</ReadyBadge>}
+        </div>
+        <p>{note}</p>
+        <p className="group-links">
+          <SiteLink href={SITE.engines}>{t("link_engines")}</SiteLink>
+        </p>
+      </header>
+      <div className="rows">
+        <div className="row">
+          <Switch
+            label={t("enh_enhance_video")}
+            description={toggleNote}
+            checked={settings.enabled}
+            onChange={(enabled) => set({ enabled })}
+          />
+        </div>
+        <div className="row wide">
+          <div className="text">
+            <strong id="engine-title">{t("enh_algorithm")}</strong>
+            <small>{t("enh_engines_note")}</small>
+          </div>
+          <ChoiceCards
+            labelledBy="engine-title"
+            value={settings.algorithm}
+            options={ENGINES.map((algorithm) => ({
+              value: algorithm,
+              title: engineName(algorithm),
+              tag: t(`hint_${algorithm}`),
+              description: t(`engine_${algorithm}_desc` as Key),
+              ratings: engineRatings(algorithm, settings.quality),
+              // Anime4K and FSRCNNX run on WebGPU only; without it Spatial Detail runs on WebGL.
+              badge:
+                algorithm !== "spatial" && ready === false ? (
+                  <ReadyBadge ok={false} small>
+                    {t("popup_fg_webgl")}
+                  </ReadyBadge>
+                ) : undefined,
+            }))}
+            onChange={(algorithm) => set(expandPicture(settings, { algorithm }, levels))}
+          />
+        </div>
+        <div className="row wide">
+          <div className="text">
+            <strong id="quality-title">{t("enh_quality")}</strong>
+            <small>{t("enh_quality_help")}</small>
+          </div>
+          <ChoiceCards
+            labelledBy="quality-title"
+            value={settings.quality}
+            options={LEVELS_ORDER.map((quality, i) => ({
+              value: quality,
+              title: qualityName(quality),
+              tag: t(`hint_${quality}`),
+              description: t(`quality_${quality}_desc` as Key),
+              ratings: [
+                { label: t("meter_sharpness"), level: (i + 1) as Level },
+                { label: t("meter_cleanup"), level: (i + 1) as Level },
+                // The GPU rating follows the engine in use (Spatial Detail stays light at every level).
+                { label: t("fg_meter_gpu"), level: GPU_LOAD[settings.algorithm][quality] },
+              ],
+            }))}
+            onChange={(quality) => set(expandPicture(settings, { quality }))}
+          />
+        </div>
+      </div>
+    </section>
+  );
+}
 
 export function Settings() {
   const locale = useLocale();
@@ -95,6 +335,8 @@ export function Settings() {
   });
   const [editing, setEditing] = useState<Target>(params.get("profile") ?? undefined);
   const { config } = store;
+  const main = useRef<HTMLElement>(null);
+  const fits = useFits(main, section, Boolean(config));
   useEffect(() => {
     document.title = `${t(SECTIONS.find((s) => s.id === section)!.title)} · WebScaly`;
   }, [section, locale]);
@@ -152,10 +394,17 @@ export function Settings() {
         </nav>
         <div className="foot">
           <span>{t("settings_foot_privacy")}</span>
-          <span>WebScaly {VERSION}</span>
+          <span>
+            <a href={WEBSITE} target="_blank" rel="noopener noreferrer">
+              WebScaly
+              <span className="visually-hidden"> {t("link_new_tab")}</span>
+            </a>{" "}
+            {VERSION}
+          </span>
         </div>
       </aside>
-      <main className="settings-main" id="settings-content" tabIndex={-1}>
+      <main ref={main} className="settings-main" id="settings-content" tabIndex={-1} data-section={section} data-fits={fits ? "" : undefined}>
+        {EDITING.has(section) && <SaveState store={store} />}
         <header className="page-head">
           <div>
             <h1>{t(meta.title)}</h1>
@@ -184,7 +433,7 @@ export function Settings() {
           <p className="notice">{t("settings_preview_notice")}</p>
         )}
         <Feedback error={store.error} notice={store.notice} />
-        <div className="page" key={section}>
+        <div className={`page page-${section.toLowerCase()}`} key={section}>
           {section === "Enhancement" && (
             <Enhancement store={store} target={editing} />
           )}
@@ -202,13 +451,60 @@ export function Settings() {
           {section === "Diagnostics" && <DiagnosticsPage store={store} />}
           {section === "About" && <About />}
         </div>
-        <footer className="settings-footer">
-          <span aria-live="polite">
-            {store.busy ? t("settings_saving") : store.error ? t("settings_not_saved") : t("settings_saved")}
-          </span>
-        </footer>
       </main>
     </div>
+  );
+}
+/**
+ * Whether the page's content ends inside the window: Settings then drops its bottom padding, so a page that
+ * fits never scrolls by the padding alone.
+ */
+function useFits(main: RefObject<HTMLElement | null>, section: string, ready: boolean) {
+  const [fits, setFits] = useState(false);
+  useLayoutEffect(() => {
+    const el = main.current,
+      page = el?.querySelector<HTMLElement>(".page");
+    if (!el || !page) return;
+    // Layout positions rather than boxes: the page's entrance animation moves it for a moment.
+    const measure = () => setFits(el.getBoundingClientRect().top + scrollY + page.offsetTop + page.offsetHeight <= innerHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    observer.observe(page);
+    // The window's height can change without changing either box (a page taller than the window).
+    addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      removeEventListener("resize", measure);
+    };
+  }, [main, section, ready]);
+  return fits;
+}
+/**
+ * Whether the last change was saved, in the space above the page header (it takes no room of its own):
+ * "Saving…" while edits are written, "All changes saved" for a few seconds after, and a lasting note when a
+ * change failed (the message itself is shown under the header).
+ */
+function SaveState({ store }: { store: Store }) {
+  const [saved, setSaved] = useState(false);
+  const wrote = useRef(false);
+  useEffect(() => {
+    if (store.busy) {
+      wrote.current = true;
+      setSaved(false);
+      return;
+    }
+    if (!wrote.current) return;
+    wrote.current = false;
+    setSaved(true);
+    const timer = setTimeout(() => setSaved(false), 4000);
+    return () => clearTimeout(timer);
+  }, [store.busy]);
+  const text = store.busy ? t("settings_saving") : store.error ? t("settings_not_saved") : saved ? t("settings_saved") : "";
+  return (
+    <p className={`save-state${store.error && !store.busy ? " failed" : ""}`} role="status">
+      {text}
+    </p>
   );
 }
 function Brand() {
@@ -224,14 +520,16 @@ function Group({
   note,
   children,
   aside,
+  className = "",
 }: {
   title: ReactNode;
   note?: ReactNode;
   children: ReactNode;
   aside?: ReactNode;
+  className?: string;
 }) {
   return (
-    <section className="group">
+    <section className={`group ${className}`.trim()}>
       <header>
         <div className="group-heading">
           <h2>{title}</h2>
@@ -268,49 +566,55 @@ function Row({
 }
 
 /* ---------- Enhancement ---------- */
+/** The detail sliders: setting, label, what it does and when to use it. */
+const DETAIL = [
+  ["strength", "picture_sharpening", "picture_sharpening_help", "picture_sharpening_when"],
+  ["denoise", "picture_denoise", "picture_denoise_help", "picture_denoise_when"],
+  ["deband", "picture_deband", "picture_deband_note", "picture_deband_when"],
+  ["deblock", "picture_deblock", "picture_deblock_help", "picture_deblock_when"],
+] as const satisfies readonly (readonly [keyof SettingsModel, Key, Key, Key])[];
+/** Whether the settings already have every value a preset's picture sets. */
+const hasPicture = (settings: SettingsModel, picture: Partial<SettingsModel>) =>
+  PICTURE_KEYS.every((k) => picture[k] === undefined || picture[k] === settings[k]);
 function Enhancement({ store, target }: { store: Store; target: Target }) {
   const config = store.config!;
   const settings = settingsFor(config, target);
   const set = (patch: Partial<SettingsModel>, delay = 0) => store.patch(target, patch, delay);
   const scope = target ? siteLabel(target, config.sites) : "";
+  // The large live preview comes first (in reading and tab order), with one-click presets under it. On wide
+  // windows it stays in view beside a column of settings, so every change is seen while it is made.
+  const controls = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const column = controls.current;
+    const main = column?.closest("main");
+    if (!column || !main) return;
+    // When only the settings column scrolls (wide windows), the wheel over the preview or the title scrolls it.
+    const forward = (e: WheelEvent) => {
+      if (e.ctrlKey || column.contains(e.target as Node) || getComputedStyle(column).overflowY !== "auto") return;
+      const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? column.clientHeight : 1;
+      column.scrollBy({ top: e.deltaY * unit });
+    };
+    main.addEventListener("wheel", forward, { passive: true });
+    return () => main.removeEventListener("wheel", forward);
+  }, []);
   return (
-    <>
-      <Preview settings={settings} />
-      <Group
-        title={t("enh_engine")}
+    <div className="enh">
+      <div className="enh-stage">
+        <Preview settings={settings} />
+        <PresetPicks
+          settings={settings}
+          apply={(picture) => set(expandPicture(settings, picture, config.preferences.levels))}
+        />
+      </div>
+      <div className="enh-controls" ref={controls}>
+      <Upscaling
+        settings={settings}
+        set={(patch) => set(patch)}
+        levels={config.preferences.levels}
         note={target ? t("enh_settings_for", { site: scope }) : t("enh_defaults_note")}
-      >
-        <div className="rows">
-          <div className="row">
-            <Switch
-              label={t("enh_enhance_video")}
-              description={target ? t("enh_toggle_for", { site: scope }) : t("enh_new_sites_on")}
-              checked={settings.enabled}
-              onChange={(enabled) => set({ enabled })}
-            />
-          </div>
-          <Row wide title={t("enh_algorithm")}>
-            <Segmented
-              label={t("enh_algorithm")}
-              tall
-              value={settings.algorithm}
-              options={engineOptions()}
-              help={t("help_engines")}
-              onChange={(algorithm) => set(expandPicture(settings, { algorithm }, config.preferences.levels))}
-            />
-          </Row>
-          <Row wide title={t("enh_quality")}>
-            <Segmented
-              label={t("enh_quality")}
-              tall
-              value={settings.quality}
-              options={qualityOptions()}
-              help={t("enh_quality_help")}
-              onChange={(quality) => set(expandPicture(settings, { quality }))}
-            />
-          </Row>
-        </div>
-      </Group>
+        toggleNote={target ? t("enh_toggle_for", { site: scope }) : t("enh_new_sites_on")}
+      />
+      <FrameGeneration settings={settings} set={(patch) => set(patch)} />
       <Group
         title={t("enh_detail")}
         note={t("enh_detail_note")}
@@ -328,38 +632,16 @@ function Enhancement({ store, target }: { store: Store; target: Target }) {
         }
       >
         <div className="rows">
-          <Row wide>
-            <Slider
-              label={t("picture_sharpening")}
-              value={settings.strength}
-              help={t("picture_sharpening_help")}
-              onChange={(strength) => set({ strength }, 150)}
-            />
-          </Row>
-          <Row wide>
-            <Slider
-              label={t("picture_denoise")}
-              value={settings.denoise}
-              help={t("picture_denoise_help")}
-              onChange={(denoise) => set({ denoise }, 150)}
-            />
-          </Row>
-          <Row wide>
-            <Slider
-              label={t("picture_deband")}
-              value={settings.deband}
-              help={t("picture_deband_note")}
-              onChange={(deband) => set({ deband }, 150)}
-            />
-          </Row>
-          <Row wide>
-            <Slider
-              label={t("picture_deblock")}
-              value={settings.deblock}
-              help={t("picture_deblock_help")}
-              onChange={(deblock) => set({ deblock }, 150)}
-            />
-          </Row>
+          {DETAIL.map(([key, label, what, when]) => (
+            <Row wide key={key}>
+              <Slider
+                label={t(label)}
+                value={settings[key]}
+                description={<Explain what={t(what)} when={t(when)} />}
+                onChange={(value) => set({ [key]: value }, 150)}
+              />
+            </Row>
+          ))}
         </div>
       </Group>
       <Group
@@ -397,6 +679,7 @@ function Enhancement({ store, target }: { store: Store; target: Target }) {
           ))}
         </div>
       </Group>
+      <div className="group-pair">
       <Group title={t("enh_output")}>
         <div className="rows">
           <Row title={t("enh_scale")} note={t("enh_scale_note")}>
@@ -481,7 +764,42 @@ function Enhancement({ store, target }: { store: Store; target: Target }) {
           </div>
         </div>
       </Group>
-    </>
+      </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The built-in presets as one-click choices under the preview, which shows the result at once. The preset in
+ * use is marked; Presets has what each one is for.
+ */
+function PresetPicks({
+  settings,
+  apply,
+}: {
+  settings: SettingsModel;
+  apply: (picture: Partial<SettingsModel>) => void;
+}) {
+  return (
+    <div className="preset-picks" role="group" aria-labelledby="preset-picks-title">
+      <span className="label" id="preset-picks-title">
+        {t("enh_try_preset")}
+      </span>
+      <div className="chips">
+        {BUILTIN_PRESETS.map((p) => (
+          <button
+            key={p.id}
+            className="chip"
+            aria-pressed={hasPicture(settings, p.picture)}
+            data-help={t(`preset_${p.id}_for` as Key)}
+            onClick={() => apply(p.picture)}
+          >
+            {t(`preset_${p.id}_name` as Key)}
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -542,7 +860,9 @@ function Preview({ settings }: { settings: SettingsModel }) {
         renderer.current = r;
         await r.start();
       })
-      .catch(() => live && setState("failed"));
+      .catch(() => {
+        if (live) setState("failed");
+      });
     // Nothing is drawn or enhanced while the preview is scrolled away or the tab is in the background.
     let onScreen = true;
     const sync = () => {
@@ -572,10 +892,12 @@ function Preview({ settings }: { settings: SettingsModel }) {
   }, [picture]);
   return (
     <section className="screen" aria-label={t("preview_region")}>
-      <div className="frame" ref={frame}>
-        {state === "failed" && (
-          <p className="placeholder">{t("preview_failed")}</p>
-        )}
+      <div className="frame-fit">
+        <div className="frame" ref={frame}>
+          {state === "failed" && (
+            <p className="placeholder">{t("preview_failed")}</p>
+          )}
+        </div>
       </div>
       <p className="caption">
         {backend ? t("preview_caption_backend", { backend }) : t("preview_caption")}
@@ -725,7 +1047,7 @@ function Websites({ store, edit }: { store: Store; edit: (origin: string) => voi
               const host = siteLabel(site.origin, config.sites);
               const ok = granted(site);
               return (
-                <div className="row site-row" key={site.origin}>
+                <div className="row inline site-row" key={site.origin}>
                   <div className="text">
                     <span className="host">{host}</span>
                     <small>
@@ -823,8 +1145,7 @@ function Presets({ store, target }: { store: Store; target: Target }) {
   const [name, setName] = useState("");
   const confirm = useConfirm();
   const scope = target ? siteLabel(target, config.sites) : "";
-  const same = (picture: Partial<SettingsModel>) =>
-    PICTURE_KEYS.every((k) => picture[k] === undefined || picture[k] === settings[k]);
+  const same = (picture: Partial<SettingsModel>) => hasPicture(settings, picture);
   const save = (presets: Configuration["presets"]) =>
     store.run(() => request("presets", { presets }));
   return (
@@ -833,27 +1154,42 @@ function Presets({ store, target }: { store: Store; target: Target }) {
         title={t("presets_builtin")}
         note={target ? t("presets_builtin_note_site", { site: scope }) : t("presets_builtin_note_default")}
       >
-        <div className="rows">
-          {BUILTIN_PRESETS.map((p) => (
-            <div className="row" key={p.id}>
-              <div className="text">
-                <strong>{t(`preset_${p.id}_name` as Key)}</strong>
-                <small>
-                  {t(`preset_${p.id}_desc` as Key)} {engineName(p.picture.algorithm)} ·{" "}
-                  {qualityName(p.picture.quality)}
-                </small>
-              </div>
-              <div className="controls">
+        {/* One row per preset: what it is for and what it changes on screen, the engine and level it sets,
+            the same three ratings as the engine cards, and Apply. */}
+        <div className="rows preset-list">
+          {BUILTIN_PRESETS.map((p) => {
+            const inUse = same(p.picture),
+              ratings: Rating[] = [
+                { label: t("meter_detail"), level: ENGINE_STRENGTHS[p.picture.algorithm].detail },
+                { label: t("meter_cleanup"), level: cleanupLevel(p.picture) },
+                { label: t("fg_meter_gpu"), level: GPU_LOAD[p.picture.algorithm][p.picture.quality] },
+              ];
+            return (
+              <article className={`preset-item${inUse ? " current" : ""}`} key={p.id} aria-labelledby={`preset-${p.id}`}>
+                <span className="mode-name">
+                  <span className="mode-title">
+                    <strong id={`preset-${p.id}`}>{t(`preset_${p.id}_name` as Key)}</strong>
+                    <span className="preset-meta">
+                      {engineName(p.picture.algorithm)} · {qualityName(p.picture.quality)}
+                    </span>
+                  </span>
+                  <small>{t(`preset_${p.id}_for` as Key)}</small>
+                  <span className="mode-desc">
+                    {t(`preset_${p.id}_desc` as Key)}
+                    <span className="visually-hidden">{ratingText(ratings)}</span>
+                  </span>
+                </span>
+                <Meters ratings={ratings} />
                 <button
-                  className={`btn small ${same(p.picture) ? "" : "primary"}`}
-                  disabled={same(p.picture)}
+                  className={`btn small ${inUse ? "" : "primary"}`}
+                  disabled={inUse}
                   onClick={() => store.patch(target, expandPicture(settings, p.picture, config.preferences.levels))}
                 >
-                  {same(p.picture) ? t("presets_in_use") : t("common_apply")}
+                  {inUse ? t("presets_in_use") : t("common_apply")}
                 </button>
-              </div>
-            </div>
-          ))}
+              </article>
+            );
+          })}
         </div>
       </Group>
       <Group title={t("presets_yours")} note={t("presets_yours_note")}>
@@ -944,8 +1280,11 @@ function Behavior({ store }: { store: Store }) {
   useEffect(() => {
     void shortcuts().then(setKeys);
   }, []);
+  // Two balanced columns (settings that apply everywhere | keyboard shortcuts), then compatibility.
   return (
     <>
+      <div className="page-columns">
+      <div className="page-stack">
       <Group title={t("behavior_language")} note={t("behavior_language_note")}>
         <div className="rows">
           <Row wide>
@@ -984,6 +1323,7 @@ function Behavior({ store }: { store: Store }) {
           </div>
         </div>
       </Group>
+      </div>
       <Group
         title={t("behavior_shortcuts")}
         note={t("behavior_shortcuts_note")}
@@ -995,7 +1335,7 @@ function Behavior({ store }: { store: Store }) {
       >
         <div className="rows">
           {Object.entries(COMMAND_LABELS).map(([name, label]) => (
-            <div className="row" key={name}>
+            <div className="row inline" key={name}>
               <div className="text">
                 <strong>{t(label)}</strong>
               </div>
@@ -1006,13 +1346,14 @@ function Behavior({ store }: { store: Store }) {
           ))}
         </div>
       </Group>
+      </div>
       <Group
         title={t("behavior_compat")}
         note={t("behavior_compat_note")}
       >
         <div className="rows">
           <Row wide>
-            <p className="muted" style={{ lineHeight: 1.6 }}>
+            <p className="muted measure" style={{ lineHeight: 1.6 }}>
               {t("behavior_compat_text")}
             </p>
           </Row>
@@ -1102,11 +1443,35 @@ function DiagnosticsPage({ store }: { store: Store }) {
           </Disclosure>
         )}
       </Group>
+      <div className="page-columns">
       <Group title={t("diag_how")}>
-        <p className="muted" style={{ lineHeight: 1.6, maxWidth: "72ch" }}>
+        <p className="muted measure" style={{ lineHeight: 1.6 }}>
           {t("diag_how_text")}
         </p>
       </Group>
+      <Group title={t("diag_help_title")} note={t("diag_help_note")}>
+        <div className="rows site-links">
+          <a className="contact-link" href={SITE.help} target="_blank" rel="noopener noreferrer">
+            <IconLifebuoy size={20} stroke={1.7} aria-hidden="true" />
+            <span>
+              <small>webscaly.com</small>
+              {t("link_help")}
+            </span>
+            <IconExternalLink className="external-mark" size={16} stroke={1.7} aria-hidden="true" />
+            <span className="visually-hidden"> {t("link_new_tab")}</span>
+          </a>
+          <a className="contact-link" href={SITE.compatibility} target="_blank" rel="noopener noreferrer">
+            <IconListDetails size={20} stroke={1.7} aria-hidden="true" />
+            <span>
+              <small>webscaly.com</small>
+              {t("link_compat")}
+            </span>
+            <IconExternalLink className="external-mark" size={16} stroke={1.7} aria-hidden="true" />
+            <span className="visually-hidden"> {t("link_new_tab")}</span>
+          </a>
+        </div>
+      </Group>
+      </div>
     </>
   );
 }
@@ -1132,6 +1497,7 @@ function RendererFacts({ d }: { d: Diagnostics }) {
       <Fact label={t("diag_skipped")} value={t("diag_skipped_of", { count: formatNumber(d.dropped), total: formatNumber(d.decoded + d.dropped) })} />
       <Fact label={t("diag_content")} value={d.hint === "animation" ? t("diag_animation") : d.hint === "live" ? t("diag_camera") : "—"} />
       {d.adaptive && <Fact label={t("diag_load")} value={adaptiveText(d)} />}
+      {d.frameGen && <Fact label={t("diag_frame_gen")} value={frameGenText(d.frameGen)} />}
       {d.state !== "active" && <Fact label={t("diag_message")} value={statusText(d)} />}
     </dl>
   );

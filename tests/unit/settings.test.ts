@@ -335,3 +335,66 @@ describe("lower quality after a slowdown", () => {
     expect(lower).not.toHaveProperty("engines");
   });
 });
+describe("frame generation settings", () => {
+  it("is off by default, with Balanced interpolation and no fps counter", () => {
+    expect(DEFAULTS).toMatchObject({ frameGen: 1, frameGenQuality: "balanced", fpsCounter: false });
+  });
+  it("loads files from earlier versions with frame generation off", () => {
+    const old = { ...DEFAULTS } as Partial<Settings>;
+    delete old.frameGen;
+    delete old.frameGenQuality;
+    delete old.fpsCounter;
+    expect(normalizeSettings(old)).toMatchObject({ frameGen: 1, frameGenQuality: "balanced", fpsCounter: false });
+  });
+  it.each([2, 3, 4] as const)("keeps a %i× multiplier", (frameGen) =>
+    expect(normalizeSettings({ ...DEFAULTS, frameGen }).frameGen).toBe(frameGen));
+  it.each([0, 5, 8, 1.5, "2", -2, null, NaN])("rejects multiplier %s", (frameGen) =>
+    expect(normalizeSettings({ ...DEFAULTS, frameGen }).frameGen).toBe(1));
+  it("validates the interpolation quality and the counter", () => {
+    expect(normalizeSettings({ ...DEFAULTS, frameGenQuality: "quality", fpsCounter: true })).toMatchObject({ frameGenQuality: "quality", fpsCounter: true });
+    expect(normalizeSettings({ ...DEFAULTS, frameGenQuality: "ultra", fpsCounter: "yes" })).toMatchObject({ frameGenQuality: "balanced", fpsCounter: false });
+  });
+  it("is not a picture setting: presets leave it alone", () => {
+    const s = { ...DEFAULTS, frameGen: 3 as const, frameGenQuality: "quality" as const };
+    expect(pictureOf(s)).not.toHaveProperty("frameGen");
+    expect(pictureOf(s)).not.toHaveProperty("frameGenQuality");
+    expect({ ...s, ...BUILTIN_PRESETS[0].picture }).toMatchObject({ frameGen: 3, frameGenQuality: "quality" });
+  });
+  it("stays as chosen when a preset is applied or an engine's defaults are restored", () => {
+    const s = { ...DEFAULTS, frameGen: 4 as const, frameGenQuality: "fast" as const, fpsCounter: true };
+    for (const preset of BUILTIN_PRESETS)
+      expect({ ...s, ...expandPicture(s, preset.picture) }).toMatchObject({ frameGen: 4, frameGenQuality: "fast", fpsCounter: true });
+    for (const algorithm of ["spatial", "anime4k", "fsrcnnx"] as const) {
+      expect(engineDefaults(algorithm)).not.toHaveProperty("frameGen");
+      expect({ ...s, ...engineDefaults(algorithm) }).toMatchObject({ frameGen: 4, frameGenQuality: "fast", fpsCounter: true });
+    }
+  });
+  it("survives a configuration round trip", () => {
+    const config = normalizeConfiguration({ ...EMPTY, defaults: { ...DEFAULTS, frameGen: 4, frameGenQuality: "fast", fpsCounter: true } });
+    expect(config.defaults).toMatchObject({ frameGen: 4, frameGenQuality: "fast", fpsCounter: true });
+  });
+  it("Lower quality lightens interpolation first, then the multiplier down to 2×, then the picture", () => {
+    const s = { ...DEFAULTS, frameGen: 4 as const, frameGenQuality: "quality" as const };
+    expect(lowerQuality(s)).toEqual({ frameGenQuality: "balanced" });
+    expect(lowerQuality({ ...s, frameGenQuality: "balanced" })).toEqual({ frameGenQuality: "fast" });
+    expect(lowerQuality({ ...s, frameGenQuality: "fast" })).toEqual({ frameGen: 3 });
+    expect(lowerQuality({ ...s, frameGen: 3, frameGenQuality: "fast" })).toEqual({ frameGen: 2 });
+    // Never turned off: at 2× Fast the engine's own level is next.
+    expect(lowerQuality({ ...s, frameGen: 2, frameGenQuality: "fast" })).toMatchObject({ quality: "balanced" });
+  });
+  it("Lower quality takes a generated frame away first with a neural engine (each one runs the network again)", () => {
+    const s = { ...DEFAULTS, ...expandPicture(DEFAULTS, { algorithm: "anime4k" }), frameGen: 4 as const, frameGenQuality: "quality" as const };
+    expect(lowerQuality(s)).toEqual({ frameGen: 3 });
+    expect(lowerQuality({ ...s, frameGen: 3 })).toEqual({ frameGen: 2 });
+    // At 2× the interpolation mode is next, then the engine's own level.
+    expect(lowerQuality({ ...s, frameGen: 2 })).toEqual({ frameGenQuality: "balanced" });
+    expect(lowerQuality({ ...s, frameGen: 2, frameGenQuality: "fast" })).toMatchObject({ quality: "balanced" });
+    expect(lowerQuality({ ...s, algorithm: "fsrcnnx" })).toEqual({ frameGen: 3 });
+  });
+  it("Lower quality leaves frame generation alone while it is bypassed", () => {
+    const s = { ...DEFAULTS, frameGen: 4 as const, frameGenQuality: "quality" as const };
+    expect(lowerQuality(s, false)).toMatchObject({ quality: "balanced" });
+    expect(lowerQuality({ ...s, quality: "fast", maxHeight: 360 }, false)).toBeNull();
+    expect(lowerQuality({ ...s, quality: "fast", maxHeight: 360 })).toEqual({ frameGenQuality: "balanced" });
+  });
+});

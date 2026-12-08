@@ -155,9 +155,32 @@ export function attachHelp(root: HTMLElement | Document) {
       hide();
     }
   };
+  // Scrolling or resizing hides hover help. Keyboard help follows its control while the control is on screen:
+  // focusing a control below the fold scrolls it into view, which would otherwise hide the help as soon as it
+  // appears. Scrolling the control away (a wheel moves no focus) still hides it, also inside a scrolling
+  // column (Settings → Enhancement on wide windows), whose clipped area counts as off screen.
+  const onScreen = (element: HTMLElement) => {
+    const r = element.getBoundingClientRect();
+    let top = Math.max(r.top, 0),
+      bottom = Math.min(r.bottom, innerHeight),
+      left = Math.max(r.left, 0),
+      right = Math.min(r.right, innerWidth);
+    for (let p = element.parentElement; p && bottom > top && right > left; p = p.parentElement) {
+      const s = getComputedStyle(p);
+      if (s.overflowX === "visible" && s.overflowY === "visible") continue;
+      const c = p.getBoundingClientRect();
+      top = Math.max(top, c.top);
+      bottom = Math.min(bottom, c.bottom);
+      left = Math.max(left, c.left);
+      right = Math.min(right, c.right);
+    }
+    return bottom > top && right > left;
+  };
   const reposition = () => {
     cancel();
+    const keep = focused && focused === owner && !usingPointer ? focused : undefined;
     hide();
+    if (keep && onScreen(keep)) show(keep);
   };
   root.addEventListener("pointerover", over);
   root.addEventListener("pointermove", move);

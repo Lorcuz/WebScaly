@@ -13,6 +13,19 @@ const params = new URLSearchParams(location.hash.slice(1)),
   role = params.get("role"),
   parentOrigin = params.get("parent");
 const root = document.querySelector<HTMLElement>("#controls")!;
+/**
+ * Frame generation cycles Off → 2× → 3× → 4×. The button reads "FG 2×"; its name starts with that text and
+ * adds what it is, so speech input and screen readers agree with what is shown.
+ */
+let multiplier = 1;
+const labelFrameGen = () => {
+  const button = document.getElementById("framegen");
+  if (!button) return;
+  const value = multiplier > 1 ? `${multiplier}×` : t("toolbar_frame_gen_off");
+  button.querySelector(".value")!.textContent = value;
+  button.setAttribute("aria-label", `FG ${value} · ${t("toolbar_frame_gen")}`);
+  button.classList.toggle("on", multiplier > 1);
+};
 const icon = (path: string) =>
   `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`;
 const ICONS = {
@@ -44,6 +57,8 @@ if (
         <option value="spatial" data-t="engine_spatial_short"></option><option value="anime4k">Anime4K</option><option value="fsrcnnx">FSRCNNX</option></select>
       <select id="quality" data-t-aria-label="toolbar_quality" data-t-title="toolbar_quality_help">
         <option value="fast" data-t="quality_fast"></option><option value="balanced" data-t="quality_balanced"></option><option value="quality" data-t="quality_quality"></option></select>
+      <button id="framegen" class="text fg" data-t-title="toolbar_frame_gen_help"><span class="tag" aria-hidden="true">FG</span><b class="value"></b></button>
+      <button id="fps" class="text" aria-pressed="false" data-t-aria-label="toolbar_fps" data-t-title="toolbar_fps_help">FPS</button>
       <span class="sep" aria-hidden="true"></span>
       <button id="compare" class="icon" data-t-aria-label="toolbar_compare" data-t-title="toolbar_compare_help">${ICONS.compare}</button>
       <button id="original" class="icon" data-t-aria-label="toolbar_original" data-t-title="toolbar_original_help">${ICONS.original}</button>
@@ -51,7 +66,7 @@ if (
       <button id="loupe" class="icon loupe" aria-pressed="false" data-t-aria-label="toolbar_loupe" data-t-title="toolbar_loupe_help">${ICONS.loupe}<b class="zoom" aria-hidden="true"></b></button>
       <button id="snapshot" class="icon" data-t-aria-label="toolbar_snapshot" data-t-title="toolbar_snapshot_help">${ICONS.snapshot}</button>
       <button id="fullscreen" class="icon" data-t-aria-label="toolbar_fullscreen" data-t-title="toolbar_fullscreen_help">${ICONS.fullscreen}</button>`;
-    for (const action of ["toggle", "compare", "hud", "snapshot", "fullscreen", "loupe"])
+    for (const action of ["toggle", "compare", "hud", "snapshot", "fullscreen", "loupe", "framegen", "fps"])
       document
         .getElementById(action)!
         .addEventListener("click", () => send(action));
@@ -105,8 +120,8 @@ if (
     const r = root.getBoundingClientRect();
     send("size", { width: r.width, height: r.height });
   }).observe(root);
-  // A small player cannot hold the whole toolbar: drop the label, then the
-  // quality and engine menus (still available in the popup) until it fits.
+  // A small player cannot hold the whole toolbar: drop the label, then the quality
+  // menu and FPS button, the engine menu, and frame generation (all still in the popup).
   let lastAvailable = 0;
   const fitTo = (available: number) => {
     if (role === "compare") {
@@ -114,7 +129,7 @@ if (
       root.dataset.narrow = available < 300 ? "1" : "";
       return;
     }
-    for (const level of [0, 1, 2, 3]) {
+    for (const level of [0, 1, 2, 3, 4]) {
       root.dataset.compact = String(level);
       if (root.getBoundingClientRect().width <= available) break;
     }
@@ -144,8 +159,11 @@ if (
       ["toggle", "enabled"],
       ["compare", "comparison"],
       ["hud", "hud"],
+      ["fps", "fpsCounter"],
     ])
       document.getElementById(id)?.setAttribute("aria-pressed", String(s[key]));
+    multiplier = [1, 2, 3, 4].includes(s.frameGen) ? s.frameGen : 1;
+    labelFrameGen();
     root.dataset.state = typeof e.data.state === "string" ? e.data.state : "";
     root.dataset.reason = typeof e.data.reason === "string" ? e.data.reason : "";
     for (const [id, key] of [
@@ -171,10 +189,12 @@ if (
   // Labels follow the interface language; the controls announce themselves once they are labelled.
   const relabel = () => {
     localizeTree(root);
+    labelFrameGen();
     document.title = t("toolbar_title");
     if (lastAvailable) fitTo(lastAvailable);
   };
   localizeTree(root);
+  labelFrameGen();
   void startLanguage({ pages: false }).catch(() => {}).then(() => {
     relabel();
     subscribeLocale(relabel);

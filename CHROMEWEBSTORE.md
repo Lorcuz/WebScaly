@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — WebScaly
 
-Last updated: 2026-12-04. Published version: 0.6.0. 0.7.0 is prepared and not yet uploaded. Status: published on the Chrome Web Store.
+Last updated: 2026-12-08. 0.8.0 is prepared and not yet uploaded (0.7.0 was prepared on 2026-12-04, when 0.6.0 was the published version). Status: published on the Chrome Web Store.
 
 **Live listing:** [WebScaly on the Chrome Web Store](https://chromewebstore.google.com/detail/webscaly/hdcnniaagmhkocoeahemlpgjecgpchfa). This is the recommended installation method. Source and development releases are available on [GitHub](https://github.com/Lorcuz/WebScaly).
 
@@ -165,6 +165,7 @@ Use Chrome 121+ with a supported graphics context. No login is required. The sup
 
 | Version | Release prepared | Changes | Distribution |
 | --- | --- | --- | --- |
+| 0.8.0 | 2026-12-08 | Real-time frame generation (2×, 3×, 4×; Fast, Balanced, Quality; WebGPU), FPS counter, FG and FPS toolbar buttons, redesigned popup, Settings and Setup, Engine renamed Upscaler, full revocation of all-sites access when switching back to Ask for each website. No new permissions. See CHANGELOG.md. | Not uploaded |
 | 0.7.0 | 2026-12-04 | One-click presets (Anime, Live action, Compressed, Custom), Deblock, draggable comparison split with badges and keyboard control, 2×/4× loupe, engine suggestion banner and ON* badge, per-engine settings, a slowdown offer instead of automatic quality drops, remembered embedded players, Copy diagnostics, Polish and Turkish (15 languages). No new permissions. See CHANGELOG.md. | Not uploaded |
 | 0.6.0 | 2026-11-29 | Setup page after installation (website access: ask for each website, or allow all websites once through the existing optional host permissions), a much sharper default picture with per-engine quality levels, and the interface in 13 languages. No new permissions. See CHANGELOG.md. | Published on the Chrome Web Store · [GitHub release](https://github.com/Lorcuz/WebScaly/releases/tag/v0.6.0) |
 | 0.5.0 | 2026-11-16 | Quality and reliability: in-place resize and fullscreen, WebGL recovery, lower GPU and memory use, background-tab release, per-website invalidation, clearer popup states and the disclosure next to Allow. No new permissions. See CHANGELOG.md. | Submitted for review · [GitHub release](https://github.com/Lorcuz/WebScaly/releases/tag/v0.5.0) |

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   IconActivity,
   IconAdjustmentsHorizontal,
@@ -6,6 +6,7 @@ import {
   IconChevronDown,
   IconCpu,
   IconEye,
+  IconGauge,
   IconLayoutColumns,
   IconPlayerPause,
   IconPlayerPlay,
@@ -22,18 +23,20 @@ import {
   hostLabel,
   hostPattern,
   lowerQuality,
+  MULTIPLIERS,
   pictureOf,
   pairedPlayers,
   profileFor,
   siteOrigin,
   type Algorithm,
+  type FrameMultiplier,
   type Quality,
   type Settings,
 } from "../shared/settings";
 import { formatNumber, plural, t, type Key } from "../shared/i18n";
 import { engineName, qualityName, rich, useLocale } from "./i18n";
-import { adaptiveText, statusText } from "../shared/status-text";
-import type { Diagnostics, PlayerStatus } from "../shared/player-status";
+import { adaptiveText, frameGenText, statusText } from "../shared/status-text";
+import type { Diagnostics, FrameGenStatus, PlayerStatus } from "../shared/player-status";
 import { useStore } from "./state";
 import {
   Feedback,
@@ -55,6 +58,9 @@ const engineOptions = () =>
   (["spatial", "anime4k", "fsrcnnx"] as Algorithm[]).map((value) => ({ value, label: engineName(value, true) }));
 const qualityOptions = () =>
   (["fast", "balanced", "quality"] as Quality[]).map((value) => ({ value, label: qualityName(value) }));
+const multiplierOptions = () =>
+  MULTIPLIERS.map((value: FrameMultiplier) => ({ value, label: value === 1 ? t("frame_gen_off") : `${value}×` }));
+const QUALITY_LEVELS: Quality[] = ["fast", "balanced", "quality"];
 export type Light = "active" | "idle" | "blocked" | "protected" | "paused";
 const LIGHT_LABEL: Record<Light, Key> = {
   active: "popup_light_active",
@@ -154,7 +160,8 @@ export function Popup() {
     running?.adaptiveSteps?.length && running.picture
       ? { ...settings, quality: running.picture.quality, maxHeight: running.picture.maxHeight }
       : settings;
-  const lighter = lowerQuality(runs);
+  // While frames are interpolated, the interpolation is lightened first (Quality → Balanced → Fast → fewer frames).
+  const lighter = lowerQuality(runs, running?.frameGen?.state === "interpolating");
   const slowdown = editable && !!running?.slowdown && config.preferences.slowdownPrompt && !!lighter;
   // One banner at a time keeps the popup within Chrome's 600 px: a slowdown comes before an engine suggestion.
   // Hidden at once after "Switch", before the next status report clears it.
@@ -314,6 +321,38 @@ export function Popup() {
               url: chrome.runtime.getURL(`viewer.html?source=${tab.id}`),
             })
           }
+          actions={
+            // Momentary actions on the playing video, in the card that shows it (icon buttons with their names).
+            <div className="card-actions" role="group" aria-label={t("popup_actions_region")}>
+              <button
+                className="iconbtn"
+                aria-label={t("popup_hold_original")}
+                disabled={renderer?.state !== "active"}
+                data-help={t("popup_hold_original_help")}
+                onPointerDown={() => void tabAction(tab.id, "original", true)}
+                onPointerUp={() => void tabAction(tab.id, "original", false)}
+                onPointerLeave={(e) => {
+                  if (e.buttons) void tabAction(tab.id, "original", false);
+                }}
+                onKeyDown={(e) => {
+                  if ((e.key === " " || e.key === "Enter") && !e.repeat)
+                    void tabAction(tab.id, "original", true);
+                }}
+                onKeyUp={() => void tabAction(tab.id, "original", false)}
+              >
+                <IconEye size={16} stroke={1.8} aria-hidden="true" />
+              </button>
+              <button
+                className="iconbtn"
+                aria-label={t("popup_snapshot")}
+                disabled={renderer?.state !== "active"}
+                data-help={t("popup_snapshot_help")}
+                onClick={() => void command("snapshot")}
+              >
+                <IconCamera size={16} stroke={1.8} aria-hidden="true" />
+              </button>
+            </div>
+          }
         />
       )}
 
@@ -354,7 +393,10 @@ export function Popup() {
           </button>
         </div>
       )}
-      <section className="picture" aria-label={t("popup_picture_region")}>
+      {/* Two boxes: upscaling (which upscaler, at what quality) and frame generation (multiplier and, while it
+          is on, how frames are interpolated). Their labels share one column, so the controls line up. */}
+      <section className="picture" aria-label={t("popup_picture_region")} data-rows={settings.frameGen > 1 ? 4 : 3}>
+        <div className="pick-box" role="group" aria-label={t("enh_engine")}>
         <span className="label">{t("popup_engine")}</span>
         <Segmented
           label={t("popup_engine")}
@@ -373,6 +415,39 @@ export function Popup() {
           help={t("popup_quality_help")}
           onChange={(quality) => choose({ quality })}
         />
+        </div>
+        <div className="pick-box" role="group" aria-label={t("enh_frame_gen")}>
+        <span className="label" id="fg-label">
+          {t("popup_frame_gen_short")}
+        </span>
+        <Segmented
+          label={t("popup_frame_gen")}
+          value={settings.frameGen}
+          options={multiplierOptions()}
+          disabled={!editable}
+          help={t("popup_frame_gen_help")}
+          onChange={(frameGen) => set({ frameGen })}
+        />
+        {/* While a multiplier is on, how frames are interpolated: a row like Upscaler and Quality, with each
+            mode's one-line hint on hover or focus. Absent while Off, so other states keep their height. */}
+        {settings.frameGen > 1 && (
+          <>
+            <span className="label">{t("popup_frame_gen_quality")}</span>
+            <Segmented
+              label={t("popup_frame_gen_quality")}
+              value={settings.frameGenQuality}
+              options={QUALITY_LEVELS.map((q) => ({
+                value: q,
+                label: qualityName(q),
+                help: t(`frame_gen_hint_${q}`),
+              }))}
+              disabled={!editable}
+              help={t("popup_frame_gen_quality_help")}
+              onChange={(frameGenQuality) => set({ frameGenQuality })}
+            />
+          </>
+        )}
+        </div>
         {selected && current && selected.origin !== current.origin && (
           <span className="player-note">{t("popup_player_settings", { host: hostLabel(selected.origin) })}</span>
         )}
@@ -493,34 +568,16 @@ export function Popup() {
           <IconActivity size={16} stroke={1.8} aria-hidden="true" />
           {t("popup_hud")}
         </button>
-        </div>
-        <div className="actions-row" role="group" aria-label={t("popup_actions_region")}>
         <button
-          className="tool action"
-          disabled={renderer?.state !== "active"}
-          data-help={t("popup_hold_original_help")}
-          onPointerDown={() => void tabAction(tab.id, "original", true)}
-          onPointerUp={() => void tabAction(tab.id, "original", false)}
-          onPointerLeave={(e) => {
-            if (e.buttons) void tabAction(tab.id, "original", false);
-          }}
-          onKeyDown={(e) => {
-            if ((e.key === " " || e.key === "Enter") && !e.repeat)
-              void tabAction(tab.id, "original", true);
-          }}
-          onKeyUp={() => void tabAction(tab.id, "original", false)}
+          className="tool toggle"
+          aria-pressed={settings.fpsCounter}
+          aria-label={t("popup_fps_counter")}
+          disabled={!editable}
+          data-help={t("popup_fps_counter_help")}
+          onClick={() => set({ fpsCounter: !settings.fpsCounter })}
         >
-          <IconEye size={16} stroke={1.8} aria-hidden="true" />
-          {t("popup_hold_original")}
-        </button>
-        <button
-          className="tool action"
-          disabled={renderer?.state !== "active"}
-          data-help={t("popup_snapshot_help")}
-          onClick={() => void command("snapshot")}
-        >
-          <IconCamera size={16} stroke={1.8} aria-hidden="true" />
-          {t("popup_snapshot")}
+          <IconGauge size={16} stroke={1.8} aria-hidden="true" />
+          FPS
         </button>
         </div>
       </section>
@@ -536,6 +593,35 @@ export function Popup() {
         <span>{VERSION}</span>
       </footer>
     </main>
+  );
+}
+
+/**
+ * The live card's frame generation badge: "2× · Balanced" while frames are interpolated (with why a lower
+ * multiplier runs on hover or focus), otherwise the requested multiplier struck through and the reason in a few
+ * words, so it is clear why nothing is interpolated.
+ */
+function FrameGenBadge({ g }: { g: FrameGenStatus }) {
+  if (g.state === "interpolating")
+    return (
+      <span
+        className="fg-badge on"
+        tabIndex={g.reason === "capped" ? 0 : undefined}
+        data-help={g.reason === "capped" ? t("frame_gen_capped", { requested: g.requested }) : undefined}
+      >
+        <i aria-hidden="true" />
+        {g.multiplier}× · {qualityName(g.quality)}
+      </span>
+    );
+  const reason = g.state === "starting" || !g.reason || g.reason === "capped" ? "measuring" : g.reason;
+  const text =
+    reason === "display" && g.displayHz > 0
+      ? t("popup_fg_display", { hz: Math.round(g.displayHz) })
+      : t(`popup_fg_${reason}` as Key);
+  return (
+    <span className="fg-badge off" tabIndex={0} data-help={frameGenText(g)}>
+      <s>{g.requested}×</s> {text}
+    </span>
   );
 }
 
@@ -654,6 +740,7 @@ function Stage({
   never,
   reload,
   openViewer,
+  actions,
 }: {
   status: PlayerStatus | null | undefined;
   renderer?: Diagnostics;
@@ -665,36 +752,48 @@ function Stage({
   /** Present when no player is attached: reloading the page lets WebScaly find a video already playing. */
   reload?: () => void;
   openViewer: () => void;
+  /** Hold for original and Snapshot, shown on the card's first line. */
+  actions?: ReactNode;
 }) {
   if (status === undefined)
     return <div className="skeleton" style={{ height: 96 }} aria-hidden="true" />;
   if (renderer?.state === "active") {
-    const budget = renderer.sourceFps > 0 ? 1000 / renderer.sourceFps : 0,
+    // While frames are interpolated the GPU time is per shown frame, so the budget is too.
+    const interpolated = renderer.frameGen?.state === "interpolating" ? renderer.frameGen : undefined,
+      budget = renderer.sourceFps > 0 ? 1000 / (renderer.sourceFps * (interpolated?.multiplier ?? 1)) : 0,
       share =
         renderer.gpuMs !== null && budget
           ? Math.min(100, (renderer.gpuMs / budget) * 100)
           : 0;
     const engine = engineName(renderer.algorithm);
+    // With frame generation on, its badge (or why it is not running) takes the size's place on the second line
+    // and the size moves to the first line; the engine and quality are in the selectors below.
+    const fg = renderer.frameGen && renderer.frameGen.requested > 1 ? renderer.frameGen : undefined;
     return (
-      <section className="stage" aria-label={t("popup_live_region")}>
-        <div className="stat">
+      <section className={`stage${interpolated ? " interpolating" : ""}`} aria-label={t("popup_live_region")}>
+        <div className="stat head">
           {slowdown ? (
             // The slowdown takes the engine line (the selectors below show the engine), so the offer adds only
             // its buttons and the popup stays within Chrome's 600 px.
             <span className="label note" id="slowdown-text">
               {t("popup_slowdown_text")}
             </span>
+          ) : fg ? (
+            <span className="label size">{renderer.resolution}</span>
           ) : (
             <span className="label engine">
               {renderer.backend} · {engine}
               {renderer.quality ? ` ${qualityName(renderer.quality)}` : ""}
             </span>
           )}
+          {actions}
         </div>
         <div className="stat">
-          <span className="big">{renderer.resolution}</span>
+          {fg ? <FrameGenBadge g={fg} /> : <span className="big">{renderer.resolution}</span>}
           <span className="value">
-            {formatNumber(renderer.outputFps || renderer.sourceFps, 1)} fps
+            {interpolated
+              ? `${formatNumber(Math.round(interpolated.originalFps))} → ${formatNumber(Math.round(interpolated.outputFps))} fps`
+              : `${formatNumber(renderer.outputFps || renderer.sourceFps, 1)} fps`}
           </span>
         </div>
         <div className="stat">

@@ -4,6 +4,8 @@ export type Algorithm = "spatial" | "anime4k" | "fsrcnnx";
 export type Quality = "fast" | "balanced" | "quality";
 export type Scale = "auto" | "native" | "1.5" | "2";
 export type SkipAbove = 0 | 720 | 1080 | 1440;
+/** Frame generation: how many frames are shown per decoded video frame (1 = off). */
+export type FrameMultiplier = 1 | 2 | 3 | 4;
 export interface Settings {
   enabled: boolean;
   algorithm: Algorithm;
@@ -24,6 +26,15 @@ export interface Settings {
   comparison: boolean;
   split: number;
   controls: boolean;
+  /**
+   * Frame generation (added in 0.8): 2×, 3× or 4× frames per decoded frame, interpolated at working
+   * resolution before the engine; 1 = off. Not a picture key: presets leave it alone.
+   */
+  frameGen: FrameMultiplier;
+  /** Interpolation quality: motion search depth, occlusion handling and protection of static edges. */
+  frameGenQuality: Quality;
+  /** The small "Original → Output fps" pill on the video (off by default). */
+  fpsCounter: boolean;
   /**
    * Each other engine's own quality and detail values on this profile, restored when that engine is chosen
    * again (added in 0.7; absent in older files). The engine in use keeps its values in the fields above.
@@ -80,6 +91,7 @@ export const ALGORITHMS: readonly Algorithm[] = ["spatial", "anime4k", "fsrcnnx"
 export const QUALITIES: readonly Quality[] = ["fast", "balanced", "quality"];
 export const SCALES: readonly Scale[] = ["auto", "native", "1.5", "2"];
 export const SKIP_LEVELS: readonly SkipAbove[] = [0, 720, 1080, 1440];
+export const MULTIPLIERS: readonly FrameMultiplier[] = [1, 2, 3, 4];
 export const ALGORITHM_LABELS: Record<Algorithm, string> = {
   spatial: "Spatial Detail",
   anime4k: "Anime4K",
@@ -163,10 +175,20 @@ export function expandPicture(current: Settings, patch: Partial<Settings>, level
   return patch;
 }
 /**
- * "Lower quality" after a slowdown: the next lighter quality level (with its detail settings), then the next
- * lower size limit. Null when nothing lighter is left (Fast at 360p).
+ * "Lower quality" after a slowdown. While frame generation is generating frames (`interpolating`), it is
+ * lightened first, since it multiplies the per-frame work: interpolation quality down to Fast, then the
+ * multiplier down to 2× (never off: that stays the user's choice). With Anime4K or FSRCNNX the multiplier goes
+ * first: every generated frame runs the network again (2–3 ms at 720p on a mid-range card), so one frame
+ * fewer per video frame saves far more than a lighter interpolation mode (0.1–0.5 ms). Then the next lighter
+ * quality level (with its detail settings), then the next lower size limit. Null when nothing lighter is
+ * left (Fast at 360p).
  */
-export function lowerQuality(s: Settings): Partial<Settings> | null {
+export function lowerQuality(s: Settings, interpolating = s.frameGen > 1): Partial<Settings> | null {
+  if (interpolating && s.frameGen > 1) {
+    if (s.algorithm !== "spatial" && s.frameGen > 2) return { frameGen: (s.frameGen - 1) as FrameMultiplier };
+    if (s.frameGenQuality !== "fast") return { frameGenQuality: s.frameGenQuality === "quality" ? "balanced" : "fast" };
+    if (s.frameGen > 2) return { frameGen: (s.frameGen - 1) as FrameMultiplier };
+  }
   if (s.quality !== "fast") return expandPicture(s, { quality: s.quality === "quality" ? "balanced" : "fast" });
   const height = HEIGHT_STEPS.find((h) => h < s.maxHeight);
   return height ? { maxHeight: height } : null;
@@ -198,6 +220,9 @@ export const DEFAULTS: Settings = {
   comparison: false,
   split: 0.5,
   controls: false,
+  frameGen: 1,
+  frameGenQuality: "balanced",
+  fpsCounter: false,
 };
 export const PREFERENCES: Preferences = {
   language: "default",
@@ -279,7 +304,7 @@ export const BUILTIN_PRESETS: readonly {
   {
     id: "anime",
     name: "Anime",
-    description: "Clean line art and flat colour; smooths banding.",
+    description: "Keeps outlines crisp and colour areas clean, and smooths stripes in gradients. Up to 1440p.",
     picture: {
       ...tuned("anime4k", "quality"),
       deblock: 0,
@@ -293,7 +318,7 @@ export const BUILTIN_PRESETS: readonly {
   {
     id: "live",
     name: "Live action",
-    description: "Learned detail for film and camera footage.",
+    description: "Rebuilds natural texture in faces, hair and scenery, with gentle sharpening. Up to 1440p.",
     picture: {
       ...tuned("fsrcnnx", "quality"),
       deblock: 0,
@@ -307,7 +332,7 @@ export const BUILTIN_PRESETS: readonly {
   {
     id: "stream",
     name: "Compressed stream",
-    description: "Cleans blocks, ringing and banding from low-bitrate streams; sharpens gently.",
+    description: "Removes blocks, shimmer and banding first, then sharpens gently so cleaned areas stay smooth. Up to 1080p.",
     // Deblocking and denoise run before the network, so FSRCNNX learns from cleaner input; sharpening stays
     // below the Quality level so cleaned flat areas are not roughened again.
     picture: {
@@ -327,7 +352,7 @@ export const BUILTIN_PRESETS: readonly {
   {
     id: "rescue",
     name: "Low-res rescue",
-    description: "Stronger cleanup for old or heavily compressed uploads.",
+    description: "Stronger cleanup and sharpening for blurry, blocky video, with a slight colour lift. Up to 1080p.",
     picture: {
       algorithm: "fsrcnnx",
       quality: "quality",
@@ -345,7 +370,7 @@ export const BUILTIN_PRESETS: readonly {
   {
     id: "battery",
     name: "Battery friendly",
-    description: "Light spatial detail with a 1080p limit.",
+    description: "Light sharpening without a neural network, limited to 1080p, to save power.",
     picture: {
       ...tuned("spatial", "fast"),
       deblock: 0,
@@ -411,6 +436,10 @@ export function normalizeSettings(input: unknown): Settings {
     comparison: flag(s.comparison, false),
     split: bounded(s.split, 0, 1, 0.5),
     controls: flag(s.controls, false),
+    // Added in 0.8: older files load with frame generation off and the counter hidden.
+    frameGen: choices(s.frameGen, MULTIPLIERS, DEFAULTS.frameGen),
+    frameGenQuality: choices(s.frameGenQuality, QUALITIES, DEFAULTS.frameGenQuality),
+    fpsCounter: flag(s.fpsCounter, false),
     // Only written when there is something to remember, so older files and exports stay unchanged.
     ...(engines ? { engines } : {}),
   };

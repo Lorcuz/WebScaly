@@ -7,10 +7,13 @@ import { FpsEstimator, outputSize, RateCounter } from "./timing";
 import { PlayerOverlay } from "./overlay";
 import type {
   Diagnostics,
+  FrameGenStatus,
   RendererState,
   UnavailableReason,
 } from "../shared/player-status";
-import { expandPicture, lowerQuality, pictureOf, type Algorithm, type EngineLevels, type Picture, type Settings } from "../shared/settings-core";
+import { expandPicture, lowerQuality, pictureOf, type Algorithm, type EngineLevels, type Picture, type Quality, type Settings } from "../shared/settings-core";
+import { FrameGenerator, HISTORY } from "./frame-gen";
+import { effectiveMultiplier, estimateDisplayHz, FramePacer, RollingRate, Steady, type EffectiveMultiplier, type Slot } from "./frame-pacing";
 import { english, msg, type Msg } from "../shared/i18n";
 import { keyOf } from "../shared/keyed-error";
 import { captureError, releaseSnapshot, snapshot } from "./source-frame";
@@ -46,7 +49,13 @@ const RESIZE_SETTLE = 150;
  */
 const pendingResizes = new WeakMap<GPUDevice, number>();
 /** Settings whose change alters GPU cost or the user's quality target. */
-const COST_KEYS = ["algorithm", "quality", "scale", "maxHeight"] as const;
+const COST_KEYS = ["algorithm", "quality", "scale", "maxHeight", "frameGen", "frameGenQuality"] as const;
+/** The decoded-frame callback's own data, for frame generation and presentation-timed rates. */
+interface DecodedFrame {
+  /** Time of the animation frame the callback ran in (ms, the same clock as requestAnimationFrame). */
+  now: number;
+  meta: VideoFrameCallbackMetadata;
+}
 const size = (w: number, h: number) => `${w}×${h}`;
 
 /** Decoded frames are processed once; the native player retains audio and playback. */
@@ -63,6 +72,8 @@ export class VideoRenderer {
    * rebuilds at once. Tests may shorten it.
    */
   static pausedReleaseMs = 30_000;
+  /** A fixed display refresh rate (Hz) instead of the measured one. Tests only. */
+  static fixedDisplayHz = 0;
   private hiddenTimer?: ReturnType<typeof setTimeout>;
   private pausedTimer?: ReturnType<typeof setTimeout>;
   private suspended = false;
@@ -112,6 +123,41 @@ export class VideoRenderer {
   private lastTime = -1;
   private source = new FpsEstimator();
   private output = new RateCounter();
+  /**
+   * Frame generation (WebGPU only). Every decoded frame is taken into the generator's history from the video
+   * frame callback (ingest). Until the pacer has measured the cadence, decoded frames are also drawn as they
+   * arrive; then an animation-frame loop presents each output slot (a decoded frame or an interpolation
+   * between two) on the native frame clock, a constant delay behind the video. The <video> element, its
+   * audio, playbackRate and timeline are never touched.
+   */
+  private fg?: FrameGenerator;
+  /** The generator being built or in use, by quality; `failed` stops retries until the next rebuild. */
+  private fgBuild?: { quality: Quality; failed?: boolean };
+  private pacer = new FramePacer(HISTORY);
+  /** Frames shown per decoded frame, changed only when a new value persists (see Steady). */
+  private gate = new Steady(1, 8);
+  private decision: EffectiveMultiplier = { multiplier: 1, reason: "off" };
+  /** Output comes from the animation-frame loop (otherwise decoded frames are drawn as they arrive). */
+  private paced = false;
+  private seq = -1;
+  private pushedFrames = -1;
+  private callbackFrames = -1;
+  private raf = 0;
+  private rafLast = 0;
+  private rafIntervals: number[] = [];
+  private displayHz = 0;
+  private lastSlot?: Slot;
+  /** A redraw was asked for while paced: the loop presents the current slot again. */
+  private repaint = false;
+  /** Paced presents submitted and not finished (at most two; a slot that finds two is dropped). */
+  private presenting = 0;
+  private presents = 0;
+  private presentTimer?: GpuTimer;
+  private frameMs: number | null = null;
+  private presentMs: number | null = null;
+  /** Native frames presented per second and frames drawn per second, from presentation timestamps. */
+  private originalRate = new RollingRate(1000);
+  private outputRate = new RollingRate(1000);
   private abort = new AbortController();
   private resize: ResizeObserver;
   private resizeTimer?: ReturnType<typeof setTimeout>;
@@ -229,9 +275,14 @@ export class VideoRenderer {
     video.addEventListener(
       "pause",
       () => {
+        // Interpolated output runs a little behind the video: the paused frame is drawn exactly.
+        const paced = this.paced;
+        this.haltFrameGen();
         this.output.reset();
         this.diagnostics.outputFps = 0;
+        this.reportRates(performance.now());
         this.view.status(this.diagnostics);
+        if (paced) this.render(this.video.currentTime, false);
         this.armPark();
       },
       options,
@@ -255,6 +306,9 @@ export class VideoRenderer {
       "visibilitychange",
       () => {
         this.reset();
+        // The tab may come back on another display: its refresh rate is measured again.
+        this.rafIntervals = [];
+        this.displayHz = 0;
         this.governor.settle(performance.now(), GRACE_MS);
         clearTimeout(this.hiddenTimer);
         if (document.hidden) {
@@ -371,19 +425,7 @@ export class VideoRenderer {
       settings = current.settings,
       region = pixelCrop(vw, vh, this.services?.crop),
       neural = settings.algorithm !== "spatial";
-    // CNN surfaces (including their 2x output) stay bounded independently of display size.
-    const cap = neural ? Math.min(720, settings.maxHeight) : settings.maxHeight,
-      limit = device.limits.maxTextureDimension2D / (neural ? 2 : 1);
-    const ratio =
-      Math.min(
-        1,
-        cap / region.height,
-        limit / region.width,
-        limit / region.height,
-        Math.sqrt((neural ? 921600 : 2073600) / (region.width * region.height)),
-      ) * current.workScale;
-    const w = Math.max(1, Math.floor(region.width * ratio)),
-      h = Math.max(1, Math.floor(region.height * ratio));
+    const [w, h] = workingSize(region, settings, current.workScale, device.limits.maxTextureDimension2D);
     const [ow, oh] = this.outputFor(
       settings,
       device.limits.maxTextureDimension2D,
@@ -454,7 +496,12 @@ export class VideoRenderer {
         minFilter: "linear",
       });
       this.timer = new GpuTimer(device, (ms) => {
-        if (!this.disposed) this.diagnostics.gpuMs = ms;
+        this.frameMs = ms;
+        if (!this.disposed) this.updateGpuMs();
+      });
+      this.presentTimer = new GpuTimer(device, (ms) => {
+        this.presentMs = ms;
+        if (!this.disposed) this.updateGpuMs();
       });
       this.diagnostics.backend = "WebGPU";
       this.diagnostics.algorithm = fallback ? "spatial" : settings.algorithm;
@@ -761,13 +808,20 @@ export class VideoRenderer {
   }
   private requestFrame() {
     if (this.active)
-      this.vfc = this.video.requestVideoFrameCallback((_now, m) => {
+      this.vfc = this.video.requestVideoFrameCallback((now, meta) => {
         this.requestFrame();
-        if (m.mediaTime !== this.lastTime) this.render(m.mediaTime, true);
+        // Native frames presented, from their presentation timestamps (a callback may stand for several).
+        const count = this.callbackFrames < 0 ? 1 : meta.presentedFrames - this.callbackFrames;
+        this.callbackFrames = meta.presentedFrames;
+        if (count > 0) this.originalRate.add(meta.expectedDisplayTime, count);
+        if (meta.mediaTime !== this.lastTime) this.render(meta.mediaTime, true, false, { now, meta });
       });
   }
-  /** `force` draws even while the previous frame is still on the GPU (after a resize cleared the canvas). */
-  private render(mediaTime: number, decoded: boolean, force = false) {
+  /**
+   * `force` draws even while the previous frame is still on the GPU (after a resize cleared the canvas).
+   * `arrival` is the decoded-frame callback's data (absent for redraws).
+   */
+  private render(mediaTime: number, decoded: boolean, force = false, arrival?: DecodedFrame) {
     if (
       !this.active ||
       document.hidden ||
@@ -787,6 +841,16 @@ export class VideoRenderer {
     // While the viewer holds "show original", the native video shows through
     // and no GPU work is spent.
     if (this.holding && !this.snapshotRequest) return;
+    // Paced output shows a slot a little behind the video: a redraw (resize, settings, loupe, snapshot)
+    // presents that slot again rather than jumping ahead to the newest decoded frame. A cleared canvas
+    // (resize) is drawn again in this task, as is a waiting snapshot when the slot is a decoded frame;
+    // otherwise the loop repeats the slot at its next animation frame.
+    if (this.paced && !decoded) {
+      const slot = this.lastSlot;
+      if (slot && (force || (this.snapshotRequest && slot.k === 0))) this.present(slot, performance.now(), false);
+      else this.repaint = true;
+      return;
+    }
     if (this.busy && !force) {
       if (decoded) {
         this.diagnostics.dropped++;
@@ -796,10 +860,17 @@ export class VideoRenderer {
       return;
     }
     this.redraw = false;
+    // Whether frame generation takes this decoded frame in. While paced, the frame only goes into its history
+    // (the loop presents it on time), and a waiting snapshot is left to the loop too.
+    const generate = decoded && !!arrival && this.frameGenDecide(),
+      pacedIngest = generate && this.paced;
     const epoch = this.epoch,
       settings = this.plan!.settings,
-      capture = this.snapshotRequest,
+      capture = pacedIngest ? undefined : this.snapshotRequest,
       compare = settings.comparison && !capture;
+    const ingest = generate && !capture,
+      draw = !pacedIngest,
+      seq = this.seq + 1;
     try {
       if (this.webgl) {
         // A lost context draws nothing; the lost event switches to the native video and waits.
@@ -839,11 +910,15 @@ export class VideoRenderer {
             Math.ceil(engine.work.height / 8),
           );
           pass.end();
-          engine.encode(encoder, this.context!.getCurrentTexture());
+          engine.encodeClean(encoder);
+          if (ingest) this.fg!.ingest(encoder, engine.prefiltered, engine.work, seq);
+          // While paced the canvas is left alone: the loop presents this frame (or one beside it) on time.
+          if (draw) engine.encodeOutput(encoder, this.context!.getCurrentTexture());
           this.timer!.end(encoder, timing);
           device.queue.submit([encoder.finish()]);
           submitted = true;
           this.timer!.read(timing);
+          if (ingest) this.ingested(seq, arrival!);
         } finally {
           // A failed encode must not keep a timer slot (three leaks freeze GPU time) or leave the split off.
           if (!submitted) this.timer?.cancel(timing);
@@ -874,7 +949,10 @@ export class VideoRenderer {
       const now = performance.now();
       if (decoded) {
         this.source.observe(mediaTime);
-        this.output.add(now);
+        if (draw) {
+          this.output.add(now);
+          if (arrival) this.outputRate.add(arrival.now);
+        }
         this.diagnostics.decoded++;
         this.observeLoad(now);
         // A rebuild stopped this session meanwhile: its new canvas is not configured yet.
@@ -886,6 +964,7 @@ export class VideoRenderer {
       this.diagnostics.outputFps = this.video.paused
         ? 0
         : this.output.value(now);
+      this.reportRates(now);
       this.view.showCanvas(!this.holding);
       if (
         this.diagnostics.state !== "active" ||
@@ -914,22 +993,244 @@ export class VideoRenderer {
     }
   }
   /**
+   * Decides, for each decoded frame, how many frames to show per decoded frame, and whether frame
+   * generation takes this frame in. Builds the generator and starts the display-rate loop on demand.
+   */
+  private frameGenDecide(): boolean {
+    const s = this.plan!.settings;
+    if (s.frameGen < 2 || !this.device || !this.enhancement) {
+      if (this.fg || this.fgBuild) this.dropFrameGen();
+      this.decision = { multiplier: 1, reason: "off" };
+      return false;
+    }
+    if (this.fgBuild?.quality !== s.frameGenQuality) this.buildFrameGen(s.frameGenQuality);
+    if (!this.loopWanted()) return false;
+    this.startLoop();
+    const rate = this.source.fps * (this.video.playbackRate || 1);
+    this.decision = effectiveMultiplier(s.frameGen, rate, this.displayHz);
+    // A different multiplier starts a new segment: frames are drawn directly until the pacer has measured.
+    if (this.gate.propose(this.decision.multiplier)) this.disengage();
+    return !!this.fg && this.gate.value > 1;
+  }
+  /** Builds the generator for a quality in the background; frames are drawn directly meanwhile. */
+  private buildFrameGen(quality: Quality) {
+    this.disengage();
+    this.fg?.destroy();
+    this.fg = undefined;
+    const build: { quality: Quality; failed?: boolean } = { quality },
+      engine = this.enhancement!;
+    this.fgBuild = build;
+    FrameGenerator.create(this.device!, engine.work.width, engine.work.height, quality).then(
+      (g) => {
+        if (build !== this.fgBuild || engine !== this.enhancement) g.destroy();
+        else this.fg = g;
+      },
+      () => {
+        // Enhancement continues without interpolation; reported as unavailable until the next rebuild.
+        if (build === this.fgBuild) build.failed = true;
+      },
+    );
+  }
+  private dropFrameGen() {
+    this.haltFrameGen();
+    this.fg?.destroy();
+    this.fg = undefined;
+    this.fgBuild = undefined;
+  }
+  /** After an ingest was submitted: the pacer learns the frame's timing, and pacing starts once measured. */
+  private ingested(seq: number, frame: DecodedFrame) {
+    const fg = this.fg!;
+    this.seq = seq;
+    fg.collect();
+    const count = this.pushedFrames < 0 ? 1 : Math.max(1, frame.meta.presentedFrames - this.pushedFrames);
+    this.pushedFrames = frame.meta.presentedFrames;
+    this.pacer.push(seq, frame.meta.expectedDisplayTime, frame.now, count);
+    if (this.displayHz) this.pacer.configure(this.gate.value, 1000 / this.displayHz);
+    if (this.paced && !this.pacer.ready) {
+      // The pacer started a new segment (a jump in the frame clock): draw directly until it has measured.
+      this.disengage();
+    } else if (!this.paced && this.pacer.ready && fg.hasPair(seq)) {
+      // This frame was just drawn directly; paced output continues from it and never steps back.
+      this.paced = true;
+      this.pacer.hold(seq);
+      this.governor.settle(performance.now(), GRACE_MS);
+    }
+  }
+  /** Back to drawing decoded frames as they arrive; the generator's history starts again. */
+  private disengage() {
+    if (this.paced) this.governor.settle(performance.now(), GRACE_MS);
+    this.paced = false;
+    this.pacer.reset();
+    this.fg?.reset();
+    this.lastSlot = undefined;
+    this.repaint = false;
+    this.pushedFrames = -1;
+  }
+  /** Stops interpolation and its loop (pause, seek, rate change, hidden tab, Picture-in-Picture, stop). */
+  private haltFrameGen() {
+    this.disengage();
+    this.gate.reset(1);
+    this.presenting = 0;
+    cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    this.rafLast = 0;
+    this.originalRate.reset();
+    this.outputRate.reset();
+    this.callbackFrames = -1;
+  }
+  /** The display-rate and presentation loop runs only while interpolation can be shown. */
+  private loopWanted() {
+    return (
+      this.active &&
+      !!this.device &&
+      (this.plan?.settings.frameGen ?? 1) > 1 &&
+      !document.hidden &&
+      !this.pip &&
+      !this.holding &&
+      !this.video.paused &&
+      !this.video.seeking &&
+      document.fullscreenElement !== this.video
+    );
+  }
+  private startLoop() {
+    if (!this.raf) this.raf = requestAnimationFrame(this.tick);
+  }
+  private tick = (now: number) => {
+    this.raf = 0;
+    if (!this.loopWanted()) {
+      const paced = this.paced;
+      this.haltFrameGen();
+      if (paced && this.active) this.render(this.video.currentTime, false);
+      return;
+    }
+    this.raf = requestAnimationFrame(this.tick);
+    if (this.rafLast) {
+      this.rafIntervals.push(now - this.rafLast);
+      if (this.rafIntervals.length > 30) this.rafIntervals.shift();
+    }
+    this.rafLast = now;
+    this.displayHz = VideoRenderer.fixedDisplayHz || estimateDisplayHz(this.rafIntervals);
+    if (!this.paced || !this.fg) return;
+    const slot = this.pacer.due(now),
+      again = !slot && this.repaint ? this.lastSlot : undefined;
+    if (!slot && !again) return;
+    if (slot && this.presenting >= 2) {
+      // The graphics card is still on earlier output: this slot is dropped, never queued behind it.
+      this.pacer.skip(slot);
+      return;
+    }
+    this.present((slot ?? again)!, now, !!slot);
+  };
+  /**
+   * Presents one output slot: decoded frame A itself (k = 0) or the interpolation at t = k / m. A waiting
+   * snapshot is taken from the next decoded-frame slot, never from a synthetic one.
+   */
+  private present(slot: Slot, now: number, fresh: boolean) {
+    const device = this.device!,
+      engine = this.enhancement!,
+      fg = this.fg!,
+      epoch = this.epoch,
+      settings = this.plan!.settings,
+      capture = slot.k === 0 ? this.snapshotRequest : undefined;
+    let timing: ReturnType<GpuTimer["start"]>,
+      submitted = false;
+    try {
+      if (capture && settings.comparison) engine.update(settings, false);
+      if (capture && this.loupeState) engine.loupe(0, 0, 0, 0);
+      const encoder = device.createCommandEncoder();
+      timing = this.presents % 10 === 0 ? this.presentTimer?.start(encoder) : undefined;
+      // The nearer decoded frame's original goes to the comparison split, as the native video shows it.
+      if (slot.b && fg.hasPair(slot.b.seq)) fg.synth(encoder, slot.b.seq, slot.k / slot.m, engine.prefiltered, engine.work);
+      else fg.show(encoder, slot.a.seq, engine.prefiltered, engine.work);
+      engine.encodeOutput(encoder, this.context!.getCurrentTexture());
+      this.presentTimer?.end(encoder, timing);
+      device.queue.submit([encoder.finish()]);
+      submitted = true;
+      this.presentTimer?.read(timing);
+    } catch {
+      // Drawn again through the decoded-frame path, which reports or recovers from the failure.
+      this.haltFrameGen();
+      this.render(this.video.currentTime, false);
+      return;
+    } finally {
+      if (!submitted) this.presentTimer?.cancel(timing);
+      if (capture && settings.comparison) engine.update(settings);
+      if (capture && this.loupeState) engine.loupe(...this.loupeState);
+    }
+    this.presenting++;
+    void device.queue
+      .onSubmittedWorkDone()
+      .then(() => {
+        if (epoch === this.epoch) this.presenting = Math.max(0, this.presenting - 1);
+      })
+      .catch(() => {});
+    this.lastSlot = slot;
+    this.repaint = false;
+    if (fresh) {
+      this.pacer.shown(slot);
+      this.presents++;
+      this.output.add(performance.now());
+      this.outputRate.add(now);
+    }
+    if (capture) {
+      this.snapshotRequest = undefined;
+      this.view.canvas.toBlob((blob) => capture(blob), "image/png");
+    }
+  }
+  /** GPU time per shown frame: while interpolating, one present plus a share of the decoded frame's ingest. */
+  private updateGpuMs() {
+    this.diagnostics.gpuMs =
+      this.paced && this.presentMs !== null ? this.presentMs + (this.frameMs ?? 0) / Math.max(1, this.gate.value) : this.frameMs;
+  }
+  /** Presentation-timed rates and the frame generation report (refreshed with the other numbers). */
+  private reportRates(now: number) {
+    const original = this.originalRate.value(now),
+      output = this.video.paused ? 0 : this.outputRate.value(now);
+    this.diagnostics.fps = { original, output };
+    const s = this.plan?.settings ?? this.settings;
+    if (s.frameGen < 2) {
+      this.diagnostics.frameGen = undefined;
+      return;
+    }
+    const failed = this.fgBuild?.failed,
+      webgl = !!this.webgl,
+      paused = this.video.paused || this.video.seeking || document.hidden || !!this.pip;
+    const status: FrameGenStatus = {
+      requested: s.frameGen,
+      multiplier: this.paced ? this.gate.value : 1,
+      quality: s.frameGenQuality,
+      state: webgl || failed ? "unavailable" : this.paced ? "interpolating" : this.decision.multiplier > 1 && !paused ? "starting" : "bypassed",
+      reason: webgl ? "webgl" : failed ? "error" : paused ? "paused" : this.decision.reason === "off" ? "measuring" : this.decision.reason,
+      displayHz: this.displayHz,
+      originalFps: original,
+      outputFps: output,
+      latencyMs: this.paced ? this.pacer.latency : 0,
+      cuts: this.fg?.cuts ?? 0,
+      missed: this.pacer.missed,
+    };
+    if (status.state === "starting" || (status.state === "interpolating" && status.reason !== "capped")) status.reason = undefined;
+    this.diagnostics.frameGen = status;
+  }
+  /**
    * Watches for a sustained slowdown and reports it; nothing is changed behind the user's back. The popup
    * then offers "Lower quality" (and "Don't show again"); the video shows a short notice unless that was chosen.
    */
   private observeLoad(now: number) {
     if (!this.settings.adaptive) return;
+    // While interpolating, the budget is per output frame: GPU time per shown frame against the output rate,
+    // and output slots that could not be shown in time count as skipped frames.
+    const m = this.paced ? this.gate.value : 1;
     const slow = this.governor.observe({
       now,
-      decoded: this.diagnostics.decoded,
-      dropped: this.diagnostics.dropped,
+      decoded: this.paced ? this.presents : this.diagnostics.decoded,
+      dropped: this.paced ? this.pacer.missed + this.diagnostics.dropped * m : this.diagnostics.dropped,
       gpuMs: this.diagnostics.gpuMs,
-      fps: this.diagnostics.sourceFps,
+      fps: this.diagnostics.sourceFps * m,
       playing: !this.video.paused,
     });
     // At Fast and 360p there is nothing lighter to offer. Measured against what runs: battery saver may
-    // already run Fast at 1080p.
-    if (!slow || !lowerQuality(this.plan?.settings ?? this.settings)) return;
+    // already run Fast at 1080p. Interpolation is lightened first while it runs.
+    if (!slow || !lowerQuality(this.plan?.settings ?? this.settings, this.paced)) return;
     this.setSlowdown(true);
     if (this.services?.prompt?.() !== false) this.view.toast(msg("toast_slowdown"));
   }
@@ -989,7 +1290,7 @@ export class VideoRenderer {
       return;
     }
     const next = this.computePlan();
-    if (!this.active || !this.plan || needsRebuild(this.plan, next)) {
+    if (!this.active || !this.plan || needsRebuild(this.plan, next, this.keepsWorkingSize(next))) {
       await this.restart();
       return;
     }
@@ -1002,6 +1303,15 @@ export class VideoRenderer {
     this.render(this.video.currentTime, false);
     this.armPark();
   }
+  /** Whether the running pipeline already has the working size `next` would build (WebGL has no bound). */
+  private keepsWorkingSize(next: Plan) {
+    if (this.webgl) return true;
+    const engine = this.enhancement;
+    if (!engine || !this.device) return false;
+    const region = pixelCrop(this.video.videoWidth, this.video.videoHeight, this.services?.crop);
+    const [w, h] = workingSize(region, next.settings, next.workScale, this.device.limits.maxTextureDimension2D);
+    return w === engine.work.width && h === engine.work.height;
+  }
   /** Battery saver from the content script; rebuilds only when the plan changes. */
   setBattery(on: boolean) {
     if (this.battery === on) return;
@@ -1013,6 +1323,8 @@ export class VideoRenderer {
   }
   setOriginal(on: boolean) {
     this.holding = on;
+    // Holding the original hides the canvas; interpolation starts again from the next decoded frame.
+    if (on) this.haltFrameGen();
     this.view.showCanvas(!on && this.active);
     if (!on) this.render(this.video.currentTime, false);
   }
@@ -1058,6 +1370,9 @@ export class VideoRenderer {
     this.lastTime = -1;
     this.diagnostics.sourceFps = 0;
     this.diagnostics.outputFps = 0;
+    // Seeking, a new source, a rate change, a hidden tab, Picture-in-Picture or a stop: the next decoded
+    // frame starts a new interpolation segment (no pair spans the gap).
+    this.haltFrameGen();
   }
   /** A state with a keyed message (English kept in `message` for reports), or raw text such as a driver error. */
   private setState(state: RendererState, status: Msg | string, keyed?: Msg) {
@@ -1099,6 +1414,12 @@ export class VideoRenderer {
     this.enhancement = undefined;
     this.timer?.destroy();
     this.timer = undefined;
+    this.presentTimer?.destroy();
+    this.presentTimer = undefined;
+    this.frameMs = this.presentMs = null;
+    this.fg?.destroy();
+    this.fg = undefined;
+    this.fgBuild = undefined;
     this.webglEvents?.abort();
     this.webglEvents = undefined;
     clearTimeout(this.webglRestore);
@@ -1131,7 +1452,37 @@ export class VideoRenderer {
 function keyedError(key: Msg["key"], message: string) {
   return Object.assign(new Error(message), { key });
 }
-function needsRebuild(a: Plan, b: Plan) {
+/**
+ * The working size for a source region: neural engines (their surfaces include a 2× output) and frame
+ * generation (motion is estimated and frames are interpolated at this size) stay within 720p and 921,600
+ * pixels; Spatial Detail alone goes up to the maximum height and 2,073,600 pixels.
+ */
+export function workingSize(
+  region: { width: number; height: number },
+  settings: Pick<Settings, "algorithm" | "maxHeight" | "frameGen">,
+  workScale: number,
+  maxTexture: number,
+): [number, number] {
+  const neural = settings.algorithm !== "spatial",
+    bounded = neural || settings.frameGen > 1;
+  const cap = bounded ? Math.min(720, settings.maxHeight) : settings.maxHeight,
+    limit = maxTexture / (neural ? 2 : 1);
+  const ratio =
+    Math.min(
+      1,
+      cap / region.height,
+      limit / region.width,
+      limit / region.height,
+      Math.sqrt((bounded ? 921600 : 2073600) / (region.width * region.height)),
+    ) * workScale;
+  return [Math.max(1, Math.floor(region.width * ratio)), Math.max(1, Math.floor(region.height * ratio))];
+}
+/**
+ * Whether a settings change needs a new pipeline. Turning frame generation on or off only matters when it
+ * changes the working size (`sameSize` false): a neural engine, a source of 720p or less, or the WebGL
+ * fallback keep their pipeline, so the picture does not blink back to the native video for a moment.
+ */
+export function needsRebuild(a: Plan, b: Plan, sameSize = false) {
   const x = a.settings,
     y = b.settings;
   return (
@@ -1139,6 +1490,8 @@ function needsRebuild(a: Plan, b: Plan) {
     x.scale !== y.scale ||
     x.maxHeight !== y.maxHeight ||
     a.workScale !== b.workScale ||
+    // Frame generation bounds the working size (720p).
+    ((x.frameGen > 1) !== (y.frameGen > 1) && !sameSize) ||
     // Anime4K picks different networks per quality; other engines only change a filter.
     (x.algorithm === "anime4k" && x.quality !== y.quality)
   );

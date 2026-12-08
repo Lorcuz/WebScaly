@@ -1,26 +1,54 @@
 <p align="center"><img src="public/icons/128.png" width="80" height="80" alt="WebScaly"></p>
 
 <h1 align="center">WebScaly</h1>
-<p align="center">Local video enhancement for Chrome.</p>
+<p align="center">Local video upscaling and real-time frame generation for Chrome.</p>
 <p align="center"><a href="https://chromewebstore.google.com/detail/webscaly/hdcnniaagmhkocoeahemlpgjecgpchfa"><strong>Install from the Chrome Web Store</strong></a> · <a href="https://webscaly.com"><strong>Website</strong></a> · <a href="#see-it-in-action">Watch the film</a> · <a href="#getting-started">Get started</a> · <a href="PRIVACY.md">Privacy</a> · <a href="SUPPORT.md">Support</a> · <a href="THIRD_PARTY_NOTICES.md">Licenses</a></p>
 
-WebScaly is a Chrome extension that enhances accessible web video on websites you choose. It sharpens detail, reduces light noise and banding, and upscales video on your own graphics card, while the website's player keeps control of playback and sound.
+WebScaly is a Chrome extension that enhances accessible web video on websites you choose. It sharpens detail, reduces light noise and banding, upscales video and, if you like, adds in-between frames for smoother motion, all on your own graphics card, while the website's player keeps control of playback and sound.
 
 ## Features
 
-- **Three engines:** Spatial Detail for any video, Anime4K for animation and FSRCNNX for learned 2× upscaling of camera footage. Each is followed by a quality scaler (bicubic or Lanczos) and adaptive sharpening at your display size.
+- **Three upscalers:** Spatial Detail for any video, Anime4K for animation and FSRCNNX for learned 2× upscaling of camera footage. Each is followed by a quality scaler and adaptive sharpening at your display size; its Fast, Balanced ("Everyday") and Quality levels set how hard it works.
+- **Real-time frame generation:** 2×, 3× or 4× frames per video frame for smoother motion on high-refresh displays, with Fast, Balanced and Quality interpolation. See [Frame generation](#frame-generation).
 - **Picture controls:** sharpening, denoise, deband, vibrance, contrast and brightness, per-website profiles, and built-in or custom presets.
-- **Smart playback:** when the graphics card keeps falling behind, the popup offers to lower quality (nothing is lowered without you), already-sharp videos can be left untouched, battery saver applies while unplugged, and the popup suggests the engine that suits the content without switching by itself.
+- **Smart playback:** when the graphics card keeps falling behind, the popup offers to lower quality (nothing is lowered without you), already-sharp videos can be left untouched, battery saver applies while unplugged, and the popup suggests the upscaler that suits the content without switching by itself.
 - **Player tools:** optional compact controls, comparison slider, hold-to-show-original, snapshots and a performance HUD, all hidden until you turn them on.
-- **Shortcuts and status:** keyboard shortcuts for on/off, comparison, engine and pause, and a per-tab badge on the toolbar icon.
-- **Setup and website access:** a short Setup page after installation. Website access is off by default: let Chrome ask for each website, or allow all websites once so turning WebScaly on is one click. Either way WebScaly runs only on websites you turn on; an embedded player needs its own website and the page that hosts it.
-- **Strong defaults:** the Quality level with strong sharpening, denoise and deband from the start; Fast, Balanced and Quality set all three for each engine, and Setup chooses where each engine starts.
+- **Shortcuts and status:** keyboard shortcuts for on/off, comparison, upscaler and pause, and a per-tab badge on the toolbar icon.
+- **Setup and website access:** a short Setup page after installation. Website access is off by default: let Chrome ask for each website, or allow all websites once so turning WebScaly on is one click. Either way WebScaly runs only on websites you turn on; an embedded player needs its own website and the page that hosts it. Switching back from all websites to Ask for each website removes the all-sites grant and keeps the websites you approved one by one; if Chrome keeps all-sites access because it was set on Chrome's own extension page, Settings says so and links there.
+- **Strong defaults:** the Quality level with strong sharpening, denoise and deband from the start; Fast, Balanced and Quality set all three for each upscaler, and Setup chooses where each upscaler starts.
 - **Compatibility player:** when direct access is restricted, share a source tab yourself and select its video area for local enhancement. Audio stays in that tab.
 - **Your language:** the interface follows Chrome's language and is available in 15 languages: English, German, Spanish, French, Italian, Japanese, Korean, Polish, Portuguese (Brazil and Portugal), Romanian, Russian, Turkish and Chinese (Simplified and Traditional). Settings → Behavior → Language picks another one; the change applies at once, including on the video.
 
-Processing follows decoded frames at their native cadence. WebScaly does not generate intermediate frames or increase the source frame rate.
-
 For the design and its limits, see [rendering, permissions and player integration](docs/LOCAL_VIDEO_ENHANCEMENT.md). The website, [webscaly.com](https://webscaly.com), has interactive before-and-after comparisons, a tour of the popup and a [help page](https://webscaly.com/help/).
+
+## Frame generation
+
+Frame generation adds interpolated frames between the video's own frames, so a 24 fps film plays at 48, 72 or 96 frames per second on a display that can show them. It is off by default; turn it on in the popup, in Settings, in Setup or with the FG button on the video.
+
+- **2×, 3× or 4×:** the added frames sit at ½; ⅓ and ⅔; or ¼, ½ and ¾ of the way between two decoded frames.
+- **Fast, Balanced and Quality:** Fast is the lightest and keeps subtitles and the interface sharp; Balanced follows motion more finely and is a good default; Quality uses larger patches and holds static edges such as subtitles exactly. At 720p, 2× adds about 0.6, 0.9 and 1.0 ms of GPU time per video frame on the test machine (an NVIDIA GeForce RTX 4060 Ti).
+- **Fits your display:** WebScaly measures the display's refresh rate, from 60 Hz to 240 Hz and above, and lowers or skips a multiplier the display cannot show (60 fps on a 60 Hz display stays as it is). Frames are placed on the display's refresh grid for even motion.
+- **Scene cuts and moving objects:** a cut is detected on the graphics card and the previous frame is held instead of morphed. Motion is estimated in both directions and checked against itself, so the background a moving object covers or uncovers comes from the frame that shows it, without ghosting.
+- **Sound and timing stay yours:** the video element is never touched. Audio, playback speed and the media timeline are unchanged, and the picture is delayed by at most 45 ms, within lip-sync tolerance. Pausing, seeking, Picture-in-Picture or a hidden tab stop interpolation at once, and a snapshot always captures a decoded frame.
+- **Before upscaling:** interpolation runs at the working resolution, at most 720p, before the upscaler, so every upscaler, the comparison split and the loupe work on the added frames.
+- **FPS counter:** an optional small pill in the corner of the video shows original → shown frames per second; the on-player toolbar has FG and FPS buttons.
+- **Written for WebScaly:** every frame generation shader is original WGSL running on WebGPU, with no neural network weights, no third-party optical-flow code and no cloud processing. Frame generation needs WebGPU; on the WebGL fallback it stays off and Settings → Diagnostics says why.
+
+<p align="center"><img src="docs/images/popup-frame-generation.png" width="360" alt="The WebScaly popup with frame generation on: the live card shows 4× · Quality and 24 → 96 fps; the Upscaler box shows Anime4K at Balanced, and the Frame gen box shows Off, 2×, 3×, 4× with 4× chosen and Fast, Balanced, Quality interpolation with Quality chosen"></p>
+
+The popup groups the picture settings in two boxes, Upscaler and Frame gen. The live card in this capture shows a fixed status: a 24 fps video at 4× Quality on a 240 Hz display.
+
+![The on-player toolbar and FPS counter over a moving 24 fps test video: the pill in the top left reads 24 → 98 fps, and the toolbar shows the upscaler, its level, FG 4× and FPS](docs/images/player-fps-counter-toolbar.png)
+
+On the video: the FPS counter, measured live (a 24 fps video shown at about 96 fps on a 240 Hz display), and the toolbar's FG and FPS buttons.
+
+![Settings → Enhancement: a large live before-and-after preview with the FPS counter and preset chips on the left; on the right, the Upscaling level cards and the Frame generation card with WebGPU ready, the multiplier at 4× and the interpolation quality list](docs/images/settings-enhancement.png)
+
+Settings → Enhancement: one live preview of generated test footage, enhanced on your device, with the Upscaling and Frame generation cards beside it.
+
+![Setup, step 3, Frame generation: WebGPU ready, a 240 Hz display, and what fits for 24, 30 and 60 fps video (up to 4×), with the multiplier, the interpolation quality and the FPS counter switch](docs/images/setup-frame-generation.png)
+
+Setup's Frame generation step shows what your display allows before you choose.
 
 ## See it in action
 
@@ -72,7 +100,7 @@ GitHub, email, Discord and PayPal are optional services you can choose to open; 
 | `activeTab` | Read the current website's address when you open WebScaly or press a shortcut, so the popup can offer **Allow on this website**. |
 | `scripting` | Run WebScaly's bundled enhancement script only on websites you approved. |
 | `storage` | Keep your settings, approvals and presets on your device. |
-| Optional `http://*/*`, `https://*/*` | Ask Chrome for access to one website at a time after you choose **Allow**, or to all websites at once only if you choose **Allow on all websites** in Setup. Nothing is granted at installation. |
+| Optional `http://*/*`, `https://*/*` | Ask Chrome for access to one website at a time after you choose **Allow**, or to all websites at once only if you choose **Allow on all websites** in Setup. Choosing **Ask for each website** again removes the all-sites grant. Nothing is granted at installation. |
 
 WebScaly does not download or run remote code. Keyboard shortcuts use Chrome's `commands` key, which is not a permission.
 
@@ -82,9 +110,9 @@ WebScaly does not download or run remote code. Keyboard shortcuts use Chrome's `
 
 Use **Chrome 121 or newer**. Install the published extension from the [official WebScaly Chrome Web Store page](https://chromewebstore.google.com/detail/webscaly/hdcnniaagmhkocoeahemlpgjecgpchfa):
 
-1. Click **Add to Chrome** and confirm the installation. Setup opens (version 0.6.0 and later): choose how Chrome handles website access and the quality each engine starts at.
+1. Click **Add to Chrome** and confirm the installation. Setup opens (version 0.6.0 and later): choose how Chrome handles website access, the quality each upscaler starts at and, since 0.8.0, frame generation.
 2. Open a video website, click WebScaly and choose **Allow on this website** → **Allow** (or **Turn on for this website** if you allowed all websites in Setup).
-3. Choose an engine. If the video is embedded, turn on its player website from the popup too. Press **Alt+Shift+E** to switch enhancement off and on.
+3. Choose an upscaler, and frame generation if your display is faster than the video. If the video is embedded, turn on its player website from the popup too. Press **Alt+Shift+E** to switch enhancement off and on.
 
 Chrome updates store installations automatically. Website access starts off; WebScaly enhances only the websites you turn on. Settings → Setup opens Setup again.
 
@@ -111,7 +139,7 @@ To update an unpacked installation, rebuild and reload WebScaly on the extension
 ## Requirements and limits
 
 - **Browser:** Chrome 121 or newer.
-- **Graphics:** Anime4K and FSRCNNX need WebGPU. Without it, WebScaly uses a lighter WebGL version of Spatial Detail when possible. Plain `http://` pages do not offer WebGPU, so they use the WebGL fallback.
+- **Graphics:** Anime4K, FSRCNNX and frame generation need WebGPU. Without it, WebScaly uses a lighter WebGL version of Spatial Detail when possible. Plain `http://` pages do not offer WebGPU, so they use the WebGL fallback.
 - **Tested hardware:** development and benchmarks use one Windows 11 machine with an NVIDIA GPU. AMD and Intel GPUs, macOS, Linux and ChromeOS have not been tested.
 - **Videos that cannot be enhanced:** protected (DRM) video, video from another origin that the browser does not let extensions read, players inside closed Shadow DOM, and embedded players whose website you have not approved. Protected video is left untouched and marked "Protected".
 - **Fullscreen:** native video-element fullscreen shows the original video; the player's own fullscreen keeps enhancement.

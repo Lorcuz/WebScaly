@@ -235,8 +235,14 @@ test("isolated controls and slider preserve playback and capture-phase native ha
   const frameBox = (await page
     .locator('iframe[title="WebScaly video controls"]')
     .boundingBox())!;
+  const videoBox = (await page.locator("video").boundingBox())!,
+    toolbar = await controls
+      .locator("main")
+      .evaluate((e) => e.getBoundingClientRect());
   expect(frameBox.height).toBeLessThan(60);
-  expect(frameBox.width).toBeLessThan(600);
+  expect(Math.abs(frameBox.width - toolbar.width)).toBeLessThan(2);
+  expect(Math.abs(frameBox.height - toolbar.height)).toBeLessThan(2);
+  expect(frameBox.width).toBeLessThan(videoBox.width);
   const slider = compare.getByRole("slider");
   await slider.focus();
   await slider.press("End");
@@ -550,9 +556,17 @@ test("popup is compact, options are keyboard accessible and old generation optio
     path: "test-results/ui/settings.png",
     fullPage: true,
   });
-  await page.getByRole("radio", { name: /^Spatial Detail/ }).focus();
+  await page.getByRole("slider", { name: "Vibrance" }).focus();
   await expect(page.getByRole("tooltip")).toBeVisible();
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  // Keyboard help survives the scroll that focusing brings, but scrolling its control off screen hides it (here
+  // inside the settings column, the only part of this wide page that scrolls; the wheel over the preview moves it).
+  await page.getByRole("slider", { name: "Contrast" }).focus();
+  await expect(page.getByRole("tooltip")).toBeVisible();
+  const preview = (await page.locator(".enh-stage .frame").boundingBox())!;
+  await page.mouse.move(preview.x + 40, preview.y + 40);
+  await page.mouse.wheel(0, -4000);
   await expect(page.getByRole("tooltip")).toHaveCount(0);
   await options(page);
   for (const section of ["Websites", "Presets", "Behavior", "Diagnostics", "About"]) {
@@ -570,8 +584,11 @@ test("popup is compact, options are keyboard accessible and old generation optio
 
 test("technical help waits for hover, stays readable and dismisses with Escape", async () => {
   const page = await options();
-  const algorithm = page.getByRole("radiogroup", { name: "Algorithm" });
-  await algorithm.hover();
+  // The Colour sliders sit below the fold: scroll first, as a reader would, since scrolling hides hover help.
+  const vibrance = page.getByRole("slider", { name: "Vibrance" });
+  await vibrance.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(100);
+  await vibrance.hover();
   await page.waitForTimeout(350);
   await expect(page.getByRole("tooltip")).toHaveCount(0);
   const tip = page.getByRole("tooltip");
@@ -654,6 +671,180 @@ test("About keeps donations opt-in and contacts local until followed", async () 
   await expect(
     page.getByRole("button", { name: "Support WebScaly" }),
   ).toHaveAttribute("aria-expanded", "false");
+  expect(externalRequests).toEqual([]);
+  await page.close();
+});
+
+test("Settings keeps a large preview in place while only the settings column scrolls, and links to webscaly.com in new tabs", async () => {
+  const page = await context.newPage();
+  const errors: string[] = [],
+    externalRequests: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("request", (r) => /^https?:/.test(r.url()) && externalRequests.push(r.url()));
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  await options(page);
+  const stage = page.locator(".enh-stage"),
+    controls = page.locator(".enh-controls"),
+    frame = page.locator(".enh-stage .frame"),
+    head = page.locator(".page-head");
+  // Measure once the page's entrance animation has finished.
+  await page.locator(".page").evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)));
+  // Wide: a large 16:9 preview on the left, the settings in a column on the right.
+  const [s, c, f, h] = [(await stage.boundingBox())!, (await controls.boundingBox())!, (await frame.boundingBox())!, (await head.boundingBox())!];
+  expect(c.x).toBeGreaterThan(s.x + s.width - 1);
+  expect(f.width).toBeGreaterThan(900);
+  expect(Math.abs(f.height - (f.width * 9) / 16)).toBeLessThan(2);
+  // One picture only: the cards and sliders carry no example images of their own.
+  await expect(page.locator(".showcase, .mode-card canvas, .mode-card img, .row canvas")).toHaveCount(0);
+  // The page fits the window: the title, picker and preview stay put, and the wheel anywhere scrolls the column.
+  expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1)).toBe(true);
+  expect(await controls.evaluate((e) => e.scrollHeight > e.clientHeight + 200)).toBe(true);
+  await page.mouse.move(f.x + f.width / 3, f.y + f.height / 2);
+  await page.mouse.wheel(0, 1200);
+  await expect.poll(() => controls.evaluate((e) => e.scrollTop)).toBeGreaterThan(300);
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  expect(Math.abs((await head.boundingBox())!.y - h.y)).toBeLessThan(0.5);
+  expect(Math.abs((await frame.boundingBox())!.y - f.y)).toBeLessThan(0.5);
+  expect(Math.abs((await stage.boundingBox())!.y - s.y)).toBeLessThan(0.5);
+  // The caption and the presets sit right under the picture, inside the window.
+  const chips = page.getByRole("group", { name: "Try a preset" });
+  const k = (await chips.boundingBox())!;
+  expect(k.y).toBeGreaterThan(f.y + f.height);
+  expect(k.y + k.height).toBeLessThanOrEqual(1000);
+  await expect(chips.getByRole("button")).toHaveCount(5);
+  // A preset chip applies its picture: the chip is marked and the column shows its upscaler.
+  await chips.getByRole("button", { name: "Anime", exact: true }).click();
+  await expect(chips.getByRole("button", { name: "Anime", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".mode-card:has(input:checked) .mode-name strong", { hasText: /^Anime4K$/ })).toHaveCount(1);
+  // Each card's ratings sit behind a divider that runs the height of the card.
+  const divider = await page.locator(".enh-controls .mode-card > .meters").first().evaluate((m) => {
+    const card = m.parentElement!.getBoundingClientRect(), box = m.getBoundingClientRect();
+    return { border: getComputedStyle(m).borderLeftWidth, share: box.height / card.height };
+  });
+  expect(divider.border).toBe("1px");
+  expect(divider.share).toBeGreaterThan(0.6);
+  // The profile picker keeps its width rather than filling the header.
+  expect((await page.locator(".page-head .field").boundingBox())!.width).toBeLessThanOrEqual(260);
+  // Laptop sizes keep the same arrangement.
+  await page.setViewportSize({ width: 1366, height: 680 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1)).toBe(true);
+  const [s2, c2, k2] = [(await stage.boundingBox())!, (await controls.boundingBox())!, (await chips.boundingBox())!];
+  expect(c2.x).toBeGreaterThan(s2.x + s2.width - 1);
+  expect(k2.y + k2.height).toBeLessThanOrEqual(680);
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  // webscaly.com: plain links that open a new tab, without the opener.
+  const site = async (name: RegExp, href: string) => {
+    const link = page.getByRole("link", { name });
+    await expect(link).toHaveAttribute("href", href);
+    await expect(link).toHaveAttribute("target", "_blank");
+    await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  };
+  await site(/How the upscalers compare/, "https://webscaly.com/features/#engines");
+  await site(/Frame generation guide/, "https://webscaly.com/features/#frame-generation");
+  await page.getByRole("button", { name: "Diagnostics", exact: true }).click();
+  await site(/Troubleshooting and support/, "https://webscaly.com/help/");
+  await site(/Compatibility results/, "https://webscaly.com/compatibility/");
+  await page.getByRole("button", { name: "About", exact: true }).click();
+  await site(/Website/, "https://webscaly.com/");
+  await site(/Features/, "https://webscaly.com/features/");
+  await site(/Troubleshooting and support/, "https://webscaly.com/help/");
+  await site(/Changelog/, "https://webscaly.com/changelog/");
+  await site(/Privacy policy/, "https://webscaly.com/privacy/");
+  await page.screenshot({ animations: "disabled", path: "test-results/ui/settings-about-wide.png", fullPage: true });
+  // Narrower: the preview returns above the settings and the page scrolls as a whole.
+  await page.setViewportSize({ width: 900, height: 900 });
+  await page.getByRole("button", { name: "Enhancement", exact: true }).click();
+  const [s3, c3] = [(await stage.boundingBox())!, (await controls.boundingBox())!];
+  expect(s3.y + s3.height).toBeLessThanOrEqual(c3.y + 1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollHeight > innerHeight)).toBe(true);
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  await page.screenshot({ animations: "disabled", path: "test-results/ui/settings-wide.png" });
+  expect(externalRequests).toEqual([]);
+  expect(errors).toEqual([]);
+  await page.close();
+});
+
+test("Settings pages that fit never scroll, only editing pages report saving, and WebScaly in the sidebar links to webscaly.com", async () => {
+  const page = await context.newPage();
+  const externalRequests: string[] = [];
+  page.on("request", (r) => /^https?:/.test(r.url()) && externalRequests.push(r.url()));
+  await options(page);
+  const sections = ["Enhancement", "Websites", "Presets", "Behavior", "Diagnostics", "About"];
+  const editing = ["Enhancement", "Websites", "Presets", "Behavior"];
+  // Where the page's content ends, and how far the document scrolls.
+  const shape = () =>
+    page.evaluate(() => {
+      const main = document.querySelector<HTMLElement>("main.settings-main")!,
+        p = document.querySelector<HTMLElement>(".page")!;
+      return {
+        bottom: main.getBoundingClientRect().top + scrollY + p.offsetTop + p.offsetHeight,
+        height: innerHeight,
+        scroll: document.documentElement.scrollHeight,
+      };
+    });
+  const open = async (section: string) => {
+    await page.getByRole("button", { name: section, exact: true }).click();
+    await expect(page.locator("main.settings-main")).toHaveAttribute("data-section", section);
+    await page.locator(".page").evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)));
+  };
+  // A large monitor: every page fits, so none scrolls, and no save bar runs along the bottom of any page.
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  for (const section of sections) {
+    await open(section);
+    const s = await shape();
+    expect(s.bottom, section).toBeLessThanOrEqual(s.height);
+    expect(s.scroll, section).toBeLessThanOrEqual(s.height);
+    await expect(page.locator(".settings-footer")).toHaveCount(0);
+    // The save status exists only where settings are edited, and says nothing until something changes.
+    await expect(page.locator(".save-state")).toHaveCount(editing.includes(section) ? 1 : 0);
+    await expect(page.getByText("All changes saved")).toHaveCount(0);
+  }
+  // Smaller windows: a page whose content fits does not scroll by its padding alone; one that does not fit
+  // scrolls with room under its last group. Wide Enhancement fits the window and its column reaches the bottom.
+  for (const [width, height] of [[1920, 1080], [1600, 900], [1366, 768], [1280, 1000]]) {
+    await page.setViewportSize({ width, height });
+    for (const section of sections) {
+      await open(section);
+      const s = await shape(),
+        where = `${section} at ${width}×${height}`;
+      if (s.bottom <= s.height) expect(s.scroll, where).toBeLessThanOrEqual(s.height);
+      else expect(s.scroll, where).toBeGreaterThanOrEqual(s.bottom + 16);
+      if (section === "Enhancement" && width >= 1360) {
+        const column = (await page.locator(".enh-controls").boundingBox())!;
+        expect(Math.abs(column.y + column.height - height), where).toBeLessThan(1);
+      }
+    }
+  }
+  // A change on an editing page: "Saving…" or "All changes saved" in the space above the header (it takes no
+  // room of its own), gone again a few seconds later.
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await open("Behavior");
+  const status = page.locator(".save-state"),
+    head = (await page.locator(".page-head").boundingBox())!;
+  const slowdown = page.getByRole("switch", { name: "Suggest lowering quality" });
+  const before = await slowdown.isChecked();
+  await slowdown.click({ force: true });
+  await expect(status).toHaveText(/^(Saving…|All changes saved)$/);
+  await expect(status).toHaveText("All changes saved");
+  const box = (await status.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(head.y);
+  expect(Math.abs((await page.locator(".page-head").boundingBox())!.y - head.y)).toBeLessThan(0.5);
+  await expect(status).toHaveText("", { timeout: 8000 });
+  await slowdown.click({ force: true });
+  await expect(slowdown).toBeChecked({ checked: before });
+  await expect(status).toHaveText("All changes saved");
+  // The product name in the sidebar note is a plain link to the website in a new tab, without the opener.
+  const foot = page.locator(".sidebar .foot");
+  await expect(foot).toContainText("Processed on this device. No accounts, no uploads.");
+  const link = foot.getByRole("link", { name: /^WebScaly/ });
+  await expect(link).toHaveAttribute("href", "https://webscaly.com");
+  await expect(link).toHaveAttribute("target", "_blank");
+  await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(link).toHaveAccessibleName("WebScaly (opens in a new tab)");
+  // The version follows the link, outside it.
+  await expect(link.locator("..")).toHaveText(/^WebScaly\b.* \d+\.\d+\.\d+$/);
+  await expect(link).not.toContainText(/\d/);
   expect(externalRequests).toEqual([]);
   await page.close();
 });

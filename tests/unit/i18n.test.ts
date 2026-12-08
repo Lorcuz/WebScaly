@@ -203,6 +203,21 @@ const TIGHT: Record<string, number> = {
   popup_pill_anime: 11, popup_pill_live: 11, popup_pill_stream: 11, popup_pill_custom: 11, toolbar_loupe: 12,
   // Popup buttons: Reload page sits alone in the no-video card; the slowdown pair wraps; Switch shares a line with the banner text.
   popup_reload: 24, popup_slowdown_lower: 20, popup_slowdown_never: 22, popup_recommend_switch: 10,
+  // Frame generation in the popup's main stack: a short label beside Engine and Quality (at most 96 px), a four-way
+  // selector, and the live card's badge, which shares a line with the frame rate.
+  popup_frame_gen: 24, popup_frame_gen_quality: 14, frame_gen_off: 8, popup_fps_counter: 16, popup_frame_gen_short: 10,
+  popup_fg_display: 28, popup_fg_measuring: 16, popup_fg_source: 24, popup_fg_paused: 14, popup_fg_webgl: 20, popup_fg_error: 26,
+  // Settings: the readiness badge beside the section title and the mode cards' meters.
+  enh_fg_ready: 20, enh_fg_unready: 32, fg_meter_motion: 26, fg_meter_edges: 24, fg_meter_gpu: 18,
+  fg_level_1: 10, fg_level_2: 10, fg_level_3: 10, enh_fps_preview: 18,
+  // The Upscaling card: its hardware badge beside the title and the engine, quality and preset cards' meters.
+  enh_hw_webgpu: 32, enh_hw_webgl: 32, meter_detail: 24, meter_lines: 24, meter_sharpness: 24, meter_cleanup: 24,
+  // The on-player toolbar: "FG" and the multiplier or Off.
+  toolbar_frame_gen_off: 8,
+  // Setup's frame generation step: the display badge beside the WebGPU badge, and one line per frame rate.
+  setup_fg_display: 24, setup_fg_measuring: 28, setup_fg_up_to: 44, setup_fg_no_room: 44,
+  // The label above the preset chips under the Settings preview.
+  enh_try_preset: 28,
 };
 
 describe.each(LOCALES.filter((l) => l !== "en"))("%s catalogs", (locale: Locale) => {

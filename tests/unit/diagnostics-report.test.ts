@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { backendOf, diagnosticsReport, failureOf, presetOf, scrub, type ReportInput } from "../../src/shared/diagnostics-report";
+import { backendOf, diagnosticsReport, failureOf, frameGenLine, presetOf, scrub, type ReportInput } from "../../src/shared/diagnostics-report";
+import { frameGenText } from "../../src/shared/status-text";
+import type { FrameGenStatus } from "../../src/shared/player-status";
 import { BUILTIN_PRESETS, DEFAULTS, pictureOf } from "../../src/shared/settings-core";
 import type { Diagnostics } from "../../src/shared/player-status";
 import type { Picture } from "../../src/shared/settings-core";
@@ -67,8 +69,34 @@ describe("Copy diagnostics report", () => {
       "  Resolution: source 1280x720; working 1280x720; output 2560x1440",
       "  FPS: source 23.98; enhanced 23.9; GPU 3.46 ms",
       "  Slowdown: detected; suggested engine: anime4k",
+      "  Frame generation: off",
     ]);
     expect(text).not.toMatch(/[<>{}]/);
+  });
+  it("reports frame generation: what was asked, what runs, why, and the measured rates", () => {
+    const running: FrameGenStatus = {
+      requested: 4, multiplier: 2, quality: "balanced", state: "interpolating", reason: "capped", displayHz: 60,
+      originalFps: 29.97, outputFps: 59.94, latencyMs: 31.42, cuts: 3, missed: 1,
+    };
+    expect(frameGenLine(player({ frameGen: running }))).toBe(
+      "interpolating (capped); requested 4x; running 2x; quality balanced; display 60 Hz; fps original 30.0; output 59.9; delay 31.4 ms; scene cuts 3; missed 1",
+    );
+    expect(diagnosticsReport(input({ renderers: [player({ frameGen: running })] }))).toContain("  Frame generation: interpolating (capped); requested 4x;");
+    const bypassed: FrameGenStatus = { ...running, state: "bypassed", reason: "display", multiplier: 1, displayHz: 0, latencyMs: 0 };
+    expect(frameGenLine(player({ frameGen: bypassed }))).toMatch(/^bypassed \(display\); requested 4x; running 1x; quality balanced; display —;/);
+  });
+  it("describes frame generation in a few words for the popup and Settings", () => {
+    const g: FrameGenStatus = {
+      requested: 2, multiplier: 2, quality: "fast", state: "interpolating", displayHz: 144,
+      originalFps: 23.976, outputFps: 47.9, latencyMs: 27.8, cuts: 0, missed: 0,
+    };
+    expect(frameGenText(g)).toBe("2× · 24 → 48 fps");
+    expect(frameGenText({ ...g, requested: 4, reason: "capped" })).toBe("2× · 24 → 48 fps · lowered from 4× for this display");
+    expect(frameGenText({ ...g, state: "starting" })).toBe("Measuring the frame rate…");
+    expect(frameGenText({ ...g, state: "bypassed", reason: "display" })).toBe("Off: the display can't show more frames");
+    expect(frameGenText({ ...g, state: "bypassed", reason: "source" })).toBe("Off: the video is below 20 fps");
+    expect(frameGenText({ ...g, state: "unavailable", reason: "webgl" })).toBe("Needs WebGPU, which is not available here");
+    expect(frameGenText({ ...g, state: "bypassed" })).toBe("Measuring the display and video frame rates");
   });
   it("never contains an address, a website, a path or an e-mail, even when planted in free text", () => {
     const text = diagnosticsReport(

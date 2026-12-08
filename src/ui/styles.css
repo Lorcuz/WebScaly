@@ -645,6 +645,85 @@ svg {
   color: var(--text-2);
   font-weight: 600;
 }
+.stage .size {
+  color: var(--text-2);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+/* Hold for original and Snapshot sit at the end of the card's first line. */
+/* The buttons overhang the line (negative margins) so the card is no taller than with text alone. */
+.stage .stat.head {
+  align-items: center;
+}
+.card-actions {
+  display: flex;
+  gap: 2px;
+  margin: -6px -7px -6px auto;
+}
+.card-actions .iconbtn {
+  width: 28px;
+  height: 28px;
+}
+.card-actions .iconbtn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.card-actions .iconbtn:active:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--accent);
+}
+.stage .value {
+  font-variant-numeric: tabular-nums;
+}
+/* Frame generation in the live card: an accent badge while it runs, a quiet one with the reason when it cannot. */
+.fg-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  margin: -2px 0;
+  padding: 1px 8px;
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+.fg-badge > i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 25%, transparent);
+  animation: fg-pulse 1.6s var(--ease) infinite;
+}
+@keyframes fg-pulse {
+  50% {
+    box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 10%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fg-badge > i {
+    animation: none;
+  }
+}
+.fg-badge.off {
+  border-color: var(--line-strong);
+  background: transparent;
+  color: var(--text-2);
+  font-weight: 500;
+  cursor: help;
+}
+.fg-badge.off s {
+  color: var(--muted);
+}
+.fg-badge[data-help]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .stage .hint-text {
   cursor: help;
   text-decoration: underline dotted #9aafbd80;
@@ -925,7 +1004,27 @@ svg {
   align-items: center;
   gap: 6px 8px;
 }
-.picture > .label {
+/* A box per feature (upscaling, frame generation); the boxes share the label column (subgrid). */
+.pick-box {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+  row-gap: 5px;
+  padding: 5px 5px 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+/* Engine, Quality, Frame gen and (while a multiplier is on) Interpolation: compact rows of one-line options. */
+.picture .seg label {
+  min-height: 28px;
+}
+.pick-box > .label,
+.picture .seg label > span {
+  white-space: nowrap;
+}
+.pick-box > .label {
   min-width: 52px;
 }
 /* One-click presets in the popup: three presets and "Custom" (opens fine-tuning), as one segmented row. */
@@ -944,7 +1043,7 @@ svg {
   justify-content: center;
   gap: 3px;
   min-width: 0;
-  min-height: 30px;
+  min-height: 28px;
   padding: 0 4px;
   border: 0;
   border-radius: 6px;
@@ -999,16 +1098,15 @@ svg {
   display: grid;
   gap: 6px;
 }
-.tools .toggles,
-.tools .actions-row {
-  display: grid;
-  gap: 6px;
-}
+/* Four toggles in one row, each as wide as its label needs and sharing what is left. */
 .tools .toggles {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
+  gap: 5px;
 }
-.tools .actions-row {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.tools .toggles .tool {
+  flex: 1 1 auto;
+  gap: 4px;
+  padding: 6px 6px;
 }
 .tool {
   display: flex;
@@ -1098,6 +1196,22 @@ svg {
 /* The card is extra content in a popup Chrome caps at 600 px: sections sit a little closer while it shows. */
 .popup:has(.embed-steps) {
   gap: 8px;
+}
+/* With the card shown, the footer hint gives way (the shortcut is also in Settings → Behavior, the version in
+   Settings → About), so the popup still never scrolls. */
+.popup:has(.embed-steps) > footer {
+  display: none;
+}
+/* The two setting boxes tighten a little too (option rows stay 26 px, above the 24 px minimum target). */
+.popup:has(.embed-steps) .picture {
+  row-gap: 4px;
+}
+.popup:has(.embed-steps) .pick-box {
+  row-gap: 4px;
+  padding-block: 3px;
+}
+.popup:has(.embed-steps) .picture .seg label {
+  min-height: 26px;
 }
 .embed-steps {
   display: grid;
@@ -1294,13 +1408,50 @@ kbd {
   color: var(--muted);
   font-size: 12px;
 }
+.sidebar .foot a {
+  color: var(--accent);
+  font-weight: 500;
+  text-decoration: none;
+}
+.sidebar .foot a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+/* The main area: each page is a centred column (see "Settings: page layout"). */
 .settings-main {
+  --pad-top: 36px;
+  --pad-x: 44px;
+  position: relative;
   width: 100%;
-  max-width: 880px;
-  padding: 36px 44px 48px;
+  min-width: 0;
+  padding: var(--pad-top) var(--pad-x) 40px;
   display: grid;
   gap: 28px;
   align-content: start;
+}
+/* A page whose content fits the window keeps no bottom padding (the breathing room under the last group
+   when a page scrolls), so it never scrolls by the padding alone. */
+.settings-main[data-fits] {
+  padding-bottom: 0;
+}
+/* Whether changes are saved (editing pages only): in the space above the page header, at the right edge of
+   the page column, so it takes no room of its own. */
+.settings-main > .save-state {
+  position: absolute;
+  top: calc(var(--pad-top) / 2 - 8px);
+  right: calc(var(--pad-x) + max(0px, (100% - 2 * var(--pad-x) - var(--page-max)) / 2));
+  width: auto;
+  max-width: calc(100% - 2 * var(--pad-x));
+  margin: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.settings-main > .save-state.failed {
+  color: var(--warn);
 }
 .page-head {
   display: flex;
@@ -1405,6 +1556,255 @@ kbd {
 .row.site-row {
   grid-template-columns: minmax(0, 1fr) auto;
 }
+/* ---------- Comparison-card groups (Settings: Upscaling, Frame generation, built-in presets) ---------- */
+.card-group .group-heading {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.card-group .fg-reset {
+  margin-left: auto;
+}
+.ready-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.ready-badge > i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.ready-badge.ok {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.ready-badge.warn {
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+  color: var(--warn);
+}
+.ready-badge.small {
+  gap: 5px;
+  padding: 0 7px;
+  font-size: 11px;
+}
+.ready-badge.small > i {
+  width: 5px;
+  height: 5px;
+}
+.mode-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 8px;
+}
+.mode-card {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: 12px 12px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  cursor: pointer;
+  transition:
+    border-color var(--fast) ease,
+    background var(--fast) ease;
+}
+.mode-card input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.mode-card:hover:not(:has(input:disabled)) {
+  border-color: var(--line-strong);
+}
+.mode-card:has(input:checked) {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.mode-card:has(input:checked) .mode-name strong {
+  color: var(--accent);
+}
+.mode-card:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.mode-card:has(input:disabled) {
+  opacity: 0.55;
+  cursor: default;
+}
+.mode-card:has(input:disabled) input {
+  cursor: default;
+}
+.mode-name {
+  display: grid;
+  gap: 1px;
+}
+.mode-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.mode-name strong {
+  font-weight: 600;
+}
+.mode-name small,
+.mode-desc {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.mode-name small {
+  color: var(--text-2);
+}
+.meters {
+  display: grid;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.meter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.meter i {
+  display: inline-flex;
+  flex: none;
+  gap: 3px;
+}
+.meter b {
+  width: 14px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--line-strong);
+}
+.meter i[data-level="1"] b:nth-child(-n + 1),
+.meter i[data-level="2"] b:nth-child(-n + 2),
+.meter i[data-level="3"] b:nth-child(-n + 3) {
+  background: var(--accent);
+}
+.preset-meta {
+  padding: 0 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.6;
+}
+/* Settings sliders: what the setting changes on screen, then when to use it. */
+.slider-desc {
+  display: grid;
+  gap: 3px;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.slider-desc .when {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--text-2);
+}
+.slider-desc .when svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--accent);
+}
+/* The FPS counter switch with a miniature of the pill as it appears on the video. */
+.row.fps-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.row.fps-row > .switch {
+  grid-column: auto;
+}
+.fps-preview {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  margin: 0;
+  transition: opacity var(--fast) ease;
+}
+.fps-preview.dim {
+  opacity: 0.5;
+}
+.fps-preview figcaption {
+  color: var(--muted);
+  font-size: 11px;
+}
+.fps-preview .fps-pill {
+  position: relative;
+}
+.fps-preview::before {
+  content: "";
+  grid-area: 1 / 1;
+  width: 150px;
+  height: 64px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background:
+    radial-gradient(120% 90% at 80% 110%, #2c4a5a 0%, transparent 60%),
+    linear-gradient(160deg, #1d2b35 0%, #0b1117 70%);
+}
+.fps-pill {
+  grid-area: 1 / 1;
+  align-self: start;
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px;
+  padding: 3px 10px 3px 9px;
+  border: 1px solid #ffffff24;
+  border-radius: 999px;
+  background: #0b1117b3;
+  box-shadow: 0 2px 10px #00000059;
+  color: #dfe7ee;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.fps-pill b {
+  color: #fff;
+  font-weight: 600;
+}
+.fps-pill.fg {
+  border-color: #79dfbd59;
+}
+.fps-pill.fg::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px #79dfbd33, 0 0 6px #79dfbd99;
+}
+.fps-pill.fg b {
+  color: var(--accent);
+}
+@media (max-width: 560px) {
+  .row.fps-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .row.site-row .host {
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -1426,15 +1826,6 @@ kbd {
   padding: 22px 16px;
   color: var(--muted);
   text-align: center;
-}
-.settings-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-  padding-top: 16px;
-  border-top: 1px solid var(--line);
-  color: var(--muted);
-  font-size: 12px;
 }
 .notice {
   padding: 10px 14px;
@@ -1493,15 +1884,14 @@ kbd {
 
 /* Diagnostics */
 .facts {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   border: 1px solid var(--line);
   border-radius: var(--radius);
   overflow: hidden;
   background: var(--surface);
 }
 .facts div {
-  flex: 1 1 150px;
   display: grid;
   align-content: start;
   gap: 4px;
@@ -1613,12 +2003,6 @@ pre {
   color: var(--muted);
   font-size: 13px;
   line-height: 1.55;
-}
-.about-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 24px;
-  align-items: start;
 }
 .contact-link {
   display: flex;
@@ -1800,7 +2184,9 @@ pre {
     grid-template-columns: 200px minmax(0, 1fr);
   }
   .settings-main {
-    padding: 28px 24px 40px;
+    --pad-top: 28px;
+    --pad-x: 24px;
+    padding-bottom: 32px;
   }
   .row {
     grid-template-columns: minmax(0, 1fr);
@@ -1817,9 +2203,6 @@ pre {
   .privacy-points li + li {
     border-left: 0;
     border-top: 1px solid var(--line);
-  }
-  .about-grid {
-    grid-template-columns: 1fr;
   }
 }
 @media (max-width: 640px) {
@@ -1841,7 +2224,9 @@ pre {
     display: none;
   }
   .settings-main {
-    padding: 22px 16px 32px;
+    --pad-top: 22px;
+    --pad-x: 16px;
+    padding-bottom: 24px;
   }
   .page-head .field {
     width: 100%;
@@ -2052,10 +2437,64 @@ pre {
 .choices .choice-note.warn {
   color: var(--warn);
 }
+/* Chrome still grants every website after "Ask for each website" (Site access set in Chrome's own menu). */
+.choices .still-all {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
+  line-height: 1.5;
+}
+.choices .still-all p {
+  flex: 1 1 260px;
+  margin: 0;
+}
 
-/* Engine levels: name and use on the left, the level control on the right. */
+/* Upscaler levels and frame generation: name and use on the left, the control on the right. */
 .levels .level-row {
   grid-template-columns: minmax(0, 1fr) minmax(0, 380px);
+}
+/* Setup's frame generation: what this browser and display allow, then the choices. */
+.fg-setup {
+  display: grid;
+  gap: 12px;
+}
+.fg-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fg-fit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.fg-fit li {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.fg-fit li::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.fg-fit li[data-fits="false"] {
+  color: var(--muted);
+}
+.fg-fit li[data-fits="false"]::before {
+  background: var(--line-strong);
 }
 
 /* Settings sidebar: Setup opens its own tab. */
@@ -2074,4 +2513,311 @@ pre {
     padding-left: 16px;
     padding-right: 16px;
   }
+}
+
+/* ---------- Settings: page layout ---------- */
+/* Each page is one centred column sized to its content, so forms and lists keep a readable width on any
+   monitor and nothing stretches across a wide one; Enhancement gets room for a large preview. The header and
+   notices follow the page's column, and the save status its right edge. */
+.settings-main {
+  --page-max: 1080px;
+}
+.settings-main[data-section="Enhancement"] {
+  --page-max: 1560px;
+}
+.settings-main[data-section="Websites"] {
+  --page-max: 920px;
+}
+.settings-main > * {
+  width: 100%;
+  max-width: var(--page-max);
+  margin-inline: auto;
+}
+.page {
+  container: page / inline-size;
+}
+/* Lists of rows stack their label and control when they are narrow, wherever they sit; inline rows (a
+   website, a shortcut) keep their name and actions on one line. */
+.settings-main .rows {
+  container-type: inline-size;
+}
+.row.inline {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.row.inline .controls {
+  justify-content: flex-end;
+}
+@container (max-width: 540px) {
+  .row:not(.inline) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .row > .control {
+    justify-self: start;
+  }
+  .row > .control > .seg {
+    min-width: 0;
+  }
+  .row:not(.inline) .controls {
+    justify-content: flex-start;
+  }
+}
+/* Two balanced columns of groups (Behavior, Diagnostics, About), one column when the page is narrow. */
+.page-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px;
+  align-items: start;
+}
+.page-stack {
+  display: grid;
+  gap: 28px;
+  align-content: start;
+  min-width: 0;
+}
+@container page (max-width: 820px) {
+  .page-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* Paragraphs keep a readable line length in wide groups. */
+.measure {
+  max-width: 75ch;
+}
+/* Text fields keep a sensible width instead of filling the page. */
+.add-site {
+  max-width: 600px;
+}
+/* Enhancement: a large live preview with one-click presets under it. Stacked, it is as large as the page
+   allows while the settings below stay in reach; on wide pages it stays in view beside a settings column. */
+.enh {
+  display: grid;
+  gap: 28px;
+  align-items: start;
+}
+.enh-stage,
+.enh-controls {
+  min-width: 0;
+}
+.enh-stage {
+  display: grid;
+  gap: 14px;
+  width: 100%;
+  max-width: calc(66vh * 16 / 9);
+  justify-self: center;
+}
+.enh-controls {
+  display: grid;
+  gap: 28px;
+}
+/* Wide windows (a page of at least 1044 px beside the 228 px sidebar): the preview and its presets on the
+   left, the settings in a column on the right. */
+@media (min-width: 1360px) {
+  .enh {
+    grid-template-columns: minmax(0, 1fr) clamp(440px, 36%, 560px);
+    gap: 32px;
+  }
+  .enh-stage {
+    position: sticky;
+    top: 24px;
+    max-width: none;
+  }
+  /* Very short windows, where the page scrolls as a whole: the preview shrinks so the sticky column fits. */
+  .enh-stage .screen {
+    width: 100%;
+    max-width: calc((100vh - 180px) * 16 / 9);
+    justify-self: center;
+  }
+}
+/* Wide windows of usual height: the page fits the window. The title, profile picker, preview and presets stay
+   where they are and only the settings column scrolls, down to the window's bottom edge; the mouse wheel
+   anywhere on the page scrolls it too. */
+@media (min-width: 1360px) and (min-height: 560px) {
+  .settings-main[data-section="Enhancement"] {
+    /* The preview fits the window's height, so a large monitor can give it more width. */
+    --page-max: 2000px;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding-bottom: 0;
+  }
+  .settings-main[data-section="Enhancement"] > .page {
+    flex: 1 1 0;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .enh {
+    height: 100%;
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
+  }
+  /* The preview is as wide as its column, or less when the window is short: the caption and presets stay
+     right under it and always fit, with the room under them that the settings column leaves under its last
+     card. */
+  .enh-stage {
+    position: static;
+    container: stage / size;
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 28px;
+  }
+  .enh-stage .screen {
+    max-width: none;
+    flex: 0 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .enh-stage .frame-fit {
+    container-type: size;
+    flex: 0 1 auto;
+    height: calc(100cqw * 9 / 16);
+    min-height: 160px;
+  }
+  .enh-stage .frame {
+    width: min(100cqw, 100cqh * 16 / 9);
+    margin-inline: auto;
+  }
+  /* The column scrolls on its own; the extra inline padding keeps focus rings and the scroll bar clear of the
+     cards, which still line up with the profile picker above. */
+  /* Positioned, so it also clips the visually hidden inputs placed against the page. */
+  .enh-controls {
+    position: relative;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    align-content: start;
+    margin: -4px -18px 0 -4px;
+    padding: 4px 18px 28px 4px;
+  }
+}
+.preset-picks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.preset-picks .chip {
+  min-height: 30px;
+  padding: 0 12px;
+  font-size: 12.5px;
+}
+/* Two related groups side by side when there is room for both. */
+.group-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
+  gap: 28px;
+  align-items: start;
+}
+/* Comparison cards in a narrow column (the settings column beside the preview, a phone): one card per line,
+   ratings beside the text, then under it when even that is too narrow. */
+@container (max-width: 620px) {
+  .mode-cards {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .mode-card {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 16px;
+  }
+  .mode-card > .mode-name,
+  .mode-card > .mode-desc {
+    grid-column: 1;
+  }
+  /* A divider runs the height of the card between the description and the ratings. */
+  .mode-card > .meters {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: stretch;
+    align-content: center;
+    min-width: 166px;
+    padding: 0 0 0 16px;
+    border-top: 0;
+    border-left: 1px solid var(--line);
+  }
+}
+@container (max-width: 420px) {
+  .mode-card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mode-card > .meters {
+    grid-column: 1;
+    grid-row: auto;
+    min-width: 0;
+    padding: 8px 0 0;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+}
+/* Built-in presets: one row each (what it is for, the ratings, Apply); the preset in use is marked. */
+.preset-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 211px auto;
+  align-items: center;
+  gap: 8px 28px;
+  padding: 14px 16px;
+}
+.preset-item .mode-name {
+  gap: 3px;
+}
+.preset-item .mode-desc {
+  max-width: 75ch;
+  margin-top: 2px;
+}
+/* A divider between the description and the ratings, as on the comparison cards. */
+.preset-item .meters {
+  align-self: stretch;
+  align-content: center;
+  padding: 0 0 0 20px;
+  border-top: 0;
+  border-left: 1px solid var(--line);
+}
+.preset-item > .btn {
+  justify-self: end;
+  min-width: 84px;
+  justify-content: center;
+}
+.preset-item.current {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.preset-item.current .mode-name strong {
+  color: var(--accent);
+}
+@container (max-width: 640px) {
+  .preset-item {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .preset-item .meters {
+    grid-column: 1;
+    grid-row: 2;
+    padding: 8px 0 0;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+  .preset-item > .btn {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+}
+
+/* ---------- Settings: links to webscaly.com ---------- */
+.group > header .group-links {
+  margin-top: 3px;
+}
+.site-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.site-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.site-link .external-mark {
+  flex: none;
+  opacity: 0.8;
 }

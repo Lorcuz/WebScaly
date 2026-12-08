@@ -12,7 +12,8 @@ export interface Plan {
   steps: Msg[];
 }
 /**
- * The saved settings, lightened only by battery saver (Fast quality and at most 1080p while unplugged).
+ * The saved settings, lightened only by battery saver (Fast quality, Fast interpolation and at most 1080p
+ * while unplugged).
  * Slowdowns never change the plan: the popup offers "Lower quality" and the user decides.
  */
 export function plan(saved: Settings, battery = false): Plan {
@@ -20,6 +21,7 @@ export function plan(saved: Settings, battery = false): Plan {
   const steps: Msg[] = [];
   if (battery) {
     settings.quality = "fast";
+    settings.frameGenQuality = "fast";
     settings.maxHeight = Math.min(settings.maxHeight, 1080);
     steps.push(msg("note_battery"));
   }

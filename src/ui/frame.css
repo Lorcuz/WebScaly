@@ -79,6 +79,31 @@ button.loupe .zoom {
   line-height: 1;
   color: var(--accent);
 }
+/* Frame generation: "FG" and the multiplier; the multiplier takes the accent while one is on. */
+button.fg {
+  gap: 4px;
+  padding: 0 8px;
+  font-variant-numeric: tabular-nums;
+}
+button.fg .tag {
+  padding: 1px 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 9.5px;
+  letter-spacing: 0.4px;
+  line-height: 1.2;
+}
+button.fg .value {
+  min-width: 2.1em;
+  font-weight: 600;
+  text-align: left;
+}
+button.fg.on {
+  color: var(--accent);
+}
+button.fg.on .tag {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
 button.power {
   font-weight: 600;
   color: var(--text);
@@ -139,16 +164,17 @@ input:focus-visible {
 main[data-narrow="1"] .comparison span {
   display: none;
 }
-main[data-compact="1"] .power span,
-main[data-compact="2"] .power span,
-main[data-compact="3"] .power span,
-main[data-compact="1"] .sep,
-main[data-compact="2"] .sep,
-main[data-compact="3"] .sep,
-main[data-compact="2"] #quality,
-main[data-compact="3"] #quality,
-main[data-compact="3"] #engine {
+/* Narrow players drop, in order: the label and separators; the quality menu and FPS button; the engine
+   menu, with frame generation reduced to its FG tag (mint while on); then frame generation. All of them
+   stay in the popup. */
+main:is([data-compact="1"], [data-compact="2"], [data-compact="3"], [data-compact="4"]) :is(.power span, .sep),
+main:is([data-compact="2"], [data-compact="3"], [data-compact="4"]) :is(#quality, #fps),
+main:is([data-compact="3"], [data-compact="4"]) :is(#engine, .fg .value),
+main[data-compact="4"] #framegen {
   display: none;
+}
+main:is([data-compact="3"], [data-compact="4"]) button.fg {
+  padding: 0 6px;
 }
 .comparison .after {
   color: var(--accent);

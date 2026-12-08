@@ -5,7 +5,7 @@ import { useStore, type Store } from "./state";
 import { Feedback } from "./components";
 import { isExtension } from "./client";
 import { useLocale } from "./i18n";
-import { AccessChoice, EngineLevels, LanguagePicker, StartSteps } from "./setup-parts";
+import { AccessChoice, EngineLevels, FrameGenSetup, LanguagePicker, StartSteps } from "./setup-parts";
 
 function Step({ n, title, note, children }: { n: number; title: string; note?: string; children: ReactNode }) {
   return (
@@ -68,7 +68,10 @@ function Setup() {
             <Step n={2} title={t("setup_quality_title")} note={t("setup_quality_note")}>
               <EngineLevels store={store} />
             </Step>
-            <Step n={3} title={t("setup_start_title")}>
+            <Step n={3} title={t("enh_frame_gen")} note={t("setup_fg_note")}>
+              <FrameGenSetup store={store} />
+            </Step>
+            <Step n={4} title={t("setup_start_title")}>
               <StartSteps store={store} />
             </Step>
             <footer className="setup-foot">

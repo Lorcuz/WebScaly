@@ -239,11 +239,57 @@ function layoutProblems() {
     }
   return problems;
 }
+/** Settings: the page is a centred column, text fields and pickers keep a readable width, side-by-side columns
+ *  share the width, and on wide windows Enhancement fits the window with only its settings column scrolling. */
+function pageShape() {
+  const problems: string[] = [];
+  const main = document.querySelector<HTMLElement>("main.settings-main"),
+    page = document.querySelector<HTMLElement>(".page");
+  if (!main || !page) return problems;
+  const m = main.getBoundingClientRect(),
+    p = page.getBoundingClientRect(),
+    s = getComputedStyle(main);
+  const left = p.left - m.left - parseFloat(s.paddingLeft),
+    right = m.right - parseFloat(s.paddingRight) - p.right;
+  if (Math.abs(left - right) > 2) problems.push(`the page column is off centre (${Math.round(left)}px left, ${Math.round(right)}px right)`);
+  for (const field of page.querySelectorAll<HTMLElement>('input[type="text"], input[type="url"], input[type="search"], input:not([type]), select, textarea')) {
+    const w = field.getBoundingClientRect().width;
+    if (w > 640) problems.push(`a ${field.tagName.toLowerCase()} stretches to ${Math.round(w)}px`);
+  }
+  for (const columns of page.querySelectorAll(".page-columns")) {
+    const [a, b] = [...columns.children].map((c) => c.getBoundingClientRect());
+    if (a && b && Math.abs(a.top - b.top) < 2) {
+      const share = Math.min(a.width, b.width) / (a.width + b.width);
+      if (share < 0.35) problems.push(`side-by-side columns are lopsided (${Math.round(share * 100)}%)`);
+    }
+  }
+  if (main.dataset.section === "Enhancement" && innerWidth >= 1360 && innerHeight >= 560) {
+    if (document.documentElement.scrollHeight > innerHeight + 1) problems.push("Enhancement scrolls as a whole instead of its settings column");
+    const stage = document.querySelector(".enh-stage")!.getBoundingClientRect(),
+      controls = document.querySelector(".enh-controls")!.getBoundingClientRect(),
+      chips = document.querySelector(".preset-picks")!.getBoundingClientRect();
+    if (stage.width < controls.width) problems.push("the preview column is narrower than the settings column");
+    if (chips.bottom > innerHeight) problems.push("the preset chips fall below the window");
+  }
+  return problems;
+}
 const LAYOUT_LOCALES = ["en", "ru", "de", "pl", "tr", "ja", "zh-CN"] as const;
 const diagnostics = (state: string, extra: object = {}) => ({
   state, message: "raw", algorithm: "anime4k", quality: "quality", sourceFps: 30, outputFps: 30, gpuMs: 4.2, dropped: 3, decoded: 900,
   resolution: "1280×720 → 2560×1440", backend: "WebGPU", ...extra,
 });
+// Frame generation (0.8) running at a lower multiplier than requested, with the measured rates.
+const FRAME_GEN = {
+  requested: 4, multiplier: 2, quality: "balanced", state: "interpolating", reason: "capped", displayHz: 60,
+  originalFps: 29.97, outputFps: 59.94, latencyMs: 31.4, cuts: 2, missed: 0,
+};
+const interpolating = (extra: object = {}) => diagnostics("active", { frameGen: FRAME_GEN, fps: { original: 29.97, output: 59.94 }, ...extra });
+// Frame generation chosen but not running: the card names the reason where the size was.
+const bypassed = (reason: string, extra: object = {}) =>
+  diagnostics("active", { frameGen: { ...FRAME_GEN, multiplier: 1, state: "bypassed", reason, outputFps: 29.97 }, ...extra });
+// The profile's own frame generation setting: the popup's row then shows its interpolation mode beside it.
+const FG_ON = { frameGen: 4, frameGenQuality: "balanced" };
+const EMBEDS = [{ origin: "https://player.long-video-platform-example.com", approved: false }, { origin: "https://cdn.second-embedded-player.example.net", approved: false }];
 const STATES: Record<string, object> = {
   enhancing: { videos: 1, renderers: [diagnostics("active", { quality: "fast", adaptive: "Battery saver", adaptiveSteps: [{ key: "note_battery" }], picture: { quality: "fast", maxHeight: 1080 } })], embeds: [], frames: [{ frameId: 0, origin, videos: 1 }] },
   // 0.7 banners: one at a time (a slowdown comes before an engine suggestion), alone and with the embed card.
@@ -252,6 +298,15 @@ const STATES: Record<string, object> = {
   "enhancing with an embedded player, slowdown": { videos: 1, renderers: [diagnostics("active", { slowdown: true })], embeds: [{ origin: "https://player.long-video-platform-example.com", approved: false }, { origin: "https://cdn.second-embedded-player.example.net", approved: false }], frames: [{ frameId: 0, origin, videos: 1 }] },
   "enhancing with an embedded player, suggestion": { videos: 1, renderers: [diagnostics("active", { hint: "live", recommend: "fsrcnnx" })], embeds: [{ origin: "https://player.long-video-platform-example.com", approved: false }, { origin: "https://cdn.second-embedded-player.example.net", approved: false }], frames: [{ frameId: 0, origin, videos: 1 }] },
   // No player attached: the reload hint and button.
+  // Frame generation sits beside Engine and Quality, with its mode while a multiplier is on; the live card shows
+  // "30 → 60 fps" and a "2× · Balanced" badge, or why nothing is interpolated, on its existing lines.
+  interpolating: { settings: FG_ON, videos: 1, renderers: [interpolating()], embeds: [], frames: [{ frameId: 0, origin, videos: 1 }] },
+  "interpolating, slowdown": { settings: FG_ON, videos: 1, renderers: [interpolating({ slowdown: true })], embeds: [], frames: [{ frameId: 0, origin, videos: 1 }] },
+  "interpolating with an embedded player, suggestion": { settings: FG_ON, videos: 1, renderers: [interpolating({ hint: "live", recommend: "fsrcnnx" })], embeds: EMBEDS, frames: [{ frameId: 0, origin, videos: 1 }] },
+  "interpolating with an embedded player, slowdown": { settings: FG_ON, videos: 1, renderers: [interpolating({ slowdown: true })], embeds: EMBEDS, frames: [{ frameId: 0, origin, videos: 1 }] },
+  "frame generation at the display limit with an embedded player, suggestion": { settings: FG_ON, videos: 1, renderers: [bypassed("display", { hint: "live", recommend: "fsrcnnx" })], embeds: EMBEDS, frames: [{ frameId: 0, origin, videos: 1 }] },
+  "frame generation needs WebGPU": { settings: FG_ON, videos: 1, renderers: [bypassed("webgl", { backend: "WebGL 2" })], embeds: [], frames: [{ frameId: 0, origin, videos: 1 }] },
+  "fine-tuning, frame generation": { settings: FG_ON, videos: 1, renderers: [interpolating()], embeds: [], frames: [{ frameId: 0, origin, videos: 1 }] },
   "no video": { videos: 0, renderers: [], embeds: [], frames: [] },
   "enhancing with an embedded player": { videos: 1, renderers: [diagnostics("active")], embeds: [{ origin: "https://player.long-video-platform-example.com", approved: false }, { origin: "https://cdn.second-embedded-player.example.net", approved: false }], frames: [{ frameId: 0, origin, videos: 1 }] },
   // Access to all websites (Setup): the card says "Not turned on" and offers "Turn on".
@@ -295,10 +350,13 @@ test.describe("layout in long and CJK languages", () => {
     test.setTimeout(300000);
     const findings: string[] = [];
     // Tallest popup per language, kept for the report (test-results/layout/popup-heights.json).
-    const tallest: Record<string, { height: number; state: string }> = {};
+    const tallest: Record<string, { height: number; state: string }> = {},
+      tallestFrameGen: Record<string, { height: number; state: string }> = {},
+      heights: Record<string, number> = {},
+      blocks: Record<string, string[]> = {};
     for (const locale of LAYOUT_LOCALES) {
-      await configure(worker, locale);
-      for (const [name, status] of Object.entries(STATES))
+      for (const [name, status] of Object.entries(STATES)) {
+        await configure(worker, locale, (status as { settings?: object }).settings ?? {});
         for (const width of [360, 380]) {
           const popup = await context.newPage();
           await popup.addInitScript((s) => {
@@ -328,27 +386,66 @@ test.describe("layout in long and CJK languages", () => {
           if (name.endsWith("slowdown")) await expect(popup.locator(".stage .slowdown")).toBeVisible();
           if (name.endsWith("suggestion")) await expect(popup.locator(".recommend")).toBeVisible();
           if (name === "no video") await expect(popup.locator(".stage .reload .btn")).toBeVisible();
+          if (name.startsWith("interpolating")) {
+            await expect(popup.locator(".stage")).toContainText("30 → 60 fps");
+            await expect(popup.locator(".stage .fg-badge.on")).toContainText("2× · ");
+          }
+          if (name.startsWith("frame generation")) await expect(popup.locator(".stage .fg-badge.off")).toBeVisible();
+          // Frame generation on: a fourth row of segmented buttons for the interpolation mode, under the
+          // multiplier; absent while Off.
+          const fgOn = !!(status as { settings?: object }).settings;
+          await expect(popup.locator(".picture .seg")).toHaveCount(fgOn ? 4 : 3);
+          // Every row label and option on one line (cut text and overlaps are checked below; wrapping is not).
+          const wrapped = await popup.locator(".picture").evaluate((p) =>
+            [...p.querySelectorAll<HTMLElement>(".pick-box > .label, .seg label > span")]
+              .filter((el) => {
+                const r = el.getClientRects();
+                const line = parseFloat(getComputedStyle(el).lineHeight) || parseFloat(getComputedStyle(el).fontSize) * 1.4;
+                return r.length > 1 || el.getBoundingClientRect().height > line * 1.5;
+              })
+              .map((el) => el.textContent),
+          );
+          for (const w of wrapped) findings.push(`${locale} popup ${name} ${width}px: "${w}" wraps onto a second line`);
+          // Custom expanded: checked for overflow and overlaps only (it may scroll).
+          const expanded = name.startsWith("fine-tuning");
+          if (expanded) {
+            await popup.locator(".preset-row .tune").click();
+            await expect(popup.locator(".fine-tune")).toBeVisible();
+          }
           for (const p of await popup.evaluate(layoutProblems)) findings.push(`${locale} popup ${name} ${width}px: ${p}`);
           // Chrome caps an extension popup at 600 px; taller content would scroll.
           const height = await popup.locator("main.popup").evaluate((e) => Math.ceil(e.getBoundingClientRect().height));
-          if (height > 600) findings.push(`${locale} popup ${name} ${width}px: ${height}px tall, over Chrome's 600 px popup limit`);
-          if (height > (tallest[locale]?.height ?? 0)) tallest[locale] = { height, state: `${name} ${width}px` };
+          if (!expanded && height > 600) findings.push(`${locale} popup ${name} ${width}px: ${height}px tall, over Chrome's 600 px popup limit`);
+          if (!expanded) heights[`${locale} ${width}px ${name}`] = height;
+          // The blocks of the tallest states, for finding room when a state comes close to the limit.
+          if (!expanded && height > 570 && width === 360)
+            blocks[`${locale} ${name}`] = await popup.locator("main.popup").evaluate((m) =>
+              [...m.children].map((c) => `${c.tagName.toLowerCase()}.${(c as HTMLElement).className.split(" ")[0]}: ${Math.round(c.getBoundingClientRect().height)}`),
+            );
+          if (!expanded && height > (tallest[locale]?.height ?? 0)) tallest[locale] = { height, state: `${name} ${width}px` };
+          if ((status as { settings?: object }).settings && !expanded && height > (tallestFrameGen[locale]?.height ?? 0))
+            tallestFrameGen[locale] = { height, state: `${name} ${width}px` };
           if (locale !== "en" && width === 360) await popup.screenshot({ path: `test-results/layout/popup-${locale}-${name.replace(/\W+/g, "-")}.png`, fullPage: true });
           await popup.close();
         }
+      }
     }
     await mkdir(resolve("test-results/layout"), { recursive: true });
     await writeFile(resolve("test-results/layout/popup-heights.json"), JSON.stringify(tallest, null, 2));
+    await writeFile(resolve("test-results/layout/popup-heights-frame-gen.json"), JSON.stringify(tallestFrameGen, null, 2));
+    await writeFile(resolve("test-results/layout/popup-heights-all.json"), JSON.stringify({ heights, blocks }, null, 2));
     expect(findings).toEqual([]);
   });
 
   test("Setup and every Settings section fit", async () => {
-    test.setTimeout(300000);
+    test.setTimeout(600000);
     const findings: string[] = [];
     const page = await context.newPage();
     for (const locale of LAYOUT_LOCALES) {
       await configure(worker, locale);
-      for (const width of [1280, 760]) {
+      // Large and wide desktop windows (Settings then uses its width: a preview beside a settings column,
+      // side-by-side groups), a laptop, a half-width window and a phone.
+      for (const width of [2560, 1920, 1600, 1280, 760, 390]) {
         await page.setViewportSize({ width, height: 900 });
         await page.goto(`chrome-extension://${id}/setup.html`);
         await expect(page.locator("html")).toHaveAttribute("lang", locale);
@@ -359,6 +456,7 @@ test.describe("layout in long and CJK languages", () => {
           await expect(page.locator("html")).toHaveAttribute("lang", locale);
           await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
           for (const p of await page.evaluate(layoutProblems)) findings.push(`${locale} ${section} ${width}px: ${p}`);
+          for (const p of await page.evaluate(pageShape)) findings.push(`${locale} ${section} ${width}px: ${p}`);
         }
       }
     }

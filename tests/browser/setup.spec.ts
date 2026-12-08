@@ -60,6 +60,36 @@ test("installing opens Setup, which shows Chrome's grant and every engine's leve
   expect(await installed.locator(".setup-step p").first().evaluate((e) => parseFloat(getComputedStyle(e).fontSize))).toBeGreaterThanOrEqual(13);
 });
 
+test("Setup's frame generation step shows WebGPU and the display, and sets the defaults for new websites", async () => {
+  await expect(installed.getByText("Four quick choices.", { exact: false })).toBeVisible();
+  const step = installed.getByRole("region", { name: "Frame generation", exact: true });
+  await expect(step).toBeVisible();
+  // Plain status: WebGPU, then the display's measured refresh rate and what fits on it for common frame rates.
+  await expect(step.locator(".fg-status")).toContainText(/WebGPU ready|Unavailable: needs WebGPU/);
+  await expect(step.locator(".fg-status")).toContainText(/Display: \d+ Hz/, { timeout: 10000 });
+  const fits = step.getByRole("list", { name: "On this display" }).getByRole("listitem");
+  await expect(fits).toHaveCount(3);
+  for (const text of await fits.allTextContents())
+    expect(text).toMatch(/^(24|30|60) fps video: (up to [234]× \(\d+ fps\)|stays as it is)$/);
+  // Off by default; the interpolation modes wait until a multiplier is chosen.
+  const multiplier = step.getByRole("radiogroup", { name: "Multiplier", exact: true });
+  const modes = step.getByRole("radiogroup", { name: "Interpolation quality", exact: true });
+  await expect(multiplier.getByRole("radio", { name: "Off" })).toBeChecked();
+  for (const radio of await modes.getByRole("radio").all()) await expect(radio).toBeDisabled();
+  await multiplier.getByRole("radio", { name: "2×" }).click();
+  await expect.poll(async () => (await config()).defaults.frameGen).toBe(2);
+  await modes.getByRole("radio", { name: /^Quality/ }).click();
+  await expect.poll(async () => (await config()).defaults.frameGenQuality).toBe("quality");
+  const counter = step.getByRole("switch", { name: /Show FPS counter/ });
+  await counter.click();
+  await expect.poll(async () => (await config()).defaults.fpsCounter).toBe(true);
+  // Back to the defaults, so the tests below enhance without frame generation.
+  await counter.click();
+  await multiplier.getByRole("radio", { name: "Off" }).click();
+  await expect.poll(async () => (await config()).defaults).toMatchObject({ frameGen: 1, fpsCounter: false });
+  await expect(modes.getByRole("radio").first()).toBeDisabled();
+});
+
 test("a Setup level retunes that engine everywhere it is used and is remembered", async () => {
   await worker.evaluate(async (c) => chrome.storage.local.set({ webscalyConfig: c }), {
     ...EMPTY,
@@ -83,7 +113,7 @@ test("a Setup level retunes that engine everywhere it is used and is remembered"
   // Choosing an engine elsewhere starts it at its Setup level.
   const options = await context.newPage();
   await options.goto(`chrome-extension://${id}/options.html`);
-  await options.getByRole("radiogroup", { name: "Algorithm", exact: true }).getByRole("radio", { name: /Anime4K/ }).click();
+  await options.getByRole("radiogroup", { name: "Upscaler", exact: true }).getByRole("radio", { name: /Anime4K/ }).click();
   await expect.poll(async () => (await config()).defaults.algorithm).toBe("anime4k");
   expect((await config()).defaults).toMatchObject(tuned("anime4k", "balanced"));
   // Settings → Setup opens Setup in its own tab.
@@ -159,6 +189,11 @@ test("choosing Ask for each website lists the websites first, then asks Chrome t
     let all = true;
     const contains = chrome.permissions.contains.bind(chrome.permissions);
     chrome.permissions.contains = (async (p: chrome.permissions.Permissions) => all && contains(p)) as typeof chrome.permissions.contains;
+    const getAll = chrome.permissions.getAll.bind(chrome.permissions);
+    chrome.permissions.getAll = (async () => {
+      const p = await getAll();
+      return all ? p : { ...p, origins: [] };
+    }) as typeof chrome.permissions.getAll;
     chrome.permissions.remove = (async (p: chrome.permissions.Permissions) => {
       (window as unknown as { removed: string[] }).removed = p.origins ?? [];
       all = false;
@@ -183,4 +218,41 @@ test("choosing Ask for each website lists the websites first, then asks Chrome t
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await closed;
   expect((await config()).preferences.welcomed).toBe(true);
+});
+
+test("when Chrome keeps access to all websites (Site access set in Chrome), Settings says so and links to Chrome", async () => {
+  await worker.evaluate(async (c) => chrome.storage.local.set({ webscalyConfig: c }), {
+    ...EMPTY,
+    preferences: { ...EMPTY.preferences, welcomed: true },
+  });
+  const page = await context.newPage();
+  // Chrome answers the removal but keeps the grant, as when Site access is "On all sites" on chrome://extensions.
+  await page.addInitScript(() => {
+    const w = window as unknown as { removed: string[][]; opened: string[] };
+    w.removed = [];
+    w.opened = [];
+    chrome.permissions.remove = (async (p: chrome.permissions.Permissions) => {
+      w.removed.push(p.origins ?? []);
+      return true;
+    }) as typeof chrome.permissions.remove;
+    chrome.tabs.create = (async (p: chrome.tabs.CreateProperties) => {
+      w.opened.push(p.url ?? "");
+      return {} as chrome.tabs.Tab;
+    }) as typeof chrome.tabs.create;
+  });
+  await page.goto(`chrome-extension://${id}/options.html?section=Websites`);
+  const access = page.getByRole("radiogroup", { name: "Website access", exact: true });
+  await expect(access.getByRole("radio", { name: /Allow on all websites/ })).toBeChecked();
+  await access.getByRole("radio", { name: /Ask for each website/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Ask for each website", exact: true }).click();
+  const notice = access.getByRole("status");
+  await expect(notice).toContainText("Chrome still lets WebScaly read every website");
+  await expect(notice).not.toContainText("WebScaly now asks Chrome for each website.");
+  // The choice shown is Chrome's real state, not the one that was asked for.
+  await expect(access.getByRole("radio", { name: /Allow on all websites/ })).toBeChecked();
+  expect(await page.evaluate(() => (window as unknown as { removed: string[][] }).removed)).toEqual([["http://*/*", "https://*/*"]]);
+  await notice.getByRole("button", { name: "Open Chrome's extension settings", exact: true }).click();
+  expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual([`chrome://extensions/?id=${id}`]);
+  expect(await broad()).toBe(true);
+  await page.close();
 });
