@@ -38,10 +38,6 @@ Frame generation adds interpolated frames between the video's own frames, so a 2
 
 The popup groups the picture settings in two boxes, Upscaler and Frame gen. The live card in this capture shows a fixed status: a 24 fps video at 4× Quality on a 240 Hz display.
 
-![The on-player toolbar and FPS counter over a moving 24 fps test video: the pill in the top left reads 24 → 98 fps, and the toolbar shows the upscaler, its level, FG 4× and FPS](docs/images/player-fps-counter-toolbar.png)
-
-On the video: the FPS counter, measured live (a 24 fps video shown at about 96 fps on a 240 Hz display), and the toolbar's FG and FPS buttons.
-
 ![Settings → Enhancement: a large live before-and-after preview with the FPS counter and preset chips on the left; on the right, the Upscaling level cards and the Frame generation card with WebGPU ready, the multiplier at 4× and the interpolation quality list](docs/images/settings-enhancement.png)
 
 Settings → Enhancement: one live preview of generated test footage, enhanced on your device, with the Upscaling and Frame generation cards beside it.
@@ -133,8 +129,6 @@ npm run build
 3. Follow the website approval and enhancement steps above.
 
 To update an unpacked installation, rebuild and reload WebScaly on the extensions page, then refresh your video tabs. You can also download `webscaly-<version>.zip` from [GitHub Releases](https://github.com/Lorcuz/WebScaly/releases/latest), extract it and load the folder as an unpacked extension. The matching `webscaly-<version>-source.zip` holds the corresponding source.
-
-![WebScaly enhancement settings](docs/store/assets/02-settings-1280x800.png)
 
 ## Requirements and limits
 

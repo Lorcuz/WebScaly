@@ -53,7 +53,7 @@ export const storeAssetNames = [
 // CODE_OF_CONDUCT.md is deliberately not in the root list below: it waits for the maintainer to approve its public
 // contact line. Add it to the roots again once approved.
 // Screenshots shown in README.md (captured from the built extension).
-export const readmeImageNames = ["popup-frame-generation.png","settings-enhancement.png","setup-frame-generation.png","player-fps-counter-toolbar.png"];
+export const readmeImageNames = ["popup-frame-generation.png","settings-enhancement.png","setup-frame-generation.png"];
 export const localOnly = ["tests/browser/drm.spec.ts"];
 export async function collectSource() {
   const source = {};
