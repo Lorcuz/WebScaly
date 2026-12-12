@@ -7,7 +7,125 @@ import type { Diagnostics } from "../shared/player-status";
 import interMedium from "@fontsource/inter/files/inter-latin-500-normal.woff2";
 import interSemibold from "@fontsource/inter/files/inter-latin-600-normal.woff2";
 import { cueText } from "./cue-text";
+import { boxError, clipAxes, formsContainingBlock, intersect, orientation, type Box } from "./overlay-geometry";
 export type { Diagnostics } from "../shared/player-status";
+
+/**
+ * Sets an inline declaration with !important. The host and the control frames live in the page's light DOM, so
+ * page rules such as `.player > * {position:relative!important}` or `* {transition:all .3s}` would otherwise move,
+ * animate or resize them away from the video. Inline !important declarations win over every page rule.
+ */
+function important(e: HTMLElement, property: string, value: string) {
+  if (e.style.getPropertyValue(property) !== value || e.style.getPropertyPriority(property) !== "important")
+    e.style.setProperty(property, value, "important");
+}
+/** Declarations that keep page CSS from moving, animating or reshaping an element WebScaly adds to the page. */
+const PINNED: [string, string][] = [
+  ["margin", "0"],
+  ["padding", "0"],
+  ["border", "0"],
+  ["right", "auto"],
+  ["bottom", "auto"],
+  ["min-width", "0"],
+  ["min-height", "0"],
+  ["max-width", "none"],
+  ["max-height", "none"],
+  ["box-sizing", "content-box"],
+  ["float", "none"],
+  ["transform", "none"],
+  ["translate", "none"],
+  ["rotate", "none"],
+  ["scale", "none"],
+  ["transition", "none"],
+  ["animation", "none"],
+  ["filter", "none"],
+  ["backdrop-filter", "none"],
+  ["mix-blend-mode", "normal"],
+  ["clip-path", "none"],
+  ["mask", "none"],
+  ["zoom", "normal"],
+  ["contain", "none"],
+  ["outline", "none"],
+  ["box-shadow", "none"],
+  ["background", "none"],
+  // Inherited like the video's: a hidden player hides both.
+  ["visibility", "inherit"],
+];
+/** Applies (or restores, after a page script rewrote the style attribute) the pinned declarations. */
+function pin(e: HTMLElement) {
+  for (const [property, value] of PINNED)
+    if (e.style.getPropertyPriority(property) !== "important") e.style.setProperty(property, value, "important");
+}
+/** The corner radii an element clips its content to (inside its border), as a border-radius in the host's CSS px. */
+function innerRadius(e: Element, sx: number, sy: number): string {
+  const s = getComputedStyle(e),
+    html = e as HTMLElement,
+    b = e.getBoundingClientRect(),
+    kx = html.offsetWidth ? b.width / html.offsetWidth : 1,
+    ky = html.offsetHeight ? b.height / html.offsetHeight : 1,
+    length = (t: string, full: number) => (t.endsWith("%") ? (parseFloat(t) / 100) * full : parseFloat(t) || 0),
+    width = (side: string) => parseFloat(s.getPropertyValue(`border-${side}-width`)) || 0;
+  const corners = [
+    ["top-left", "left", "top"],
+    ["top-right", "right", "top"],
+    ["bottom-right", "right", "bottom"],
+    ["bottom-left", "left", "bottom"],
+  ].map(([corner, x, y]) => {
+    const [h, v = h] = s.getPropertyValue(`border-${corner}-radius`).trim().split(/\s+/);
+    return [
+      Math.round((Math.max(0, length(h, html.offsetWidth) - width(x)) * kx * 64) / sx) / 64,
+      Math.round((Math.max(0, length(v, html.offsetHeight) - width(y)) * ky * 64) / sy) / 64,
+    ];
+  });
+  if (corners.every(([h, v]) => !h || !v)) return "0px";
+  return `${corners.map(([h]) => `${h}px`).join(" ")} / ${corners.map(([, v]) => `${v}px`).join(" ")}`;
+}
+/** The element a node is laid out in (slots and shadow roots included). */
+function flatParent(e: Element): Element | null {
+  if (e.assignedSlot) return e.assignedSlot;
+  if (e.parentElement) return e.parentElement;
+  const root = e.parentNode;
+  return root instanceof ShadowRoot ? root.host : null;
+}
+/**
+ * The elements that clip `e`, with the axes they clip: the containing block of each element in its chain of
+ * containing blocks (an ancestor between an absolutely positioned element and its containing block does not
+ * clip it). The document and its body are left out: the viewport clips the overlay as it clips the video.
+ */
+function clippers(e: Element): Map<Element, { x: boolean; y: boolean }> {
+  const out = new Map<Element, { x: boolean; y: boolean }>(),
+    root = document.documentElement;
+  let el = e;
+  for (let guard = 0; guard < 128; guard++) {
+    const position = getComputedStyle(el).position;
+    let block: Element | null = null;
+    if (position === "fixed" || position === "absolute") {
+      for (let a = flatParent(el); a && a !== root; a = flatParent(a))
+        if (formsContainingBlock(getComputedStyle(a), position === "fixed")) {
+          block = a;
+          break;
+        }
+    } else block = flatParent(el);
+    if (!block || block === root || block === document.body) break;
+    const axes = clipAxes(getComputedStyle(block));
+    if (axes.x || axes.y) out.set(block, axes);
+    el = block;
+  }
+  return out;
+}
+/** The padding box an element clips to, in client coordinates; an axis it does not clip is unbounded. */
+function clipBox(e: Element, axes: { x: boolean; y: boolean }): Box {
+  const b = e.getBoundingClientRect(),
+    html = e as HTMLElement,
+    kx = html.offsetWidth ? b.width / html.offsetWidth : 1,
+    ky = html.offsetHeight ? b.height / html.offsetHeight : 1;
+  return {
+    left: axes.x ? b.left + e.clientLeft * kx : -1e7,
+    top: axes.y ? b.top + e.clientTop * ky : -1e7,
+    width: axes.x ? e.clientWidth * kx : 2e7,
+    height: axes.y ? e.clientHeight * ky : 2e7,
+  };
+}
 
 const FONT = "WebScaly Inter";
 let fontsRequested = false;
@@ -74,10 +192,12 @@ function randomToken() {
 export type Layout = "player" | "preview";
 const IDLE_MS = 2600;
 const STYLE = `
-:host{position:absolute;display:block;pointer-events:none!important;z-index:auto;
+:host{position:absolute;display:block;pointer-events:none!important;z-index:auto;overflow:clip;
   --panel:#101820e8;--line:#34414d;--text:#e5edf4;--dim:#9aafbd;--accent:#79dfbd;
   color:var(--text);font:500 11px/1.35 "WebScaly Inter",Inter,"Segoe UI",system-ui,sans-serif;
   font-variant-numeric:tabular-nums}
+/* The video's full box. The host is only the part of it the page shows (a cropping player clips the rest). */
+.stage{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none!important}
 canvas{width:100%;height:100%;pointer-events:none!important;display:none;background:#000}
 .hud{position:absolute;left:10px;top:10px;min-width:176px;padding:8px 10px 9px;background:var(--panel);
   border:1px solid var(--line);border-radius:10px;display:grid;gap:5px;pointer-events:none!important;
@@ -119,6 +239,9 @@ canvas{width:100%;height:100%;pointer-events:none!important;display:none;backgro
   background:#0b1117e0;border:1px solid #ffffff47;box-shadow:0 2px 8px #0009;color:#fff;transition:opacity .16s ease}
 .divider .before{right:10px}
 .divider .after{left:10px;color:var(--accent);border-color:#79dfbd73}
+/* A mirrored video shows the original on the right of the line. */
+.divider[data-flip] .before{right:auto;left:10px}
+.divider[data-flip] .after{left:auto;right:10px}
 .divider .badge.gone{opacity:0}
 /* The only interactive part drawn on the page: the pill handle. The line, the badges and the overlay let
    pointer events through to the player. */
@@ -156,6 +279,11 @@ export class PlayerOverlay {
   private frames = new Map<Role, HTMLIFrameElement>();
   private ready = new Set<HTMLIFrameElement>();
   private sizes = new Map<Role, [number, number]>();
+  /**
+   * Room a control frame asks for below its controls while one of its menus is open (px). Only that frame
+   * grows by it: everything placed against the toolbar (the comparison slider, toasts) keeps its closed size.
+   */
+  private menuRoom = new Map<Role, number>();
   private token = randomToken();
   private settings: Settings;
   private abort = new AbortController();
@@ -166,7 +294,42 @@ export class PlayerOverlay {
   private focused = false;
   private sleepTimer?: ReturnType<typeof setTimeout>;
   private toastTimer?: ReturnType<typeof setTimeout>;
+  /** The video's box (client coordinates) at the last layout. */
   private rect?: DOMRect;
+  /** The part of it the page shows (after the clipping ancestors), where the host sits; undefined while hidden. */
+  private visibleBox?: Box;
+  /** The video's full box inside the host: the canvas, the split line and captions. */
+  private stage = document.createElement("div");
+  /** The video's content box (client coordinates), where its picture is drawn. */
+  private content?: Box;
+  /** How the host's CSS box maps to client coordinates (client = origin + scale × CSS), learnt by measuring it. */
+  private map = { ox: 0, oy: 0, sx: 1, sy: 1 };
+  /** The host's last written left, top, width and height (CSS px). */
+  private written?: number[];
+  private radius = "";
+  /** Where each fixed control frame's CSS origin lies in client coordinates (not the viewport under a transformed root). */
+  private frameOrigin = new WeakMap<HTMLIFrameElement, [number, number]>();
+  private followUntil = 0;
+  private followFrame = 0;
+  /**
+   * Notices, before the next paint, a page moving the video elsewhere, putting a node right after it, or
+   * restyling it (object-fit, a mirror, a filter) without resizing or moving it.
+   */
+  private moves = new MutationObserver((records) => {
+    if (records.some((r) => r.type === "attributes") || this.host.previousElementSibling !== this.video) this.layout();
+  });
+  private watchMoves() {
+    this.moves.disconnect();
+    if (this.video.parentNode) this.moves.observe(this.video.parentNode, { childList: true });
+    this.moves.observe(this.video, { attributes: true, attributeFilter: ["style", "class"] });
+  }
+  /** The elements that clip the video but not the host (refreshed every 250 ms at most). */
+  private clips: [Element, { x: boolean; y: boolean }][] = [];
+  private clipsAt = -Infinity;
+  /** The video's own mirror flips, applied to the enhanced picture. */
+  private flip: [boolean, boolean] = [false, false];
+  private movedAt = -Infinity;
+  private trackedAt = 0;
   private canvasShown = false;
   private announcedWidth = 0;
   private restoreVideoStyle: string | null = null;
@@ -224,16 +387,15 @@ export class PlayerOverlay {
     this.captions.setAttribute("aria-hidden", "true");
     this.captions.hidden = true;
     this.captions.append(document.createElement("span"));
-    shadow.append(
-      style,
-      this.canvas,
-      this.divider,
-      this.captions,
-      this.hud,
-      this.fpsNode,
-      this.toastNode,
-    );
+    this.stage.className = "stage";
+    this.stage.append(this.canvas, this.divider, this.captions);
+    shadow.append(style, this.stage, this.hud, this.fpsNode, this.toastNode);
+    pin(this.host);
+    important(this.host, "overflow", "clip");
+    important(this.host, "pointer-events", "none");
+    important(this.host, "display", "none");
     video.insertAdjacentElement("afterend", this.host);
+    this.watchMoves();
     const opts = { signal: this.abort.signal },
       passive = { ...opts, passive: true, capture: true };
     const tracks = video.textTracks,
@@ -268,15 +430,44 @@ export class PlayerOverlay {
     this.watchGrip(opts);
     for (const event of ["play", "pause"])
       video.addEventListener(event, () => this.wake(), opts);
-    this.resize = new ResizeObserver(() => this.requestLayout());
+    // Resize observations arrive after this frame's animation callbacks: the host follows in the same frame,
+    // never one frame behind the video (a lag that trembles on every frame of an animated resize).
+    this.resize = new ResizeObserver(() => this.layout());
     this.resize.observe(video);
-    // Position can change without a resize (page reflow); a light safety tick catches it.
-    this.tick = setInterval(() => this.layout(), 500);
+    // A transition or animation on the video or around it can move it without resizing it: follow it per frame.
+    for (const event of ["transitionrun", "animationstart"] as const)
+      document.addEventListener(
+        event,
+        (e) => {
+          const t = e.target;
+          if (t instanceof Element && (t === video || t.contains(video))) this.follow(1500);
+        },
+        passive,
+      );
+    // Position can change without a resize (page reflow); a light safety tick catches it. A hidden tab paints
+    // nothing, so the tick (a style and layout read of the video and its clipping ancestors) skips it; the
+    // first visible frame lays out at once.
+    this.tick = setInterval(() => {
+      if (document.hidden) return;
+      // A page script that rewrites the host's style attribute loses the pinned declarations: put them back.
+      pin(this.host);
+      this.layout();
+    }, 500);
+    document.addEventListener(
+      "visibilitychange",
+      () => {
+        if (document.hidden) return;
+        pin(this.host);
+        this.layout();
+      },
+      opts,
+    );
     this.update(settings);
     this.wake();
   }
   private pointer = (e: PointerEvent) => {
-    const r = this.rect;
+    const v = this.visibleBox,
+      r = v && { left: v.left, top: v.top, right: v.left + v.width, bottom: v.top + v.height };
     const inside =
       !!r &&
       e.clientX >= r.left &&
@@ -292,7 +483,7 @@ export class PlayerOverlay {
   };
   /** The drawn picture inside the player, in client coordinates (object-fit letterboxing excluded). */
   private picture() {
-    const r = this.rect ?? this.video.getBoundingClientRect();
+    const r = this.content ?? this.video.getBoundingClientRect();
     const box = pictureBox(r.width, r.height, this.canvas.width, this.canvas.height, this.canvas.style.objectFit || "contain");
     return { left: r.left + box.x, top: r.top + box.y, width: box.width, height: box.height, rect: r };
   }
@@ -311,10 +502,13 @@ export class PlayerOverlay {
     }
     const p = this.picture(),
       inset = this.video.controls ? 72 : 0;
-    const u = (point[0] - p.left) / p.width,
-      v = (point[1] - p.top) / p.height;
+    // A mirrored video shows the picture flipped: the point is mapped back into the picture.
+    const x = (point[0] - p.left) / p.width,
+      y = (point[1] - p.top) / p.height,
+      u = this.flip[0] ? 1 - x : x,
+      v = this.flip[1] ? 1 - y : y;
     // Outside the picture, or over the native control band (never covered by the canvas), there is nothing to magnify.
-    if (u < 0 || u > 1 || v < 0 || v > 1 || point[1] > p.rect.bottom - inset) {
+    if (u < 0 || u > 1 || v < 0 || v > 1 || point[1] > p.rect.top + p.rect.height - inset) {
       this.actions.loupe?.(undefined);
       return;
     }
@@ -339,8 +533,9 @@ export class PlayerOverlay {
   private watchGrip(opts: AddEventListenerOptions) {
     const g = this.grip;
     const at = (e: PointerEvent) => {
-      const p = this.picture();
-      return Math.min(1, Math.max(0, (e.clientX - p.left) / Math.max(1, p.width)));
+      const p = this.picture(),
+        x = Math.min(1, Math.max(0, (e.clientX - p.left) / Math.max(1, p.width)));
+      return this.flip[0] ? 1 - x : x;
     };
     const labels = () => g.toggleAttribute("data-active", this.dragging !== undefined);
     // The split before the drag: a cancelled drag goes back to it (moves update the settings live).
@@ -387,7 +582,8 @@ export class PlayerOverlay {
       "keydown",
       (e) => {
         if (!e.isTrusted) return;
-        const step = e.shiftKey ? 0.1 : 0.02,
+        // On a mirrored video the line moves the other way on screen: the arrows follow the screen.
+        const step = (e.shiftKey ? 0.1 : 0.02) * (this.flip[0] ? -1 : 1),
           current = this.settings.split;
         const next =
           e.key === "ArrowLeft" || e.key === "ArrowDown"
@@ -420,13 +616,16 @@ export class PlayerOverlay {
    */
   private placeDivider() {
     const split = this.settings.split,
-      r = this.rect;
+      r = this.content;
     this.grip.setAttribute("aria-valuenow", String(Math.round(split * 100)));
     let width = 0;
-    if (!r || !r.width) this.divider.style.left = `${split * 100}%`;
+    // A mirrored picture puts the split at the mirrored place on screen (the original on the right).
+    const shown = this.flip[0] ? 1 - split : split;
+    this.divider.toggleAttribute("data-flip", this.flip[0]);
+    if (!r || !r.width) this.divider.style.left = `${shown * 100}%`;
     else {
       const box = pictureBox(r.width, r.height, this.canvas.width, this.canvas.height, this.canvas.style.objectFit || "contain");
-      this.divider.style.left = `${((box.x + split * box.width) / r.width) * 100}%`;
+      this.divider.style.left = `${((box.x + shown * box.width) / r.width) * 100}%`;
       width = box.width;
     }
     // 10 px from the line and at least 6 px clear of the picture's edge.
@@ -450,7 +649,7 @@ export class PlayerOverlay {
     const show = this.controlsVisible;
     for (const f of this.frames.values()) {
       // Opacity only: the small frame stays hit-testable so hovering reveals it.
-      f.style.opacity = show ? "1" : "0";
+      important(f, "opacity", show ? "1" : "0");
     }
   }
   private receive = (e: MessageEvent) => {
@@ -476,6 +675,8 @@ export class PlayerOverlay {
         h = Number(m.value?.height);
       if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0)
         this.sizes.set(role, [Math.ceil(w), Math.ceil(h)]);
+      const menu = Number(m.value?.menu);
+      this.menuRoom.set(role, Number.isFinite(menu) && menu > 0 ? Math.min(Math.ceil(menu), 480) : 0);
       this.layout();
       return;
     }
@@ -551,7 +752,7 @@ export class PlayerOverlay {
             fullscreen: !!document.fullscreenElement,
             loupe: this.loupeZoom,
             // Room for the controls; a small player gets a more compact toolbar.
-            available: Math.max(0, Math.floor((this.rect?.width ?? 0) - 16)),
+            available: Math.max(0, Math.floor((this.visibleBox?.width ?? this.rect?.width ?? 0) - 16)),
           },
           new URL(f.src).origin,
         );
@@ -577,7 +778,10 @@ export class PlayerOverlay {
       this.asset("ui-frame.html") +
       `#token=${this.token}&role=${role}&parent=${encodeURIComponent(globalThis.origin)}`;
     frame.style.cssText =
-      "position:fixed!important;z-index:2147483646!important;border:0!important;background:transparent!important;color-scheme:dark;pointer-events:auto!important;transition:opacity .2s ease;width:0;height:0;";
+      "position:fixed!important;z-index:2147483646!important;border:0!important;background:transparent!important;color-scheme:dark;pointer-events:auto!important;transition:opacity .2s ease!important;width:0;height:0;";
+    // Page rules must not move, resize or animate the controls away from the video either.
+    pin(frame);
+    important(frame, "transition", "opacity .2s ease");
     frame.setAttribute("allow", "");
     this.frames.set(role, frame);
     (document.fullscreenElement &&
@@ -593,82 +797,195 @@ export class PlayerOverlay {
       this.layout();
     });
   }
+  /** Lays the host out every frame for `ms`: a transition or animation can move the video without resizing it. */
+  private follow(ms: number) {
+    this.followUntil = Math.max(this.followUntil, performance.now() + Math.min(5000, ms));
+    if (this.followFrame) return;
+    const step = () => {
+      this.followFrame = 0;
+      this.layout();
+      if (performance.now() < this.followUntil) this.followFrame = requestAnimationFrame(step);
+    };
+    this.followFrame = requestAnimationFrame(step);
+  }
+  /**
+   * Called with every drawn frame: a page script that moves the video (with no resize, scroll or transition to
+   * tell) is followed on the next frame, not at the next safety tick half a second later.
+   */
+  track() {
+    const now = performance.now();
+    if (!this.canvasShown || now - this.trackedAt < 12) return;
+    this.trackedAt = now;
+    const r = this.video.getBoundingClientRect(),
+      p = this.rect;
+    if (!p || r.left !== p.left || r.top !== p.top || r.width !== p.width || r.height !== p.height) this.layout();
+  }
+  /**
+   * Puts the host exactly over `box` (client coordinates). Its CSS position maps to the client through its
+   * containing block, which may be scrolled, scaled, zoomed or anywhere on the page: the mapping is read from
+   * where the host is, corrected from a measurement when the block moved, and the result checked. False when
+   * the host cannot be matched to the box (a rotated or skewed containing block): it is then better hidden.
+   */
+  private place(box: Box): boolean {
+    const host = this.host,
+      map = this.map;
+    const learn = (css: number[], m: DOMRect) => {
+      if (css[2] >= 8 && m.width >= 8) map.sx = m.width / css[2];
+      if (css[3] >= 8 && m.height >= 8) map.sy = m.height / css[3];
+      map.ox = m.left - map.sx * css[0];
+      map.oy = m.top - map.sy * css[1];
+    };
+    if (this.written && this.visibleBox) learn(this.written, host.getBoundingClientRect());
+    important(host, "display", "block");
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const css = [
+        (box.left - map.ox) / map.sx,
+        (box.top - map.oy) / map.sy,
+        box.width / map.sx,
+        box.height / map.sy,
+      ].map((v) => Math.round(v * 64) / 64);
+      if (!css.every(Number.isFinite)) break;
+      // Unchanged values are not written again (no style invalidation per frame); a retry always writes.
+      if (attempt || !this.written?.every((v, i) => v === css[i]))
+        ["left", "top", "width", "height"].forEach((p, i) => host.style.setProperty(p, `${css[i]}px`, "important"));
+      this.written = css;
+      const m = host.getBoundingClientRect();
+      if (boxError(m, box) <= 0.5) return true;
+      learn(css, m);
+    }
+    this.map = { ox: 0, oy: 0, sx: 1, sy: 1 };
+    this.written = undefined;
+    return false;
+  }
   layout() {
     const video = this.video,
+      host = this.host,
       style = getComputedStyle(video),
-      r = video.getBoundingClientRect();
+      r = video.getBoundingClientRect(),
+      now = performance.now();
     this.rect = r;
-    if (Math.round(r.width) !== this.announcedWidth) {
-      this.announcedWidth = Math.round(r.width);
-      this.sendState();
+    // The host belongs right after the video. A page that moves the video to another parent (or removes the
+    // host) would leave the enhanced copy behind, and a node the page puts between them would sit under it.
+    if (video.isConnected && host.previousElementSibling !== video && now - this.movedAt > 1000) {
+      this.movedAt = now;
+      video.insertAdjacentElement("afterend", host);
+      this.watchMoves();
+      this.clipsAt = -Infinity;
     }
     // Keep the video's stacking level. A positive overlay level escapes an auto
     // media container and covers later JW/Vixcloud controls and captions.
-    this.host.style.zIndex = style.zIndex;
-    const visible =
-      video.isConnected &&
-      r.width >= 120 &&
-      r.height > 0 &&
-      style.visibility !== "hidden" &&
-      style.display !== "none";
+    important(host, "z-index", style.zIndex);
+    // A player that fades its video fades the enhanced copy with it.
+    important(host, "opacity", style.opacity);
+    // A fixed video stays put while the page scrolls on the compositor: so does a fixed host. An absolute
+    // one would trail it by a frame or more on every scroll.
+    const position = style.position === "fixed" ? "fixed" : "absolute";
+    if (host.style.getPropertyValue("position") !== position) {
+      this.map = { ox: 0, oy: 0, sx: 1, sy: 1 };
+      this.written = undefined;
+      this.clipsAt = -Infinity;
+    }
+    important(host, "position", position);
+    const turn = orientation(style.transform, style.scale, style.rotate, video.offsetWidth, video.offsetHeight);
+    this.flip = [turn.flipX, turn.flipY];
     const fullscreen = document.fullscreenElement,
-      nativeFullscreen = fullscreen === video;
-    this.host.style.display = visible && !nativeFullscreen ? "block" : "none";
-    // offsetParent reports <body> when nothing else anchors the host, but an
-    // unpositioned body is not a containing block: the host is then placed
-    // against the initial containing block (the document's top left), not the
-    // body's margin box.
-    const parent = this.host.offsetParent as HTMLElement | null,
-      anchor =
-        parent === document.body && getComputedStyle(parent).position === "static"
-          ? null
-          : parent,
-      p = anchor?.getBoundingClientRect();
-    // offsetWidth is rounded; a ratio within 1% of 1 is rounding, not a transform.
-    const ratio = (box: number, offset: number) =>
-      offset && Math.abs(box / offset - 1) > 0.01 ? box / offset : 1;
-    const sx = p && anchor ? ratio(p.width, anchor.offsetWidth) : 1,
-      sy = p && anchor ? ratio(p.height, anchor.offsetHeight) : 1;
-    this.host.style.left = `${
-      anchor
-        ? (r.left - p!.left) / sx + anchor.scrollLeft - anchor.clientLeft
-        : r.left + scrollX
-    }px`;
-    this.host.style.top = `${
-      anchor
-        ? (r.top - p!.top) / sy + anchor.scrollTop - anchor.clientTop
-        : r.top + scrollY
-    }px`;
-    this.host.style.width = `${r.width / sx}px`;
-    this.host.style.height = `${r.height / sy}px`;
-    this.canvas.style.objectFit = style.objectFit;
-    this.canvas.style.objectPosition = style.objectPosition;
+      nativeFullscreen = fullscreen === video,
+      shown =
+        video.isConnected &&
+        !nativeFullscreen &&
+        // A rotated or skewed video cannot be matched by a rectangle: the original stays visible.
+        !turn.unsupported &&
+        r.width >= 120 &&
+        r.height > 0 &&
+        video.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+    // The content box, where the video draws its picture (inside its border and padding).
+    const kx = video.offsetWidth ? r.width / video.offsetWidth : 1,
+      ky = video.offsetHeight ? r.height / video.offsetHeight : 1,
+      inset = ["top", "right", "bottom", "left"].map(
+        (side) =>
+          (parseFloat(style.getPropertyValue(`border-${side}-width`)) || 0) +
+          (parseFloat(style.getPropertyValue(`padding-${side}`)) || 0),
+      ),
+      content: Box = {
+        left: r.left + inset[3] * kx,
+        top: r.top + inset[0] * ky,
+        width: Math.max(0, r.width - (inset[1] + inset[3]) * kx),
+        height: Math.max(0, r.height - (inset[0] + inset[2]) * ky),
+      };
+    this.content = content;
+    // The part of the video the page shows. An ancestor that clips the video but not the absolutely positioned
+    // host (an unpositioned crop wrapper) would otherwise let the enhanced copy spill past the player.
+    let box: Box | undefined;
+    if (shown) {
+      if (now - this.clipsAt > 250) {
+        this.clipsAt = now;
+        const own = clippers(host);
+        this.clips = [...clippers(video)].filter(([e]) => !own.has(e));
+      }
+      box = { left: r.left, top: r.top, width: r.width, height: r.height };
+      for (const [e, axes] of this.clips) box = intersect(box, clipBox(e, axes));
+      if (box.width < 1 || box.height < 1) box = undefined;
+    }
+    const placed = !!box && this.place(box);
+    if (!placed) important(host, "display", "none");
+    this.visibleBox = placed ? box : undefined;
+    // The toolbar fits itself to the width the page shows: announced once that width is known for this layout.
+    const shownWidth = Math.round((this.visibleBox ?? r).width);
+    if (shownWidth !== this.announcedWidth) {
+      this.announcedWidth = shownWidth;
+      this.sendState();
+    }
+    if (placed && box) {
+      const { sx, sy } = this.map,
+        stage = this.stage.style;
+      stage.left = `${(content.left - box.left) / sx}px`;
+      stage.top = `${(content.top - box.top) / sy}px`;
+      stage.width = `${content.width / sx}px`;
+      stage.height = `${content.height / sy}px`;
+      // A clipping wrapper with rounded corners rounds the visible picture too.
+      let radius = "0px";
+      for (const [e, axes] of this.clips)
+        if (axes.x && axes.y && boxError(clipBox(e, axes), box) <= 1) radius = innerRadius(e, sx, sy);
+      if (radius !== this.radius) {
+        this.radius = radius;
+        host.style.setProperty("border-radius", radius, "important");
+      }
+    }
+    const canvas = this.canvas.style;
+    canvas.objectFit = style.objectFit;
+    canvas.objectPosition = style.objectPosition;
+    canvas.setProperty("object-view-box", style.getPropertyValue("object-view-box"));
+    canvas.borderRadius = style.borderRadius;
+    // The page's own look on the video (a filter, a mirror) applies to the enhanced picture as well. A filter
+    // that references an SVG element is left out: the reference does not resolve inside the overlay.
+    canvas.filter = style.filter.includes("url(") ? "" : style.filter;
+    canvas.transform = turn.flipX || turn.flipY ? `scale(${turn.flipX ? -1 : 1},${turn.flipY ? -1 : 1})` : "";
     this.placeDivider();
     // Chrome's native controls include a button row above the seek bar.
     // Reserve the complete band so enhancement cannot cover its upper buttons.
     const nativeControlsInset = video.controls ? 72 : 0;
-    this.canvas.style.clipPath = nativeControlsInset
-      ? `inset(0 0 ${nativeControlsInset}px 0)`
-      : "";
+    canvas.clipPath = nativeControlsInset ? `inset(0 0 ${nativeControlsInset}px 0)` : "";
     this.divider.style.bottom = `${nativeControlsInset}px`;
     // Native captions sit above the control band and scale with the picture.
     this.captions.style.bottom = `${nativeControlsInset ? nativeControlsInset + 8 : 24}px`;
-    this.captions.style.fontSize = `${Math.round(Math.min(40, Math.max(14, r.height * 0.048)))}px`;
-    const root =
-      fullscreen?.contains(video) && !nativeFullscreen ? fullscreen : document.body;
+    this.captions.style.fontSize = `${Math.round(Math.min(40, Math.max(14, content.height * 0.048)))}px`;
+    const root = fullscreen?.contains(video) && !nativeFullscreen ? fullscreen : document.body;
+    // The controls sit in the part of the player the page shows.
+    const area = this.visibleBox ?? { left: r.left, top: r.top, width: r.width, height: r.height },
+      right = area.left + area.width,
+      bottom = area.top + area.height;
     // Both controls live in the top band, clear of captions and native controls:
     // the toolbar at the top right, the comparison slider beside it, or below it
     // when the player is too narrow for both.
     const fit = (role: Role) => {
       // Until a frame reports its size it stays 1px: a hidden frame never lays out.
       const [w, h] = this.sizes.get(role) ?? [1, 1];
-      return [Math.max(1, Math.min(w, r.width - 16)), h] as const;
+      return [Math.max(1, Math.min(w, area.width - 16)), h] as const;
     };
-    const [toolbarWidth, toolbarHeight] = this.frames.has("toolbar")
-      ? fit("toolbar")
-      : [0, 0];
+    const [toolbarWidth, toolbarHeight] = this.frames.has("toolbar") ? fit("toolbar") : [0, 0];
     // Toasts sit just below the top control band, never hidden behind it.
     let band = 0;
+    const targets: [HTMLIFrameElement, number, number][] = [];
     for (const [role, f] of this.frames) {
       if (f.parentNode !== root) {
         // Moving an iframe reloads it; it must announce itself again.
@@ -676,29 +993,47 @@ export class PlayerOverlay {
         root.append(f);
       }
       const [width, h] = fit(role);
-      f.style.display = visible && !nativeFullscreen ? "block" : "none";
-      f.style.width = `${width}px`;
-      f.style.height = `${h}px`;
-      let left = r.right - width - 10,
-        top = r.top + 10;
+      important(f, "display", placed ? "block" : "none");
+      important(f, "width", `${width}px`);
+      important(f, "height", `${h + (this.menuRoom.get(role) ?? 0)}px`);
+      let left = right - width - 10,
+        top = area.top + 10;
       if (role === "compare" && this.mode === "preview") {
         // A preview has no captions or native controls: the slider takes the
         // bottom edge and leaves the picture's top edge to the labels.
-        left = r.left + (r.width - width) / 2;
-        top = r.bottom - h - 10;
+        left = area.left + (area.width - width) / 2;
+        top = bottom - h - 10;
       } else if (role === "compare" && toolbarWidth) {
         const beside = left - toolbarWidth - 8,
           // The HUD occupies the top-left corner when it is shown.
-          clear = r.left + 10 + (this.hud.hidden ? 0 : this.hud.offsetWidth + 8);
+          clear = area.left + 10 + (this.hud.hidden ? 0 : this.hud.offsetWidth + 8);
         if (beside >= clear) {
           left = beside;
           top += Math.max(0, (toolbarHeight - h) / 2);
         } else top += toolbarHeight + 6;
       }
-      f.style.left = `${left}px`;
-      f.style.top = `${top}px`;
-      if (top < r.top + r.height / 2) band = Math.max(band, top - r.top + h);
+      targets.push([f, left, top]);
+      if (top < area.top + area.height / 2) band = Math.max(band, top - area.top + h);
     }
+    // The frames are fixed: a transformed or filtered page root makes them relative to it, not the viewport.
+    // They are written, measured once and corrected by the measured offset.
+    const at = (f: HTMLIFrameElement, left: number, top: number) => {
+      const [ox, oy] = this.frameOrigin.get(f) ?? [0, 0];
+      important(f, "left", `${Math.round((left - ox) * 64) / 64}px`);
+      important(f, "top", `${Math.round((top - oy) * 64) / 64}px`);
+    };
+    for (const [f, left, top] of targets) at(f, left, top);
+    if (placed)
+      for (const [f, left, top] of targets) {
+        const m = f.getBoundingClientRect(),
+          [ox, oy] = this.frameOrigin.get(f) ?? [0, 0],
+          dx = m.left - left,
+          dy = m.top - top;
+        if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+          this.frameOrigin.set(f, [ox + dx, oy + dy]);
+          at(f, left, top);
+        }
+      }
     // The badges sit just below the top control band; toasts go below them while the split is shown.
     const badgeTop = band ? band + 8 : 12;
     this.badges.before.style.top = this.badges.after.style.top = `${badgeTop}px`;
@@ -796,11 +1131,16 @@ export class PlayerOverlay {
     const row = (k: Key, v: string) => `<dt>${escape(tr(k))}</dt><dd>${v}</dd>`;
     const engine = Object.hasOwn(ALGORITHM_LABELS, d.algorithm) ? tr(`engine_${d.algorithm}` as Key) : d.algorithm;
     this.lastHud = d;
-    this.hud.innerHTML = `<div class="title"><span>${escape(engine)}</span><b>${escape(d.backend || tr("hud_preparing"))}</b></div>
+    const html = `<div class="title"><span>${escape(engine)}</span><b>${escape(d.backend || tr("hud_preparing"))}</b></div>
       <dl>${row("hud_size", escape(d.resolution || "—"))}${row("hud_source", `${d.sourceFps.toFixed(2)} fps`)}${row("hud_enhanced", `${d.outputFps.toFixed(1)} fps`)}${row("hud_gpu", d.gpuMs === null ? "—" : `${d.gpuMs.toFixed(2)} / ${budget ? budget.toFixed(1) : "—"} ms`)}${row("hud_skipped", String(d.dropped))}</dl>
       <div class="budget" role="meter" aria-label="${escape(tr("hud_budget"))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(share)}"><i style="width:${share.toFixed(1)}%"></i></div>
       ${d.adaptive ? `<div class="note">${escape(adaptiveText(d))}</div>` : ""}`;
+    // Status arrives at 4 Hz; a paused or steady video repeats the same figures, which need no new nodes.
+    if (html === this.hudHtml) return;
+    this.hudHtml = html;
+    this.hud.innerHTML = html;
   }
+  private hudHtml = "";
   /** Labels drawn on the page, in the current interface language. */
   private relabel() {
     this.host.lang = getLocale();
@@ -889,8 +1229,10 @@ export class PlayerOverlay {
     clearTimeout(this.sleepTimer);
     clearTimeout(this.toastTimer);
     cancelAnimationFrame(this.frame);
+    cancelAnimationFrame(this.followFrame);
     cancelAnimationFrame(this.loupeFrame);
     this.resize.disconnect();
+    this.moves.disconnect();
     this.abort.abort();
     if (this.restoreVideoStyle !== null)
       this.video.style.cssText = this.restoreVideoStyle;

@@ -227,6 +227,164 @@ svg {
 .select option {
   background: var(--surface);
 }
+/* WebScaly's dropdown (dropdown.tsx, dropdown-dom.ts): a trigger like the text inputs, and a menu in the top
+   layer (popover) placed by script against the trigger, so no scrolling column or the 600 px popup clips it. */
+.dropdown {
+  position: relative;
+  display: inline-grid;
+  min-width: 0;
+  max-width: 100%;
+}
+.dropdown-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 9px 0 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+  text-align: start;
+  cursor: pointer;
+  transition:
+    border-color var(--fast) ease,
+    background var(--fast) ease;
+}
+.dropdown-trigger:hover:not(:disabled) {
+  border-color: #567482;
+  background: var(--surface-2);
+}
+.dropdown[data-open] .dropdown-trigger {
+  border-color: var(--accent-line);
+  background: var(--surface-2);
+}
+.dropdown-trigger:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.dropdown-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The plain-DOM dropdown (dropdown-dom.ts) sizes its trigger by hidden copies of every option. */
+.dropdown-value:has(> .sizer) {
+  display: grid;
+}
+.dropdown-value > .current,
+.dropdown-value > .sizer {
+  grid-area: 1 / 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dropdown-value > .sizer {
+  visibility: hidden;
+}
+.dropdown-chevron {
+  color: var(--muted);
+  transition: rotate var(--fast) var(--ease);
+}
+.dropdown[data-open] .dropdown-chevron {
+  rotate: 180deg;
+  color: var(--accent);
+}
+.dropdown-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-width: 160px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  box-shadow:
+    0 14px 34px #00000073,
+    0 2px 6px #0000005c;
+  scrollbar-width: thin;
+}
+.dropdown-menu:popover-open {
+  display: grid;
+  align-content: start;
+  gap: 1px;
+  animation: dropdown-down 130ms var(--ease);
+}
+.dropdown-menu[data-side="up"]:popover-open {
+  animation-name: dropdown-up;
+}
+@keyframes dropdown-down {
+  from {
+    opacity: 0;
+    translate: 0 -4px;
+  }
+}
+@keyframes dropdown-up {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+.dropdown-option {
+  display: grid;
+  grid-template-columns: 15px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 5px 12px 5px 8px;
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dropdown-option > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dropdown-option[data-active] {
+  background: var(--surface-3);
+  color: var(--text);
+}
+.dropdown-option[aria-selected="true"] {
+  color: var(--accent);
+  font-weight: 500;
+}
+.dropdown-option[aria-selected="true"][data-active] {
+  background: color-mix(in srgb, var(--accent) 13%, var(--surface-3));
+}
+.dropdown-option[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+.dropdown-check {
+  visibility: hidden;
+  color: var(--accent);
+}
+.dropdown-option[aria-selected="true"] .dropdown-check {
+  visibility: visible;
+}
+/* A form field's dropdown fills it (the profile picker, Setup's language). */
+.field > .dropdown {
+  width: 100%;
+}
+.row > .control > .dropdown {
+  min-width: 200px;
+}
+@media (forced-colors: active) {
+  .dropdown-option[data-active] {
+    outline: 1px solid Highlight;
+  }
+  .dropdown-option[aria-selected="true"] {
+    color: Highlight;
+  }
+}
 .field {
   display: grid;
   gap: 6px;
@@ -1477,6 +1635,10 @@ kbd {
 .page-head .field {
   width: 240px;
 }
+/* The profile picker is a div (its dropdown is a button): it keeps its width instead of growing like the title. */
+.page-head > .field {
+  flex: 0 0 240px;
+}
 .page {
   display: grid;
   gap: 28px;
@@ -2283,77 +2445,91 @@ pre {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  max-width: 860px;
+  max-width: 880px;
   margin: 0 auto;
-  padding: 20px 24px 0;
+  padding: 18px 24px 16px;
+  border-bottom: 1px solid var(--line);
 }
 .setup-head .brand {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 16px;
+  font-size: 15px;
 }
-.setup-lang .select {
-  max-width: 230px;
+.setup-head .brand strong {
+  font-weight: 600;
+}
+.setup-lang .dropdown {
+  width: 230px;
 }
 .setup-main {
   display: grid;
-  gap: 22px;
-  max-width: 860px;
+  gap: 36px;
+  max-width: 880px;
   margin: 0 auto;
-  padding: 28px 24px 56px;
+  padding: 32px 24px 56px;
 }
 .setup-main h1 {
-  font-size: 26px;
+  font-size: 24px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.4px;
+  line-height: 1.2;
 }
 .setup-main .lede {
-  margin-top: -12px;
+  margin-top: -30px;
   color: var(--muted);
-  font-size: 14px;
+  max-width: 62ch;
 }
 .setup-step {
   display: grid;
-  gap: 14px;
-  padding: 20px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
+  gap: 12px;
 }
 .setup-step > header {
   display: grid;
-  grid-template-columns: 30px minmax(0, 1fr);
+  grid-template-columns: 26px minmax(0, 1fr);
   gap: 12px;
   align-items: start;
 }
+/* The step number: a small accent chip, like the pills and badges in Settings. */
 .setup-step > header .n {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
+  width: 26px;
+  height: 26px;
   border: 1px solid var(--accent-line);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
   color: var(--accent);
+  font-size: 12.5px;
   font-weight: 600;
 }
 .setup-step > header h2 {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
+  line-height: 26px;
 }
 .setup-step > header p {
-  margin-top: 2px;
   color: var(--muted);
+  font-size: 13.5px;
   max-width: 70ch;
 }
-.setup-step .rows {
-  background: var(--bg);
+/* Each step's controls sit under its title, as a group's do in Settings. */
+.setup-step > :not(header) {
+  margin-left: 38px;
+}
+.setup-step .steps {
+  padding: 2px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
 }
 .setup-foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px 12px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
 }
 .setup-foot .muted {
   flex: 1 1 220px;
@@ -2513,6 +2689,133 @@ pre {
     padding-left: 16px;
     padding-right: 16px;
   }
+  .setup-step > :not(header) {
+    margin-left: 0;
+  }
+}
+
+/* Frame generation's graphics card advice (Setup and Settings) and the hardware notice while it is on. */
+.gpu-advisor {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.gpu-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  color: var(--text-2);
+}
+.gpu-advisor:is([data-tier="top"], [data-tier="high"], [data-tier="mid"]) .gpu-icon {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.gpu-text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.gpu-text .label {
+  color: var(--muted);
+  font-size: 12px;
+}
+.gpu-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.gpu-name {
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.gpu-badge {
+  padding: 1px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.gpu-badge:is([data-tier="top"], [data-tier="high"], [data-tier="mid"]) {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.gpu-badge[data-tier="entry"] {
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+  color: var(--warn);
+}
+.gpu-badge[data-tier="low"] {
+  border-color: color-mix(in srgb, var(--alert) 45%, transparent);
+  color: var(--alert);
+}
+.gpu-advice {
+  margin-top: 2px;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.5;
+  max-width: 75ch;
+}
+.gpu-reported,
+.gpu-estimate {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.gpu-reported {
+  overflow-wrap: anywhere;
+}
+.fg-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--warn) 7%, transparent);
+  color: var(--warn);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.fg-notice svg {
+  margin-top: 1px;
+}
+/* The popup's version: a few seconds over its bottom edge after a multiplier is turned on, never in the flow. */
+.fg-toast {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: 10px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--warn) 11%, var(--surface-2));
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.4;
+  box-shadow: 0 8px 24px #00000080;
+  cursor: pointer;
+  animation: rise 200ms var(--ease);
+}
+.fg-toast svg {
+  color: var(--warn);
 }
 
 /* ---------- Settings: page layout ---------- */
@@ -2604,19 +2907,26 @@ pre {
   width: 100%;
   max-width: calc(66vh * 16 / 9);
   justify-self: center;
+  order: -1;
 }
 .enh-controls {
   display: grid;
   gap: 28px;
 }
-/* Wide windows (a page of at least 1044 px beside the 228 px sidebar): the preview and its presets on the
-   left, the settings in a column on the right. */
+/* Wide windows (a page of at least 1044 px beside the 228 px sidebar): the settings in a column on the left,
+   the preview and its presets on the right, still the wider column. */
 @media (min-width: 1360px) {
   .enh {
-    grid-template-columns: minmax(0, 1fr) clamp(440px, 36%, 560px);
+    grid-template-columns: clamp(440px, 36%, 560px) minmax(0, 1fr);
+    grid-template-areas: "controls stage";
     gap: 32px;
   }
+  .enh-controls {
+    grid-area: controls;
+  }
   .enh-stage {
+    grid-area: stage;
+    order: 0;
     position: sticky;
     top: 24px;
     max-width: none;
@@ -2678,8 +2988,8 @@ pre {
     width: min(100cqw, 100cqh * 16 / 9);
     margin-inline: auto;
   }
-  /* The column scrolls on its own; the extra inline padding keeps focus rings and the scroll bar clear of the
-     cards, which still line up with the profile picker above. */
+  /* The column scrolls on its own; the extra inline padding keeps focus rings clear of the cards on the left
+     (they still line up with the page title above) and the scroll bar in the gap before the preview. */
   /* Positioned, so it also clips the visually hidden inputs placed against the page. */
   .enh-controls {
     position: relative;
@@ -2689,6 +2999,7 @@ pre {
     align-content: start;
     margin: -4px -18px 0 -4px;
     padding: 4px 18px 28px 4px;
+    scrollbar-gutter: stable;
   }
 }
 .preset-picks {

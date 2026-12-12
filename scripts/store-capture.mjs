@@ -83,7 +83,7 @@ function shot({eyebrow,title,sub,body,foot=""}){
 const heroCredit="Hero © 2018 Blender Foundation, Daniel Martínez Lara, CC BY 4.0";
 try{
 const worker=context.serviceWorkers()[0]??await context.waitForEvent("serviceworker"),id=new URL(worker.url()).host;
-const settings={enabled:true,algorithm:"fsrcnnx",quality:"quality",scale:"2",maxHeight:1440,strength:.55,denoise:.2,deband:.3,vibrance:0,contrast:0,brightness:0,skipAbove:0,adaptive:true,hud:true,comparison:true,split:.5,controls:true};
+const settings={enabled:true,algorithm:"fsrcnnx",quality:"quality",scale:"2",maxHeight:1440,strength:.55,denoise:.2,deband:.3,vibrance:0,contrast:0,brightness:0,skipAbove:0,adaptive:true,hud:true,comparison:true,split:.5,controls:true,frameGen:2,frameGenQuality:"balanced"};
 await worker.evaluate(async(config)=>chrome.storage.local.set({webscalyConfig:config}),{version:2,defaults:{...settings,controls:false,comparison:false,hud:false},sites:[{origin:"http://127.0.0.1",subdomains:false,settings}],presets:[],preferences:{paused:false,batterySaver:false,welcomed:true}});
 const page=await context.newPage(); await page.goto(base+"/demo.html");await page.getByRole("button",{name:"Play demo",exact:true}).click();
 await page.locator('webscaly-player[data-state="active"]').waitFor();
@@ -92,7 +92,8 @@ const tabId=await worker.evaluate(async()=>{const tabs=await chrome.tabs.query({
 if(!tabId)throw Error("Demo tab unavailable");
 const options=await context.newPage();await hiDpi(options,1120,620);
 await options.goto(`chrome-extension://${id}/options.html?tab=${tabId}&profile=${encodeURIComponent("http://127.0.0.1")}`);
-await options.getByLabel("Editing profile").selectOption("http://127.0.0.1");
+const profile=options.getByRole("combobox",{name:"Editing profile"});await profile.click();
+await options.locator(`[id="${await profile.getAttribute("aria-controls")}"] [role="option"][data-value="http://127.0.0.1"]`).click();
 // Let the live before/after preview start before capturing.
 await options.waitForTimeout(2500);await options.evaluate(()=>document.fonts.ready);
 // Browser zoom 85% (as a user could set) so the controls below the live preview are not cut off at the frame edge; the 100vh sidebar is stretched to the same window height.
@@ -125,13 +126,13 @@ await render(shot({eyebrow:"Before and after",title:"See the difference in the p
 // 2. Settings, framed.
 const framed=(file,w,h)=>`<div class="frame"><img src="${base}/${file}" width="${w}" height="${h}" alt=""></div>`;
 await render(shot({eyebrow:"Settings",title:"Tune it once for each website.",
- sub:"Pick the engine and quality, then fine-tune sharpening, denoising and deband with a live preview.",
+ sub:"Pick the upscaler and quality, then fine-tune sharpening, denoising and deband with a live preview.",
  body:framed("settings.png",1120,620),foot:"Actual WebScaly settings page. The preview plays WebScaly's own generated test card."}),"02-settings-1280x800.png");
 
 // 3. Popup with the three steps.
-const steps=[["Choose website access","Allow all websites once, or approve each one. WebScaly runs only where you turn it on."],["Pick an engine and quality","Spatial Detail, Anime4K or FSRCNNX, tuned for what you watch."],["Watch the live readout","Resolution, frame rate and GPU time, right in the popup."]];
+const steps=[["Choose website access","Allow all websites once, or approve each one. WebScaly runs only where you turn it on."],["Pick an upscaler and frame generation","Spatial Detail, Anime4K or FSRCNNX, plus 2× to 4× frames for smoother motion."],["Watch the live readout","Resolution, frame rate and GPU time, right in the popup."]];
 await render(shot({eyebrow:"Popup",title:"Everything within one click.",
- sub:"Engine, quality and live speed at a glance, with presets, fine-tuning and player tools.",
+ sub:"Upscaler, frame generation and live speed at a glance, with presets and player tools.",
  body:`<div style="display:flex;align-items:center;justify-content:space-between;width:1120px">
 <ol style="list-style:none;margin:0;padding:0;width:560px;display:grid;gap:34px">${steps.map(([t,d],i)=>`<li style="display:flex;gap:20px;align-items:flex-start"><span style="flex:none;width:36px;height:36px;border-radius:50%;background:#16352e;color:#79dfbd;font-weight:700;font-size:16px;display:grid;place-items:center;border:1px solid #2c5a4d">${i+1}</span><div><div style="font-size:21px;font-weight:600;letter-spacing:-.01em">${t}</div><div style="font-size:16px;line-height:24px;color:#a3b8c5;margin-top:5px">${d}</div></div></li>`).join("")}</ol>
 <div class="frame" style="width:392px;height:${popupHeight}px"><img src="${base}/popup.png" width="392" height="${popupHeight}" alt="Actual WebScaly popup"></div></div>`,
@@ -144,7 +145,7 @@ await render(shot({eyebrow:"Privacy",title:"You choose the websites.",
 
 // 5. Three engines, each on footage that suits it: 100% crops of the same frame.
 const engines=[["spatial","Spatial Detail","Light, any video","Earth from the ISS"],["anime4k","Anime4K","Animation","Hero"],["fsrcnnx","FSRCNNX","Camera footage","Nature footage"]];
-await render(shot({eyebrow:"Engines",title:"Three engines. Choose per website.",
+await render(shot({eyebrow:"Upscalers",title:"Three upscalers. Choose per website.",
  sub:"Each tile is a 100% crop of one frame: the original on the left, the enhanced result on the right.",
  body:`<div style="display:grid;grid-template-columns:repeat(3,360px);gap:20px">${engines.map(([k,n,b,c])=>`<div class="frame" style="width:360px"><div style="position:relative;width:360px;height:400px;overflow:hidden"><img src="${base}/tile-${k}-368x400.png" width="368" height="400" style="position:absolute;left:-4px;top:0;max-width:none" alt="">
 <div style="position:absolute;left:179.5px;top:0;bottom:0;width:1px;background:#79dfbd"></div>

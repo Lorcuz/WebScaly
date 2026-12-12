@@ -177,7 +177,9 @@ export function expandPicture(current: Settings, patch: Partial<Settings>, level
 /**
  * "Lower quality" after a slowdown. While frame generation is generating frames (`interpolating`), it is
  * lightened first, since it multiplies the per-frame work: interpolation quality down to Fast, then the
- * multiplier down to 2× (never off: that stays the user's choice). With Anime4K or FSRCNNX the multiplier goes
+ * multiplier down to 2× (never off: that stays the user's choice). At 2× Quality steps to Balanced and then
+ * Fast; at 3× and 4× it goes straight to Fast, because Balanced costs more GPU time than Quality there
+ * (docs/PERFORMANCE.md). With Anime4K or FSRCNNX the multiplier goes
  * first: every generated frame runs the network again (2–3 ms at 720p on a mid-range card), so one frame
  * fewer per video frame saves far more than a lighter interpolation mode (0.1–0.5 ms). Then the next lighter
  * quality level (with its detail settings), then the next lower size limit. Null when nothing lighter is
@@ -186,7 +188,7 @@ export function expandPicture(current: Settings, patch: Partial<Settings>, level
 export function lowerQuality(s: Settings, interpolating = s.frameGen > 1): Partial<Settings> | null {
   if (interpolating && s.frameGen > 1) {
     if (s.algorithm !== "spatial" && s.frameGen > 2) return { frameGen: (s.frameGen - 1) as FrameMultiplier };
-    if (s.frameGenQuality !== "fast") return { frameGenQuality: s.frameGenQuality === "quality" ? "balanced" : "fast" };
+    if (s.frameGenQuality !== "fast") return { frameGenQuality: s.frameGenQuality === "quality" && s.frameGen === 2 ? "balanced" : "fast" };
     if (s.frameGen > 2) return { frameGen: (s.frameGen - 1) as FrameMultiplier };
   }
   if (s.quality !== "fast") return expandPicture(s, { quality: s.quality === "quality" ? "balanced" : "fast" });

@@ -209,7 +209,7 @@ async function update(
 ) {
   // Frames that were stopped but are still approved come back with the refresh of a full reconcile.
   if (stop && (await invalidate(stop === true ? undefined : stop))) await forgetReconciled();
-  const next = normalizeConfiguration(mutator(await readConfiguration()));
+  const next = normalizeConfiguration(mutator(await readConfiguration(true)));
   await writeConfiguration(next);
   await reconcile(next);
   return next;
@@ -488,10 +488,11 @@ async function runCommand(command: string, tabId?: number) {
   if (!COMMANDS.has(command)) throw keyed("error_unknown_command", "Unknown command.");
   if (tabId === undefined)
     tabId = (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]?.id;
-  if (tabId === undefined) return readConfiguration();
+  // Pausing is global: it needs no tab (only its toast does).
+  if (tabId === undefined && command !== "toggle-pause") return readConfiguration();
   const config = await readConfiguration(),
     toast = (value: { key: string; params?: Record<string, string> }, frames?: number[]) =>
-      sendTab(tabId!, { type: "webscaly:action", action: "toast", value }, frames);
+      tabId === undefined ? undefined : sendTab(tabId, { type: "webscaly:action", action: "toast", value }, frames);
   if (command === "toggle-pause") {
     const paused = !config.preferences.paused;
     if (!paused) setTimeout(() => void toast({ key: "toast_resumed" }), 600);
@@ -500,6 +501,7 @@ async function runCommand(command: string, tabId?: number) {
       preferences: { ...c.preferences, paused },
     }));
   }
+  if (tabId === undefined) return config;
   const status = await tabStatus(tabId),
     rendering = status.frames.filter((f) => (f.renderers ?? 0) > 0),
     playing = rendering.length
@@ -689,7 +691,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, reply) => {
         : ((await chrome.permissions.getAll()).origins?.filter(
             (p) => permissionCovers(p, origin) && !required.includes(p) && !isBroad(p),
           ) ?? []);
-      const current = await readConfiguration(),
+      const current = await readConfiguration(true),
         removed = current.sites
           .filter((s) => permissionCovers(hostPattern(s), origin))
           .map(hostPattern);
@@ -759,7 +761,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, reply) => {
       // A replace stops only websites that it drops or narrows; kept websites keep enhancing.
       let scopes: string[] | undefined;
       if (replace) {
-        const current = await readConfiguration(),
+        const current = await readConfiguration(true),
           kept = new Set(normalizeConfiguration(build(current)).sites.map(hostPattern));
         scopes = current.sites.map(hostPattern).filter((p) => !kept.has(p));
       }
@@ -831,7 +833,8 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, reply) => {
 });
 async function boot() {
   await recover();
-  await reconcile(await readConfiguration());
+  // A configuration that cannot be read leaves the registered scripts as they are (not unregistered as if empty).
+  await reconcile(await readConfiguration(true));
 }
 /** Before 0.6.0 the default picture was much milder; profiles still at exactly those values get the new defaults. */
 export function older(version: string | undefined, than: string) {
@@ -873,6 +876,7 @@ chrome.permissions.onRemoved.addListener((removed) => {
     await invalidate(removed?.origins?.length ? removed.origins : undefined);
     await forgetReconciled();
     // Remembered page/player pairs touching a revoked website are forgotten.
+    // A lenient read: an unreadable configuration has no pairs to forget, and nothing is written back.
     const c = await readConfiguration();
     const pairs = withoutRevoked(c.pairs, removed?.origins);
     if (pairs.length !== c.pairs.length) await writeConfiguration(normalizeConfiguration({ ...c, pairs }));
@@ -881,7 +885,7 @@ chrome.permissions.onRemoved.addListener((removed) => {
 });
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes[STORAGE_KEY])
-    void serialize(async () => reconcile(await readConfiguration())).catch(() => {});
+    void serialize(async () => reconcile(await readConfiguration(true))).catch(() => {});
 });
 chrome.commands?.onCommand.addListener((command, tab) => {
   void serialize(() => runCommand(command, tab?.id)).catch(() => {});

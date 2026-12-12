@@ -11,6 +11,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
 import { DEFAULTS, EMPTY, type Settings } from "../../src/shared/settings";
+import { pick } from "./dropdown";
 import sharp from "sharp";
 let context: BrowserContext, worker: Worker, id: string;
 const origin = "http://127.0.0.1",
@@ -106,7 +107,7 @@ test("settings persist, revocation removes processing immediately and after refr
     "data-state",
     "active",
   );
-  await settings.getByLabel("Editing profile").selectOption(origin);
+  await pick(settings.getByRole("combobox", { name: "Editing profile" }), origin);
   await settings.getByRole("radio", { name: /^Anime4K/ }).check();
   await expect
     .poll(() =>
@@ -120,7 +121,7 @@ test("settings persist, revocation removes processing immediately and after refr
     )
     .toBe("anime4k");
   await settings.reload();
-  await settings.getByLabel("Editing profile").selectOption(origin);
+  await pick(settings.getByRole("combobox", { name: "Editing profile" }), origin);
   await expect(
     settings.getByRole("radio", { name: /^Anime4K/ }),
   ).toBeChecked();
@@ -243,6 +244,41 @@ test("isolated controls and slider preserve playback and capture-phase native ha
   expect(Math.abs(frameBox.width - toolbar.width)).toBeLessThan(2);
   expect(Math.abs(frameBox.height - toolbar.height)).toBeLessThan(2);
   expect(frameBox.width).toBeLessThan(videoBox.width);
+  // The upscaler and quality menus are WebScaly's own dropdowns (no native select). While one is open its frame
+  // grows below the bar by the menu; the bar and the comparison slider beside it stay where they are; closed
+  // again, the frame is the bar's size.
+  await expect(controls.locator("select")).toHaveCount(0);
+  const toolbarFrame = page.locator('iframe[title="WebScaly video controls"]'),
+    compareFrame = page.locator('iframe[title="WebScaly comparison"]');
+  const compareBefore = (await compareFrame.boundingBox())!;
+  const quality = controls.getByRole("combobox", { name: "Video quality", exact: true });
+  // The trigger shows the chosen option (hidden copies of the others only size it).
+  await expect(controls.getByRole("combobox", { name: "Upscaler", exact: true }).locator(".current")).toHaveText("Spatial");
+  await quality.click();
+  const menu = controls.getByRole("listbox", { name: "Video quality", exact: true });
+  await expect(menu).toBeVisible();
+  await expect.poll(async () => (await toolbarFrame.boundingBox())!.height).toBeGreaterThan(frameBox.height + 60);
+  const grown = (await toolbarFrame.boundingBox())!;
+  expect(Math.abs(grown.y - frameBox.y)).toBeLessThan(1);
+  expect(Math.abs(grown.x - frameBox.x)).toBeLessThan(1);
+  expect(Math.abs((await compareFrame.boundingBox())!.y - compareBefore.y)).toBeLessThan(1);
+  const menuBox = (await menu.boundingBox())!;
+  expect(menuBox.y).toBeGreaterThan(frameBox.y + toolbar.height - 1);
+  await page.screenshot({ path: "test-results/ui/toolbar-menu.png", clip: { x: grown.x - 20, y: grown.y - 10, width: grown.width + 40, height: grown.height + 20 } });
+  expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(grown.y + grown.height + 1);
+  await menu.getByRole("option", { name: "Fast", exact: true }).click();
+  await expect(menu).toBeHidden();
+  await expect(quality).toHaveAttribute("aria-expanded", "false");
+  await expect.poll(async () => (await toolbarFrame.boundingBox())!.height).toBeLessThan(frameBox.height + 2);
+  await expect
+    .poll(() => worker.evaluate(async () => ((await chrome.storage.local.get("webscalyConfig")).webscalyConfig as any).sites[0].settings.quality))
+    .toBe("fast");
+  // Escape closes a menu without a change and gives the frame back.
+  await quality.click();
+  await expect(menu).toBeVisible();
+  await quality.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect.poll(async () => (await toolbarFrame.boundingBox())!.height).toBeLessThan(frameBox.height + 2);
   const slider = compare.getByRole("slider");
   await slider.focus();
   await slider.press("End");
@@ -689,9 +725,11 @@ test("Settings keeps a large preview in place while only the settings column scr
     head = page.locator(".page-head");
   // Measure once the page's entrance animation has finished.
   await page.locator(".page").evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)));
-  // Wide: a large 16:9 preview on the left, the settings in a column on the right.
+  // Wide: the settings in a column on the left, a large 16:9 preview on the right.
   const [s, c, f, h] = [(await stage.boundingBox())!, (await controls.boundingBox())!, (await frame.boundingBox())!, (await head.boundingBox())!];
-  expect(c.x).toBeGreaterThan(s.x + s.width - 1);
+  expect(s.x).toBeGreaterThan(c.x + c.width - 1);
+  // The settings come first in reading and tab order.
+  expect(await page.evaluate(() => !!(document.querySelector(".enh-controls")!.compareDocumentPosition(document.querySelector(".enh-stage")!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
   expect(f.width).toBeGreaterThan(900);
   expect(Math.abs(f.height - (f.width * 9) / 16)).toBeLessThan(2);
   // One picture only: the cards and sliders carry no example images of their own.
@@ -729,7 +767,7 @@ test("Settings keeps a large preview in place while only the settings column scr
   await page.setViewportSize({ width: 1366, height: 680 });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1)).toBe(true);
   const [s2, c2, k2] = [(await stage.boundingBox())!, (await controls.boundingBox())!, (await chips.boundingBox())!];
-  expect(c2.x).toBeGreaterThan(s2.x + s2.width - 1);
+  expect(s2.x).toBeGreaterThan(c2.x + c2.width - 1);
   expect(k2.y + k2.height).toBeLessThanOrEqual(680);
   await page.setViewportSize({ width: 1920, height: 1000 });
   // webscaly.com: plain links that open a new tab, without the opener.
@@ -1315,7 +1353,8 @@ test("the toolbar keeps its buttons reachable on a small player", async () => {
   expect(bar.x + bar.width).toBeLessThanOrEqual(video.x + video.width + 0.5);
   // Growing the window brings the full toolbar back.
   await page.setViewportSize({ width: 1100, height: 700 });
-  await expect(page.frameLocator('iframe[title="WebScaly video controls"]').getByLabel("Video quality")).toBeVisible();
+  // The quality menu (a combobox; its listbox carries the same name) is back.
+  await expect(page.frameLocator('iframe[title="WebScaly video controls"]').getByRole("combobox", { name: "Video quality", exact: true })).toBeVisible();
   await page.close();
 });
 
@@ -1559,5 +1598,430 @@ test("turning enhancement off and on again picks up a video that is already play
   await page.waitForTimeout(500);
   await configure(DEFAULTS);
   await expect(page.locator("#late-host webscaly-player")).toHaveAttribute("data-state", "active", { timeout: 5000 });
+  await page.close();
+});
+
+// ── 0.8.0 overlay geometry audit (Bug #2, a misaligned "ghost" copy over the player; Bug #1, trembling) ──
+/**
+ * Records, after every painted frame while the enhanced canvas shows, how far the canvas is from the video's
+ * content box and how far the host reaches past what the page's clipping ancestors show (0 = exact).
+ * Returns a function that stops recording and reports the frames seen and the worst error.
+ */
+async function sampleAlignment(page: Page) {
+  await page.evaluate(() => {
+    const w = window as any;
+    w.alignment = [];
+    w.alignmentOn = true;
+    const error = () => {
+      const h = document.querySelector("webscaly-player") as HTMLElement | null,
+        v = document.querySelector("video");
+      const c = h?.shadowRoot?.querySelector("canvas");
+      if (!h || !v || !c || getComputedStyle(h).display === "none" || c.style.display !== "block") return -1;
+      const b = v.getBoundingClientRect(),
+        s = getComputedStyle(v),
+        n = (p: string) => parseFloat(s.getPropertyValue(p)) || 0,
+        k = c.getBoundingClientRect();
+      const fit = Math.max(
+        Math.abs(k.left - (b.left + n("border-left-width") + n("padding-left"))),
+        Math.abs(k.top - (b.top + n("border-top-width") + n("padding-top"))),
+        Math.abs(k.right - (b.right - n("border-right-width") - n("padding-right"))),
+        Math.abs(k.bottom - (b.bottom - n("border-bottom-width") - n("padding-bottom"))),
+      );
+      // Only clips that do not already clip the host: those around its containing block clip it natively.
+      let vis = { left: b.left, top: b.top, right: b.right, bottom: b.bottom };
+      for (let e = v.parentElement; e && e !== document.body; e = e.parentElement) {
+        const st = getComputedStyle(e);
+        if ((st.overflowX !== "visible" || st.overflowY !== "visible") && !(h.offsetParent && e.contains(h.offsetParent))) {
+          const r = e.getBoundingClientRect();
+          vis = { left: Math.max(vis.left, r.left), top: Math.max(vis.top, r.top), right: Math.min(vis.right, r.right), bottom: Math.min(vis.bottom, r.bottom) };
+        }
+      }
+      const a = h.getBoundingClientRect();
+      return Math.max(fit, vis.left - a.left, vis.top - a.top, a.right - vis.right, a.bottom - vis.bottom);
+    };
+    w.alignmentError = error;
+    const loop = () => {
+      if (!w.alignmentOn) return;
+      w.alignment.push(error());
+      requestAnimationFrame(() => setTimeout(loop, 0));
+    };
+    loop();
+  });
+  return () =>
+    page.evaluate(() => {
+      const w = window as any,
+        shown = (w.alignment as number[]).filter((x) => x >= 0);
+      w.alignmentOn = false;
+      return { frames: shown.length, worst: Math.max(0, ...shown) };
+    });
+}
+const alignedNow = (page: Page) => page.evaluate(() => (window as any).alignmentError?.() as number);
+/** The RGB colour at a page point, read from a screenshot. */
+async function pixel(page: Page, x: number, y: number) {
+  const png = await page.screenshot({ clip: { x: Math.round(x), y: Math.round(y), width: 1, height: 1 } });
+  const { data } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
+  return [data[0], data[1], data[2]];
+}
+test("page CSS cannot move, animate or reshape the enhanced picture away from the video", async () => {
+  await configure();
+  const page = await fixture();
+  await expect(page.locator("webscaly-player")).toHaveAttribute("data-state", "active");
+  // Rules aimed at the player's children reach the overlay's host too; a site-wide transition animates it.
+  await page.addStyleTag({
+    content:
+      ".player > *{position:relative!important;left:0!important;top:0!important;margin:12px!important;display:block!important}" +
+      "*{transition:all .5s linear!important}",
+  });
+  const stop = await sampleAlignment(page);
+  await page.evaluate(() => (document.querySelector<HTMLElement>(".player")!.style.width = "720px"));
+  await page.waitForTimeout(1000);
+  const result = await stop();
+  expect(result.frames).toBeGreaterThan(20);
+  expect(result.worst).toBeLessThan(1);
+  // The host never takes space in the page's layout.
+  expect(await page.locator("webscaly-player").evaluate((h) => getComputedStyle(h).position)).toBe("absolute");
+  await page.close();
+});
+test("a player that crops its video crops the enhanced picture too", async () => {
+  await configure();
+  const page = await context.newPage();
+  await page.goto(url);
+  // The crop wrapper is not positioned: the absolutely positioned host is not clipped by it on its own.
+  await page.addStyleTag({
+    content:
+      ".player{position:static!important;overflow:hidden;width:400px!important;height:225px;border-radius:18px}" +
+      "video{width:640px!important;height:360px;margin:-60px 0 0 -100px}",
+  });
+  await page.evaluate(() => window.fixture.create(30, 640));
+  await expect(page.locator("webscaly-player")).toHaveAttribute("data-state", "active");
+  const stop = await sampleAlignment(page);
+  await page.waitForTimeout(600);
+  const result = await stop();
+  expect(result.frames).toBeGreaterThan(10);
+  expect(result.worst).toBeLessThan(1);
+  // Inside the video's box but outside the crop: the page's background, not an enhanced copy of the video.
+  const p = await page.locator(".player").boundingBox();
+  const outside = await pixel(page, p!.x + p!.width + 20, p!.y + 60);
+  expect(Math.max(...outside.map((c, i) => Math.abs(c - [16, 23, 31][i])))).toBeLessThan(6);
+  // The rounded crop rounds the enhanced picture: a corner pixel is the page's background too.
+  const corner = await pixel(page, p!.x + 2, p!.y + 2);
+  expect(Math.max(...corner.map((c, i) => Math.abs(c - [16, 23, 31][i])))).toBeLessThan(12);
+  // And the host adds no scrolling area to the page.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await page.close();
+});
+test("a fixed or scrolled player keeps the enhanced picture on the video on every frame", async () => {
+  await configure();
+  const page = await context.newPage();
+  await page.goto(url);
+  await page.addStyleTag({
+    content: "body{min-height:4000px}video{position:fixed!important;right:30px;bottom:30px;width:480px!important}",
+  });
+  await page.evaluate(() => window.fixture.create(30, 640));
+  const host = page.locator("webscaly-player");
+  await expect(host).toHaveAttribute("data-state", "active");
+  // A fixed video stays put while the page scrolls on the compositor: so does the host.
+  expect(await host.evaluate((h) => getComputedStyle(h).position)).toBe("fixed");
+  let stop = await sampleAlignment(page);
+  await page.mouse.move(200, 200);
+  for (let k = 0; k < 20; k++) {
+    await page.mouse.wheel(0, 60);
+    await page.waitForTimeout(16);
+  }
+  await page.waitForTimeout(300);
+  let result = await stop();
+  expect(result.frames).toBeGreaterThan(10);
+  expect(result.worst).toBeLessThan(1);
+  // A player inside a scrolling panel.
+  await page.goto(url);
+  await page.addStyleTag({ content: ".panel{height:420px;overflow:auto}.panel .inner{height:1800px;padding-top:160px}" });
+  await page.evaluate(() => {
+    const panel = document.createElement("div"),
+      inner = document.createElement("div");
+    panel.className = "panel";
+    inner.className = "inner";
+    panel.append(inner);
+    document.querySelector(".player")!.before(panel);
+    inner.append(document.querySelector(".player")!);
+  });
+  await page.evaluate(() => window.fixture.create(30, 640));
+  await expect(host).toHaveAttribute("data-state", "active");
+  stop = await sampleAlignment(page);
+  for (let k = 0; k < 16; k++) {
+    await page.evaluate(() => (document.querySelector(".panel")!.scrollTop += 12));
+    await page.waitForTimeout(16);
+  }
+  await page.waitForTimeout(300);
+  result = await stop();
+  expect(result.frames).toBeGreaterThan(10);
+  expect(result.worst).toBeLessThan(1);
+  await page.close();
+});
+test("the enhanced picture follows a video the page moves, slides, fades or replaces, and leaves nothing behind", async () => {
+  await configure();
+  const page = await fixture();
+  const host = page.locator("webscaly-player");
+  await expect(host).toHaveAttribute("data-state", "active");
+  // Moved into another container: the host goes with it before the next paint.
+  await page.evaluate(() => {
+    const other = document.createElement("div");
+    other.className = "other";
+    other.style.cssText = "position:relative;margin:40px 0 0 160px;width:520px";
+    document.body.append(other);
+  });
+  let stop = await sampleAlignment(page);
+  await page.evaluate(() => document.querySelector(".other")!.append(document.querySelector("video")!));
+  await page.waitForTimeout(600);
+  let result = await stop();
+  expect(result.worst).toBeLessThan(1);
+  expect(await host.evaluate((h) => h.previousElementSibling?.tagName)).toBe("VIDEO");
+  // Slid by a margin transition (no resize to observe) and by a script, frame by frame.
+  await page.addStyleTag({ content: ".other{transition:margin-left .5s linear}" });
+  stop = await sampleAlignment(page);
+  await page.evaluate(() => (document.querySelector<HTMLElement>(".other")!.style.marginLeft = "40px"));
+  await page.waitForTimeout(800);
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        const other = document.querySelector<HTMLElement>(".other")!,
+          t0 = performance.now();
+        const step = () => {
+          const t = performance.now() - t0;
+          other.style.marginTop = `${40 + Math.round(t / 6)}px`;
+          if (t < 700) requestAnimationFrame(step);
+          else done();
+        };
+        step();
+      }),
+  );
+  await page.waitForTimeout(200);
+  result = await stop();
+  expect(result.frames).toBeGreaterThan(30);
+  expect(result.worst).toBeLessThan(1);
+  // Faded out by its player: the enhanced copy goes with it, and comes back.
+  await page.locator("video").evaluate((v) => (v.style.opacity = "0"));
+  await expect.poll(() => host.evaluate((h) => getComputedStyle(h).display)).toBe("none");
+  await page.locator("video").evaluate((v) => (v.style.opacity = ""));
+  await expect.poll(() => host.evaluate((h) => getComputedStyle(h).display)).toBe("block");
+  // Replaced by a new element (a player that swaps its video on a new episode): one overlay, on the new video.
+  await page.evaluate(() => {
+    const old = document.querySelector("video")!,
+      next = old.cloneNode(true) as HTMLVideoElement;
+    next.srcObject = old.srcObject;
+    old.replaceWith(next);
+    void next.play();
+  });
+  await expect(host).toHaveCount(1);
+  await expect(host).toHaveAttribute("data-state", "active");
+  await expect.poll(() => host.evaluate((h) => h.previousElementSibling === document.querySelector("video"))).toBe(true);
+  await expect.poll(() => alignedNow(page)).toBeLessThan(1);
+  expect(await page.locator('iframe[title^="WebScaly"]').count()).toBeLessThanOrEqual(2);
+  await page.close();
+});
+test("a mirrored video gets a mirrored enhanced picture, and a rotated one keeps the original", async () => {
+  await configure({ ...DEFAULTS, comparison: false });
+  const page = await context.newPage();
+  await page.goto(url);
+  // A still, lopsided picture: a red block on the left of a dark frame.
+  await page.evaluate(async () => {
+    const c = document.createElement("canvas");
+    c.width = 640;
+    c.height = 360;
+    const g = c.getContext("2d")!;
+    const draw = () => {
+      g.fillStyle = "#101010";
+      g.fillRect(0, 0, 640, 360);
+      g.fillStyle = "#e01010";
+      g.fillRect(40, 40, 180, 160);
+    };
+    draw();
+    const stream = c.captureStream(0),
+      track = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
+    setInterval(() => {
+      draw();
+      track.requestFrame();
+    }, 33);
+    const v = document.querySelector("video")!;
+    v.style.transform = "scaleX(-1)";
+    v.srcObject = stream;
+    await v.play();
+  });
+  const host = page.locator("webscaly-player");
+  await expect(host).toHaveAttribute("data-state", "active");
+  await expect.poll(() => host.evaluate((h) => h.shadowRoot!.querySelector("canvas")!.style.display)).toBe("block");
+  await page.waitForTimeout(300);
+  const v = (await page.locator("video").boundingBox())!;
+  // The page shows the block on the right; the enhanced picture must too.
+  const right = await pixel(page, v.x + v.width * 0.78, v.y + v.height * 0.33),
+    left = await pixel(page, v.x + v.width * 0.22, v.y + v.height * 0.33);
+  expect(right[0]).toBeGreaterThan(150);
+  expect(right[1]).toBeLessThan(90);
+  expect(left[0]).toBeLessThan(70);
+  // Rotated: no rectangle can cover it, so the original stays in view (and returns when straightened).
+  await page.locator("video").evaluate((e) => (e.style.rotate = "3deg"));
+  await expect.poll(() => host.evaluate((h) => getComputedStyle(h).display)).toBe("none");
+  await page.locator("video").evaluate((e) => (e.style.rotate = ""));
+  await expect.poll(() => host.evaluate((h) => getComputedStyle(h).display)).toBe("block");
+  await page.close();
+});
+for (const frameGen of [1, 2] as const)
+  test(`steady playback at fractional display scales neither flickers nor rebuilds the picture (frame generation ${frameGen}×)`, async () => {
+    await configure({ ...DEFAULTS, frameGen });
+    for (const scale of [1.25, 1.5]) {
+      const page = await context.newPage(),
+        cdp = await context.newCDPSession(page);
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: scale, mobile: false });
+      await page.goto(url);
+      await page.evaluate(() => window.fixture.create(30, 1280));
+      const host = page.locator("webscaly-player");
+      await expect(host).toHaveAttribute("data-state", "active");
+      await page.waitForTimeout(800);
+      // Every switch between the enhanced and the original picture, canvas replacement and canvas resize.
+      await host.evaluate((h) => {
+        const root = h.shadowRoot!,
+          w = window as any;
+        w.flips = w.replaced = w.resized = 0;
+        let canvas = root.querySelector("canvas")!,
+          shown = canvas.style.display,
+          size = `${canvas.width}x${canvas.height}`;
+        new MutationObserver((records) => {
+          for (const m of records)
+            if (m.type === "childList" && [...m.addedNodes].some((n) => n instanceof HTMLCanvasElement)) w.replaced++;
+          canvas = root.querySelector("canvas")!;
+          if (canvas.style.display !== shown) {
+            shown = canvas.style.display;
+            w.flips++;
+          }
+        }).observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["style"] });
+        const poll = () => {
+          const now = `${canvas.width}x${canvas.height}`;
+          if (now !== size) {
+            size = now;
+            w.resized++;
+          }
+          requestAnimationFrame(poll);
+        };
+        poll();
+      });
+      const stop = await sampleAlignment(page);
+      await page.waitForTimeout(2500);
+      const result = await stop();
+      const counts = await page.evaluate(() => ({ flips: (window as any).flips, replaced: (window as any).replaced, resized: (window as any).resized }));
+      expect(counts, `display scale ${scale}`).toEqual({ flips: 0, replaced: 0, resized: 0 });
+      expect(result.frames).toBeGreaterThan(40);
+      expect(result.worst, `display scale ${scale}`).toBeLessThan(1);
+      // A resolution switch (adaptive streaming) rebuilds once and lands back on the video, with one overlay.
+      await page.evaluate(() => window.fixture.create(30, 960));
+      await expect(host).toHaveCount(1);
+      await expect(host).toHaveAttribute("data-state", "active");
+      await expect.poll(() => alignedNow(page)).toBeLessThan(1);
+      await page.close();
+    }
+  });
+test("two similar second players do not take turns being enhanced", async () => {
+  await configure();
+  const page = await fixture();
+  await expect(page.locator("webscaly-player")).toHaveAttribute("data-state", "active");
+  // A main player and two smaller ones of about the same size, each well over 40 % of the main one.
+  await page.addStyleTag({ content: ".player{width:560px!important}.row{display:flex;gap:16px;margin-top:12px}.row video{display:block}" });
+  await page.evaluate(() => {
+    const main = document.querySelector("video")!,
+      row = document.createElement("div");
+    row.className = "row";
+    for (const id of ["b", "c"]) {
+      const v = main.cloneNode(true) as HTMLVideoElement;
+      v.id = id;
+      v.removeAttribute("controls");
+      v.style.cssText = "width:400px;height:225px";
+      v.srcObject = main.srcObject;
+      row.append(v);
+      void v.play();
+    }
+    document.querySelector(".player")!.after(row);
+  });
+  await expect(page.locator("webscaly-player")).toHaveCount(2);
+  // Every overlay added or removed from now on is a restart of an enhanced video.
+  await page.evaluate(() => {
+    const w = window as any;
+    w.churn = 0;
+    new MutationObserver((records) => {
+      for (const r of records)
+        for (const n of [...r.addedNodes, ...r.removedNodes]) if ((n as Element).localName === "webscaly-player") w.churn++;
+    }).observe(document.body, { childList: true, subtree: true });
+    // The third video's size wavers around the second's, as a responsive grid does while it settles.
+    let k = 0;
+    w.waver = setInterval(() => {
+      document.querySelector<HTMLElement>("#c")!.style.width = `${k++ % 2 ? 396 : 404}px`;
+    }, 900);
+  });
+  await page.waitForTimeout(6000);
+  expect(await page.evaluate(() => (window as any).churn)).toBe(0);
+  await page.close();
+});
+test("the enhanced picture lands where object-fit and object-position put the video's picture", async () => {
+  await configure({ ...DEFAULTS, comparison: false });
+  const page = await context.newPage();
+  await page.goto(url);
+  // A still 16:9 picture: a red band along its left edge and a green band along its right edge.
+  await page.evaluate(async () => {
+    const c = document.createElement("canvas");
+    c.width = 640;
+    c.height = 360;
+    const g = c.getContext("2d")!;
+    const draw = () => {
+      g.fillStyle = "#101010";
+      g.fillRect(0, 0, 640, 360);
+      g.fillStyle = "#e01010";
+      g.fillRect(0, 0, 48, 360);
+      g.fillStyle = "#10c010";
+      g.fillRect(592, 0, 48, 360);
+    };
+    draw();
+    const stream = c.captureStream(0),
+      track = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
+    setInterval(() => {
+      draw();
+      track.requestFrame();
+    }, 33);
+    const v = document.querySelector("video")!;
+    v.style.cssText = "width:640px;height:480px;object-fit:cover;object-position:0% 50%;background:#000";
+    v.srcObject = stream;
+    await v.play();
+  });
+  const host = page.locator("webscaly-player");
+  await expect(host).toHaveAttribute("data-state", "active");
+  await expect.poll(() => host.evaluate((h) => h.shadowRoot!.querySelector("canvas")!.style.display)).toBe("block");
+  await page.waitForTimeout(300);
+  const v = (await page.locator("video").boundingBox())!,
+    red = (p: number[]) => p[0] > 150 && p[1] < 90,
+    green = (p: number[]) => p[1] > 120 && p[0] < 90,
+    dark = (p: number[]) => Math.max(...p) < 70;
+  // cover, anchored left: scaled to 853×480, the red band covers the first 64 px and the green one is cut off.
+  expect(red(await pixel(page, v.x + 40, v.y + 200))).toBe(true);
+  expect(dark(await pixel(page, v.x + 90, v.y + 200))).toBe(true);
+  expect(dark(await pixel(page, v.x + 620, v.y + 200))).toBe(true);
+  // contain: 640×360 centred, with 60 px bands above and below; the green band reaches the right edge.
+  await page.locator("video").evaluate((e) => (e.style.objectFit = "contain"));
+  await page.waitForTimeout(300);
+  expect(dark(await pixel(page, v.x + 20, v.y + 30))).toBe(true);
+  expect(red(await pixel(page, v.x + 20, v.y + 200))).toBe(true);
+  expect(green(await pixel(page, v.x + 620, v.y + 200))).toBe(true);
+  await page.close();
+});
+test("fullscreen on the player keeps the enhanced picture on the video, and so does leaving it", async () => {
+  await configure();
+  const page = await fixture();
+  await expect(page.locator("webscaly-player")).toHaveAttribute("data-state", "active");
+  const stop = await sampleAlignment(page);
+  await page.click("#fullscreen");
+  await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(true);
+  await expect.poll(() => alignedNow(page)).toBeLessThan(1);
+  await page.waitForTimeout(400);
+  await page.evaluate(() => document.exitFullscreen());
+  await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false);
+  await expect.poll(() => alignedNow(page)).toBeLessThan(1);
+  await page.waitForTimeout(300);
+  const result = await stop();
+  expect(result.frames).toBeGreaterThan(20);
   await page.close();
 });

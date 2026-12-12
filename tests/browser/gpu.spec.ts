@@ -2,7 +2,9 @@ import { test, expect } from "@playwright/test";
 test("real GPU algorithms produce nontrivial opaque output with no validation errors", async ({
   page,
 }) => {
-  test.setTimeout(120000);
+  // The full GPU validation, frame generation included: about 2 minutes without the 18 compressed-anime cases
+  // (each runs frame generation, then Anime4K Quality, then outline and speck measurements), about 7 with them.
+  test.setTimeout(600000);
   await page.goto("/benchmark.html");
   const report = await page.evaluate(() => window.webscalyValidateGpu());
   expect(report.adapter.isFallbackAdapter).toBe(false);

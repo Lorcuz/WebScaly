@@ -536,6 +536,8 @@ export class Enhancement {
         (module) => device.createComputePipelineAsync({ label: "Content hint", layout: "auto", compute: { module, entryPoint: "main" } }),
       );
       if (this.destroyed) return null;
+      // Another call built the hint surfaces while this one waited for the pipeline: use those.
+      if (this.hint) return this.thumbnail();
       const target = this.device.createTexture({
         size: [...HINT_SIZE],
         format: "rgba8unorm",

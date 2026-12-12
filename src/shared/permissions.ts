@@ -77,15 +77,21 @@ export interface Revocation {
   stillAll: boolean;
 }
 const broadHeld = async (api: GrantApi) => ((await api.getAll()).origins ?? []).filter(isBroad);
+/** Chrome's own name for "every website": a grant Chrome may report in this form is removed by it as well. */
+export const ALL_URLS = "<all_urls>";
 /**
  * "Ask for each website": removes every scheme-wide grant (`http://*\/*`, `https://*\/*`, `*://*\/*`,
  * `<all_urls>`) so Chrome prompts for each website again. Per-website grants, including subdomain approvals
  * such as `https://*.example.com/*`, are kept. One batch is tried first; if Chrome refuses it (a pattern it
- * cannot remove makes the whole call fail), each pattern is removed on its own. Chrome's answer is then read
- * back, because a grant made from Chrome's own Site access menu can outlive the removal.
+ * cannot remove makes the whole call fail), each pattern is removed on its own. `<all_urls>` is then removed
+ * in a call of its own whether or not Chrome listed it: it is not among the manifest's optional host
+ * permissions, so Chrome may refuse it, and a refusal must not undo the batch. Chrome's answer is read back
+ * with `getAll` and `contains` (both the two schemes and `<all_urls>`), because a grant made from Chrome's own
+ * Site access menu can outlive the removal.
  */
 export async function revokeAllSites(api: GrantApi = chrome.permissions): Promise<Revocation> {
-  const wanted = [...new Set([...ALL_SITES, ...(await broadHeld(api).catch((): string[] => []))])];
+  const held = await broadHeld(api).catch((): string[] => []);
+  const wanted = [...new Set([...ALL_SITES, ...held.filter((p) => p !== ALL_URLS)])];
   const removed: string[] = [];
   try {
     if (await api.remove({ origins: wanted })) removed.push(...wanted);
@@ -97,9 +103,27 @@ export async function revokeAllSites(api: GrantApi = chrome.permissions): Promis
         /* Chrome keeps this one; the read-back below reports it. */
       }
   }
+  try {
+    if (await api.remove({ origins: [ALL_URLS] })) removed.push(ALL_URLS);
+  } catch {
+    /* Not a grant this extension can hold or remove; the read-back below reports anything left. */
+  }
   const remaining: string[] = await broadHeld(api).catch((): string[] => []);
   const all = await api.contains({ origins: ALL_SITES }).catch(() => false);
-  return { removed: removed.filter((p) => !remaining.includes(p)), remaining, stillAll: all || remaining.length > 0 };
+  const allUrls = await api.contains({ origins: [ALL_URLS] }).catch(() => false);
+  return {
+    removed: removed.filter((p) => !remaining.includes(p) && (p !== ALL_URLS || held.includes(ALL_URLS))),
+    remaining,
+    stillAll: all || allUrls || remaining.length > 0,
+  };
+}
+/**
+ * Whether Chrome still grants a scheme-wide pattern (the state after "Ask for each website" when Chrome keeps
+ * all-sites access, for example from Site access on chrome://extensions). Read again on every
+ * `permissions.onAdded` / `onRemoved`, so the page follows changes made in Chrome's own menus.
+ */
+export async function holdsBroadGrant(api: Pick<GrantApi, "getAll"> = chrome.permissions): Promise<boolean> {
+  return broadHeld(api as GrantApi).then((p) => p.length > 0, () => false);
 }
 /** Chrome's own page for WebScaly, where Site access can be changed (extensions may open it with tabs.create). */
 export const extensionPage = (id: string) => `chrome://extensions/?id=${id}`;

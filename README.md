@@ -2,6 +2,7 @@
 
 <h1 align="center">WebScaly</h1>
 <p align="center">Local video upscaling and real-time frame generation for Chrome.</p>
+<p align="center">Version 0.8.5 · Chrome 121 or newer · No accounts, no tracking, no cloud processing</p>
 <p align="center"><a href="https://chromewebstore.google.com/detail/webscaly/hdcnniaagmhkocoeahemlpgjecgpchfa"><strong>Install from the Chrome Web Store</strong></a> · <a href="https://webscaly.com"><strong>Website</strong></a> · <a href="#see-it-in-action">Watch the film</a> · <a href="#getting-started">Get started</a> · <a href="PRIVACY.md">Privacy</a> · <a href="SUPPORT.md">Support</a> · <a href="THIRD_PARTY_NOTICES.md">Licenses</a></p>
 
 WebScaly is a Chrome extension that enhances accessible web video on websites you choose. It sharpens detail, reduces light noise and banding, upscales video and, if you like, adds in-between frames for smoother motion, all on your own graphics card, while the website's player keeps control of playback and sound.
@@ -10,6 +11,7 @@ WebScaly is a Chrome extension that enhances accessible web video on websites yo
 
 - **Three upscalers:** Spatial Detail for any video, Anime4K for animation and FSRCNNX for learned 2× upscaling of camera footage. Each is followed by a quality scaler and adaptive sharpening at your display size; its Fast, Balanced ("Everyday") and Quality levels set how hard it works.
 - **Real-time frame generation:** 2×, 3× or 4× frames per video frame for smoother motion on high-refresh displays, with Fast, Balanced and Quality interpolation. See [Frame generation](#frame-generation).
+- **Graphics card advisor:** Setup and Settings recognise your card from a list of 293 models and suggest a frame generation setting for it.
 - **Picture controls:** sharpening, denoise, deband, vibrance, contrast and brightness, per-website profiles, and built-in or custom presets.
 - **Smart playback:** when the graphics card keeps falling behind, the popup offers to lower quality (nothing is lowered without you), already-sharp videos can be left untouched, battery saver applies while unplugged, and the popup suggests the upscaler that suits the content without switching by itself.
 - **Player tools:** optional compact controls, comparison slider, hold-to-show-original, snapshots and a performance HUD, all hidden until you turn them on.
@@ -26,9 +28,11 @@ For the design and its limits, see [rendering, permissions and player integratio
 Frame generation adds interpolated frames between the video's own frames, so a 24 fps film plays at 48, 72 or 96 frames per second on a display that can show them. It is off by default; turn it on in the popup, in Settings, in Setup or with the FG button on the video.
 
 - **2×, 3× or 4×:** the added frames sit at ½; ⅓ and ⅔; or ¼, ½ and ¾ of the way between two decoded frames.
-- **Fast, Balanced and Quality:** Fast is the lightest and keeps subtitles and the interface sharp; Balanced follows motion more finely and is a good default; Quality uses larger patches and holds static edges such as subtitles exactly. At 720p, 2× adds about 0.6, 0.9 and 1.0 ms of GPU time per video frame on the test machine (an NVIDIA GeForce RTX 4060 Ti).
-- **Fits your display:** WebScaly measures the display's refresh rate, from 60 Hz to 240 Hz and above, and lowers or skips a multiplier the display cannot show (60 fps on a 60 Hz display stays as it is). Frames are placed on the display's refresh grid for even motion.
-- **Scene cuts and moving objects:** a cut is detected on the graphics card and the previous frame is held instead of morphed. Motion is estimated in both directions and checked against itself, so the background a moving object covers or uncovers comes from the frame that shows it, without ghosting.
+- **Fast, Balanced and Quality:** Fast is the lightest and keeps subtitles and the interface sharp; Balanced follows motion more finely and is a good default; Quality uses larger patches and holds static edges such as subtitles exactly. At 720p, 2× adds about 1.2, 1.8 and 1.9 ms of GPU time per video frame on the test machine (an NVIDIA GeForce RTX 4060 Ti); [performance](docs/PERFORMANCE.md) lists 3× and 4×.
+- **Fits your display:** WebScaly measures the display's refresh rate, from 60 Hz to 240 Hz and above, and lowers or skips a multiplier the display cannot show (60 fps on a 60 Hz display stays as it is). Frames are placed on the display's refresh grid. Motion is most even when each frame covers a whole number of refreshes: 24 fps at 2× on 240 Hz holds every frame for exactly 5.
+- **Your graphics card:** the cost grows with the multiplier and the upscaler. The advisor in Setup and Settings rates your card from its class; the rating is an estimate, since only the RTX 4060 Ti was measured. When the card keeps falling behind, **Lower quality** goes Quality → Balanced → Fast at 2×, and Quality → Fast at 3× and 4× (with Anime4K or FSRCNNX it lowers the multiplier first).
+- **Scene cuts and moving objects:** a cut is detected on the graphics card and the previous frame is held instead of morphed. Motion is estimated in both directions and checked against itself, so the background a moving object covers or uncovers comes from the frame that shows it, with much less ghosting. When an added frame would come apart, the decoded frame is shown instead.
+- **Drawn and filmed video:** WebScaly tells them apart by their line art. Held drawings in animation (on twos or threes) are not morphed into the next pose, and filmed footage keeps moving on every frame.
 - **Sound and timing stay yours:** the video element is never touched. Audio, playback speed and the media timeline are unchanged, and the picture is delayed by at most 45 ms, within lip-sync tolerance. Pausing, seeking, Picture-in-Picture or a hidden tab stop interpolation at once, and a snapshot always captures a decoded frame.
 - **Before upscaling:** interpolation runs at the working resolution, at most 720p, before the upscaler, so every upscaler, the comparison split and the loupe work on the added frames.
 - **FPS counter:** an optional small pill in the corner of the video shows original → shown frames per second; the on-player toolbar has FG and FPS buttons.
@@ -38,9 +42,9 @@ Frame generation adds interpolated frames between the video's own frames, so a 2
 
 The popup groups the picture settings in two boxes, Upscaler and Frame gen. The live card in this capture shows a fixed status: a 24 fps video at 4× Quality on a 240 Hz display.
 
-![Settings → Enhancement: a large live before-and-after preview with the FPS counter and preset chips on the left; on the right, the Upscaling level cards and the Frame generation card with WebGPU ready, the multiplier at 4× and the interpolation quality list](docs/images/settings-enhancement.png)
+![Settings → Enhancement: the Upscaling and Frame generation cards on the left, and a large live before-and-after preview with the FPS counter and preset chips on the right](docs/images/settings-enhancement.png)
 
-Settings → Enhancement: one live preview of generated test footage, enhanced on your device, with the Upscaling and Frame generation cards beside it.
+Settings → Enhancement: one live preview of generated test footage, enhanced on your device, to the right of the Upscaling and Frame generation cards.
 
 ![Setup, step 3, Frame generation: WebGPU ready, a 240 Hz display, and what fits for 24, 30 and 60 fps video (up to 4×), with the multiplier, the interpolation quality and the FPS counter switch](docs/images/setup-frame-generation.png)
 
@@ -106,7 +110,7 @@ WebScaly does not download or run remote code. Keyboard shortcuts use Chrome's `
 
 Use **Chrome 121 or newer**. Install the published extension from the [official WebScaly Chrome Web Store page](https://chromewebstore.google.com/detail/webscaly/hdcnniaagmhkocoeahemlpgjecgpchfa):
 
-1. Click **Add to Chrome** and confirm the installation. Setup opens (version 0.6.0 and later): choose how Chrome handles website access, the quality each upscaler starts at and, since 0.8.0, frame generation.
+1. Click **Add to Chrome** and confirm the installation. Setup opens (version 0.6.0 and later): choose how Chrome handles website access, the quality each upscaler starts at and, frame generation.
 2. Open a video website, click WebScaly and choose **Allow on this website** → **Allow** (or **Turn on for this website** if you allowed all websites in Setup).
 3. Choose an upscaler, and frame generation if your display is faster than the video. If the video is embedded, turn on its player website from the popup too. Press **Alt+Shift+E** to switch enhancement off and on.
 

@@ -18,6 +18,7 @@ import { msg, subscribeLocale, t, text, type Msg } from "../shared/i18n";
 import { localizeTree } from "../shared/i18n-dom";
 import { statusText } from "../shared/status-text";
 import { errorText } from "../ui/i18n";
+import { DomDropdown } from "../ui/dropdown-dom";
 import { startLanguage } from "../ui/i18n-page";
 import type { Diagnostics } from "../shared/player-status";
 
@@ -34,7 +35,7 @@ root.innerHTML = `<main class="viewer" data-step="1">
   <ol class="viewer-steps">
     <li data-step="1"><span class="n" aria-hidden="true">1</span><div><strong data-t="viewer_step1_title"></strong><p data-t="viewer_step1_text"></p></div><button id="share" class="btn primary" data-t="viewer_share" data-t-data-help="viewer_help_share"></button></li>
     <li data-step="2"><span class="n" aria-hidden="true">2</span><div><strong data-t="viewer_step2_title"></strong><p data-t="viewer_step2_text"></p></div><button id="crop" class="btn" disabled data-t="viewer_crop" data-t-data-help="viewer_help_crop"></button></li>
-    <li data-step="3"><span class="n" aria-hidden="true">3</span><div><strong data-t="viewer_step3_title"></strong><p data-t="viewer_step3_text"></p></div><div class="step-controls"><label class="field"><span class="visually-hidden" data-t="viewer_algorithm"></span><select id="algorithm" class="select" data-t-aria-label="viewer_algorithm" data-t-data-help="viewer_help_algorithm"><option value="spatial" data-t="engine_spatial"></option><option value="anime4k">Anime4K</option><option value="fsrcnnx">FSRCNNX</option></select></label><button id="enhance" class="btn" disabled data-t-data-help="viewer_help_enhance"></button></div></li>
+    <li data-step="3"><span class="n" aria-hidden="true">3</span><div><strong data-t="viewer_step3_title"></strong><p data-t="viewer_step3_text"></p></div><div class="step-controls"><div class="field" id="algorithm-field"></div><button id="enhance" class="btn" disabled data-t-data-help="viewer_help_enhance"></button></div></li>
   </ol>
   <p id="status" role="status" aria-live="polite"></p>
   <div class="capture-preview"><video muted playsinline data-t-aria-label="viewer_preview_label"></video><div id="selection" hidden></div><button id="exit-fullscreen" class="btn" data-t="viewer_exit_fullscreen"></button></div>
@@ -49,6 +50,17 @@ const share = root.querySelector<HTMLButtonElement>("#share")!,
   enhance = root.querySelector<HTMLButtonElement>("#enhance")!,
   stopButton = root.querySelector<HTMLButtonElement>("#stop")!,
   fullscreen = root.querySelector<HTMLButtonElement>("#fullscreen")!;
+// The upscaler menu: WebScaly's own dropdown, like Settings (the engine names stay as they are).
+const algorithm = new DomDropdown(
+  [{ value: "spatial", key: "engine_spatial" }, { value: "anime4k", text: "Anime4K" }, { value: "fsrcnnx", text: "FSRCNNX" }],
+  "viewer_algorithm",
+  (value) => {
+    settings = { ...settings, ...expandPicture(settings, { algorithm: value as Settings["algorithm"] }, levels) };
+    void enable();
+  },
+);
+algorithm.root.querySelector("button")!.dataset.tDataHelp = "viewer_help_algorithm";
+root.querySelector("#algorithm-field")!.append(algorithm.root);
 let sharingEpoch = 0;
 const main = root.querySelector<HTMLElement>(".viewer")!;
 const step = (n: number) => (main.dataset.step = String(n));
@@ -77,6 +89,7 @@ const enhanceLabel = () => (enhance.textContent = crop ? t("viewer_enhance_area"
 function relabel() {
   document.title = t("viewer_title");
   localizeTree(root);
+  algorithm.paint();
   enhanceLabel();
   root.querySelector("#source")!.textContent = text(lede);
   status.textContent = saidText();
@@ -101,8 +114,7 @@ if (chrome?.runtime?.id && sourceTab > 0) {
       };
       lede = msg("viewer_source", { host: new URL(result.value.origin).hostname });
       root.querySelector("#source")!.textContent = text(lede);
-      (root.querySelector("#algorithm") as HTMLSelectElement).value =
-        settings.algorithm;
+      algorithm.value = settings.algorithm;
       share.disabled = false;
     })
     .catch(() => {
@@ -306,13 +318,6 @@ enhance.addEventListener("click", () => {
   void enable();
 });
 stopButton.addEventListener("click", stop);
-root.querySelector("#algorithm")!.addEventListener("change", (e) => {
-  settings = {
-    ...settings,
-    ...expandPicture(settings, { algorithm: (e.target as HTMLSelectElement).value as Settings["algorithm"] }, levels),
-  };
-  void enable();
-});
 window.addEventListener("pagehide", stop);
 
 async function validateSource() {

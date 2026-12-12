@@ -289,7 +289,10 @@ test("the FPS pill marks interpolation, keeps steady figures and stays clear of 
   });
   await expect.poll(async () => (await look()).text, { timeout: 8000 }).toMatch(/^\d+ fps$/);
   expect((await look()).marked).toBe(false);
-  expect((await look()).pill!.top - (await page.evaluate(() => ((window.harness.renderer as any).view.host as HTMLElement).getBoundingClientRect().top))).toBeLessThan(14);
+  // The pill moves up once the HUD is gone (a 0.16 s transition of its top): polled until it has settled.
+  await expect
+    .poll(async () => (await look()).pill!.top - (await page.evaluate(() => ((window.harness.renderer as any).view.host as HTMLElement).getBoundingClientRect().top)), { timeout: 3000 })
+    .toBeLessThan(14);
   expect(errors).toEqual([]);
 });
 

@@ -9,7 +9,7 @@
 struct Level {
   // Working pixels per texel of this level (2, 4, 8 or 16).
   scale: f32,
-  // Full-search radius in texels (search and seek).
+  // Full-search radius in texels (search and seek); for refine, the rescue radius (0: none, see refine).
   radius: i32,
   // Cost per texel of distance from the predicted vector: favours smooth fields and, at the coarsest
   // level, the zero vector, so static overlays keep zero motion.
@@ -27,6 +27,16 @@ override PATCH: i32 = 1;
 
 // Per-texel differences above these count only this much when choosing a vector (structure, luma).
 const ROBUST = vec2f(0.04, 0.12);
+// Rescue (refine with a rescue radius): a texel is searched again when its best raw structure cost is above
+// RESCUE_FLOOR and above RESCUE_RATIO times its texture energy; the result must score below RESCUE_GAIN times
+// the current vector's, distance costing RESCUE_LAMBDA per texel.
+const RESCUE_FLOOR = 0.008;
+// ... and only where the costs one texel around the vector are no more than RESCUE_FLAT times its own: motion
+// that was found, even a fraction of a texel off, sits in a clear dip of the cost surface.
+const RESCUE_FLAT = 2.2;
+const RESCUE_RATIO = 0.75;
+const RESCUE_GAIN = 0.6;
+const RESCUE_LAMBDA = 0.0004;
 fn taps() -> f32 { return f32((2 * PATCH + 1) * (2 * PATCH + 1)); }
 
 fn at(t: texture_2d<f32>, p: vec2i) -> vec2f {
@@ -56,6 +66,18 @@ fn costs(p: vec2i, v: vec2i) -> vec3f {
   return finish(s);
 }
 fn score(c: vec3f) -> f32 { return c.z; }
+// Costs of vector v at p over a 3×3 patch, whatever PATCH is (the rescue search: a patch larger than a small
+// object would match the background around it instead).
+fn costs3(p: vec2i, v: vec2i) -> vec3f {
+  var s = Sum(vec2f(0.0), vec2f(0.0));
+  for (var y = -1; y <= 1; y++) {
+    for (var x = -1; x <= 1; x++) {
+      let o = vec2i(x, y);
+      s = accumulate(s, at(refLevel, p + o), at(tgtLevel, p + o + v));
+    }
+  }
+  return vec3f(s.raw / 9.0, (s.robust.x + 0.25 * s.robust.y) / 9.0);
+}
 // The cost the sub-texel fit uses (see refine).
 fn fitCost(p: vec2i, v: vec2i) -> f32 {
   let c = costs(p, v);
@@ -196,6 +218,56 @@ fn refine(@builtin(global_invocation_id) id: vec3u) {
         bestRaw = c.x;
         best = v;
       }
+    }
+  }
+  // Rescue: a texel whose best vector still matches no better than its own texture differs from flat (its cost
+  // is about its energy) is content the coarser levels did not follow, typically a small or thin object moving
+  // further than its own size, which they averaged away. It gets a wide search of its own (every other vector
+  // within ±radius texels with a 3×3 patch, then ±1 texel around the best) and keeps the result only when it
+  // matches clearly better, so noise and grain, whose matches are poor everywhere, keep their smooth vectors.
+  // Motion that was found, even a fraction of a texel off, sits in a clear dip of the costs around it.
+  var lost = false;
+  if (level.radius > 0 && bestRaw > RESCUE_FLOOR) {
+    var low = 1e9;
+    var high = 0.0;
+    for (var i = 0; i < 9; i++) {
+      low = min(low, around[i]);
+      high = max(high, around[i]);
+    }
+    lost = high < RESCUE_FLAT * low && bestRaw > RESCUE_RATIO * energy(p);
+  }
+  if (lost) {
+    let current = score(costs3(p, best)) + RESCUE_LAMBDA * length(vec2f(best));
+    var found = best;
+    var foundScore = current;
+    let reach = level.radius;
+    for (var y = -reach; y <= reach; y += 2) {
+      for (var x = -reach; x <= reach; x += 2) {
+        let v = vec2i(x, y);
+        let s = score(costs3(p, v)) + RESCUE_LAMBDA * length(vec2f(v));
+        if (s < foundScore) {
+          foundScore = s;
+          found = v;
+        }
+      }
+    }
+    let coarse = found;
+    foundScore = 1e9;
+    for (var y = -1; y <= 1; y++) {
+      for (var x = -1; x <= 1; x++) {
+        let v = coarse + vec2i(x, y);
+        let s = score(costs3(p, v)) + RESCUE_LAMBDA * length(vec2f(v));
+        if (s < foundScore) {
+          foundScore = s;
+          found = v;
+        }
+      }
+    }
+    if (any(found != best) && foundScore < RESCUE_GAIN * current) {
+      let c = costs(p, found);
+      best = found;
+      bestRaw = c.x;
+      bestFit = c.x + 0.25 * c.y;
     }
   }
   var sub = vec2f(0.0);

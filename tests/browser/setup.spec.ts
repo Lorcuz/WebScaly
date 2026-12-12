@@ -76,8 +76,15 @@ test("Setup's frame generation step shows WebGPU and the display, and sets the d
   const modes = step.getByRole("radiogroup", { name: "Interpolation quality", exact: true });
   await expect(multiplier.getByRole("radio", { name: "Off" })).toBeChecked();
   for (const radio of await modes.getByRole("radio").all()) await expect(radio).toBeDisabled();
+  // The graphics card this browser reports, with advice for it (or "Unrecognized graphics card"); no hardware
+  // notice while frame generation is off.
+  const advisor = step.getByRole("group", { name: "Your graphics card", exact: true });
+  await expect(advisor).toBeVisible();
+  await expect(advisor.locator(".gpu-advice")).toHaveText(/\S/);
+  await expect(step.getByRole("note")).toHaveCount(0);
   await multiplier.getByRole("radio", { name: "2×" }).click();
   await expect.poll(async () => (await config()).defaults.frameGen).toBe(2);
+  await expect(step.getByRole("note")).toHaveText("Real-time frame generation needs a reasonably capable graphics card and computer.");
   await modes.getByRole("radio", { name: /^Quality/ }).click();
   await expect.poll(async () => (await config()).defaults.frameGenQuality).toBe("quality");
   const counter = step.getByRole("switch", { name: /Show FPS counter/ });
@@ -195,7 +202,8 @@ test("choosing Ask for each website lists the websites first, then asks Chrome t
       return all ? p : { ...p, origins: [] };
     }) as typeof chrome.permissions.getAll;
     chrome.permissions.remove = (async (p: chrome.permissions.Permissions) => {
-      (window as unknown as { removed: string[] }).removed = p.origins ?? [];
+      const w = window as unknown as { removed?: string[][] };
+      (w.removed ??= []).push(p.origins ?? []);
       all = false;
       listeners.forEach((f) => f());
       return true;
@@ -211,7 +219,8 @@ test("choosing Ask for each website lists the websites first, then asks Chrome t
   await dialog.getByRole("button", { name: "Ask for each website", exact: true }).click();
   await expect(access.getByRole("status")).toHaveText("WebScaly now asks Chrome for each website.");
   await expect(access.getByRole("radio", { name: /Ask for each website/ })).toBeChecked();
-  expect(await page.evaluate(() => (window as unknown as { removed: string[] }).removed)).toEqual(["http://*/*", "https://*/*"]);
+  // Both schemes in one call, then Chrome's own all-sites form in a call of its own.
+  expect(await page.evaluate(() => (window as unknown as { removed: string[][] }).removed)).toEqual([["http://*/*", "https://*/*"], ["<all_urls>"]]);
   await expect(page.getByText(/choose “Allow on this website”\. Chrome asks you once to approve that website\./)).toBeVisible();
   // Done remembers that Setup was seen and closes the tab.
   const closed = page.waitForEvent("close");
@@ -250,7 +259,7 @@ test("when Chrome keeps access to all websites (Site access set in Chrome), Sett
   await expect(notice).not.toContainText("WebScaly now asks Chrome for each website.");
   // The choice shown is Chrome's real state, not the one that was asked for.
   await expect(access.getByRole("radio", { name: /Allow on all websites/ })).toBeChecked();
-  expect(await page.evaluate(() => (window as unknown as { removed: string[][] }).removed)).toEqual([["http://*/*", "https://*/*"]]);
+  expect(await page.evaluate(() => (window as unknown as { removed: string[][] }).removed)).toEqual([["http://*/*", "https://*/*"], ["<all_urls>"]]);
   await notice.getByRole("button", { name: "Open Chrome's extension settings", exact: true }).click();
   expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual([`chrome://extensions/?id=${id}`]);
   expect(await broad()).toBe(true);

@@ -1,6 +1,49 @@
 # Changelog
 
+## 0.8.5 — 12 December 2026
+
+The official release of real-time frame generation. It replaces the 0.8.0 pre-release with steadier overlay positioning, a much more robust interpolator for both drawn and filmed video, a graphics card advisor and a reworked Settings layout. No new permissions, no network access, and settings carry over.
+
+### Video overlay and YouTube stability
+- The enhanced picture is repositioned in the same frame as a player resize, instead of one frame later.
+- Page CSS can no longer move, restyle or animate it: its position is pinned and site-wide transitions such as `* { transition: all }` are isolated from it.
+- A frame that cannot be read no longer flips the picture between enhanced and original: the last frame is kept for up to 200 ms.
+- Alignment now follows `object-fit`, padding and borders, clipping wrappers and their rounded corners, fixed videos, mirrored videos, faded-out videos and videos that the page moves or replaces. A rotated or skewed video shows the original.
+- With several videos on a page, the enhanced one is no longer dropped for a similar neighbour.
+- Holding "Show original" on a paused video long enough for its graphics memory to be released now restores the enhanced picture on release.
+
+### Frame generation
+- Motion search starts at 1/32 of the working size, so pans are followed up to about 128 pixels per frame (measured at 640×360).
+- Both motion fields are projected forward to the added frame's time (`fg-project.wgsl`).
+- Motion fields are regularized along edges, guided by the structure of the picture (`fg-median.wgsl`), with a lighter-touch path that preserves texture in filmed video.
+- Added frames blend detail continuously between the two decoded frames, with less flicker and fewer blocks (`fg-synth.wgsl`).
+- Drawn animation: a held drawing (animation on twos or threes) is detected and left as it is once a torn frame confirms it, instead of being morphed into the next pose (`fg-hold.wgsl`).
+- Frames that would come apart, and cuts the first check misses, show the decoded frame instead of a collage (`fg-repair.wgsl`). Filmed video is judged away from the picture edges that a pan brings in.
+- At 3× and 4× each pair of decoded frames is judged once, so its added frames never disagree.
+- Line art keeps its outlines with fewer broken or stray fragments.
+- These changes cost more GPU time than the 0.8.0 pre-release: at 720p on an RTX 4060 Ti, 2× adds roughly 1.2, 1.8 and 1.9 ms per decoded frame with Fast, Balanced and Quality (see docs/PERFORMANCE.md).
+- Lower quality now goes from Quality straight to Fast at 3× and 4×, where Balanced costs more GPU time than Quality. At 2× it still goes Quality, Balanced, Fast.
+
+### Filmed and drawn video
+- WebScaly tells the two apart by their line art, so filmed footage no longer draws an Anime4K suggestion or the drawing-only frame behaviour that made it stutter, while dark anime scenes and animation over painted backgrounds are still treated as drawings.
+- In letterboxed fullscreen the output is sized for the picture actually drawn, not the whole video element.
+
+### Interface
+- Advanced settings, Enhancement: controls on the left, live preview on the right.
+- WebScaly's own dropdowns, matched to the theme and usable by keyboard and screen reader, in every view and on the on-player toolbar.
+- Setup is restyled to match Settings.
+- A graphics card advisor in Setup and Settings reads the card's name from WebGPU or WebGL, looks it up in a list of 293 models and suggests a frame generation setting. The name never leaves your computer.
+- Turning frame generation on in the popup shows a short hardware notice.
+
+### Website access
+- Switching back to Ask for each website also removes an all-sites grant recorded as `<all_urls>`.
+
+### Performance
+- Less repeated work per frame and in the interface: cached GPU parameter writes, less frequent refresh-rate estimates, no overlay or status updates while hidden, and a faster content check.
+
 ## 0.8.0 — 8 December 2026
+
+Published as a pre-release and superseded by 0.8.5.
 
 Real-time frame generation: 2×, 3× or 4× frames per video frame for smoother motion on high-refresh displays, with Fast, Balanced and Quality interpolation written for WebScaly in WGSL, adapted to the measured refresh rate (60 Hz to 240 Hz and above), protected against scene cuts and covered or uncovered background, and never touching sound, speed or the video timeline. An optional FPS counter on the video and FG and FPS buttons on the on-player toolbar. A redesigned popup (separate Upscaler and Frame gen boxes), Settings (one large live preview, comparison cards, no save bar) and Setup (a new Frame generation step), with "Engine" renamed "Upscaler". Switching back from Allow on all websites to Ask for each website now really removes the all-sites access. WebGPU is needed for frame generation. No new permissions and no network access; frame generation and the counter are off by default, and settings carry over.
 

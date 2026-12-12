@@ -4,6 +4,7 @@ import { test, expect, chromium, type BrowserContext, type Worker } from "@playw
 import { cp, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { DEFAULTS, EMPTY, LOCALES } from "../../src/shared/settings";
+import { listboxOf, pick, pickedValue } from "./dropdown";
 
 type Catalog = Record<string, string>;
 const catalog = async (locale: string): Promise<Catalog> => ({
@@ -57,15 +58,16 @@ test.describe("with Chrome in French", () => {
     await expect(settings.locator("html")).toHaveAttribute("lang", "fr");
     await expect(settings.getByRole("heading", { level: 1 })).toHaveText(fr.settings_behavior);
     const select = settings.getByRole("combobox", { name: fr.behavior_language, exact: true });
-    await expect(select).toHaveValue("default");
-    // "Chrome default (Français)": the default entry names the language it resolves to.
-    await expect(select.locator('option[value="default"]')).toHaveText(fr.behavior_language_default.replace("{language}", "Français"));
+    expect(await pickedValue(select)).toBe("default");
+    // "Chrome default (Français)": the default entry names the language it resolves to, and the closed menu shows it.
+    await expect((await listboxOf(select)).locator('[data-value="default"]')).toHaveText(fr.behavior_language_default.replace("{language}", "Français"));
+    await expect(select).toHaveText(fr.behavior_language_default.replace("{language}", "Français"));
     const popup = await context.newPage();
     await popup.setViewportSize({ width: 360, height: 600 });
     await popup.goto(`chrome-extension://${id}/popup.html`);
     await expect(popup.getByRole("button", { name: fr.popup_settings, exact: true })).toBeVisible();
 
-    await select.selectOption("it");
+    await pick(select, "it");
     await expect(settings.locator("html")).toHaveAttribute("lang", "it");
     await expect(settings.getByRole("heading", { level: 1 })).toHaveText(it.settings_behavior);
     // The other open page switches too, without a reload.
@@ -75,9 +77,9 @@ test.describe("with Chrome in French", () => {
     await expect(settings.getByRole("heading", { level: 1 })).toHaveText(it.settings_behavior);
     await expect.poll(() => worker.evaluate(async () => ((await chrome.storage.local.get("webscalyConfig")).webscalyConfig as { preferences: { language: string } }).preferences.language)).toBe("it");
 
-    await settings.getByRole("combobox", { name: it.behavior_language, exact: true }).selectOption("en");
+    await pick(settings.getByRole("combobox", { name: it.behavior_language, exact: true }), "en");
     await expect(settings.getByRole("heading", { level: 1 })).toHaveText(en.settings_behavior);
-    await settings.getByRole("combobox", { name: en.behavior_language, exact: true }).selectOption("default");
+    await pick(settings.getByRole("combobox", { name: en.behavior_language, exact: true }), "default");
     await expect(settings.getByRole("heading", { level: 1 })).toHaveText(fr.settings_behavior);
     await popup.close();
     await settings.close();
@@ -169,7 +171,7 @@ test.describe("with Chrome in English", () => {
     await configure(worker, "default");
     const page = await context.newPage();
     await page.goto(`chrome-extension://${id}/options.html?section=Behavior`);
-    const options = page.getByRole("combobox", { name: "Language", exact: true }).locator("option");
+    const options = (await listboxOf(page.getByRole("combobox", { name: "Language", exact: true }))).getByRole("option", { includeHidden: true });
     await expect(options).toHaveText([
       "Chrome default (English)", "English", "Deutsch", "Español", "Français", "Italiano", "日本語", "한국어", "Polski",
       "Português (Brasil)", "Português (Portugal)", "Română", "Русский", "Türkçe", "简体中文", "繁體中文",
@@ -426,6 +428,28 @@ test.describe("layout in long and CJK languages", () => {
           if ((status as { settings?: object }).settings && !expanded && height > (tallestFrameGen[locale]?.height ?? 0))
             tallestFrameGen[locale] = { height, state: `${name} ${width}px` };
           if (locale !== "en" && width === 360) await popup.screenshot({ path: `test-results/layout/popup-${locale}-${name.replace(/\W+/g, "-")}.png`, fullPage: true });
+          // Turning frame generation on in the popup shows the hardware notice for a few seconds. It floats over the
+          // popup's bottom edge (fixed, out of the layout): the popup is no taller with it, and it fits the window.
+          if (name === "enhancing") {
+            const c = await catalog(locale);
+            await popup.getByRole("radiogroup", { name: c.popup_frame_gen, exact: true }).getByRole("radio", { name: "2×", exact: true }).check({ force: true });
+            const toast = popup.locator(".fg-toast");
+            await expect(toast).toBeVisible();
+            await expect(toast).toHaveText(c.popup_fg_notice);
+            await expect(popup.locator(".picture .seg")).toHaveCount(4);
+            const box = (await toast.boundingBox())!;
+            if (box.y < 0 || box.y + box.height > 600 || box.x < 0 || box.x + box.width > width)
+              findings.push(`${locale} popup frame generation notice ${width}px: outside the window (${JSON.stringify(box)})`);
+            const text = await toast.evaluate((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1);
+            if (text) findings.push(`${locale} popup frame generation notice ${width}px: text is cut`);
+            const withNotice = await popup.locator("main.popup").evaluate((e) => Math.ceil(e.getBoundingClientRect().height));
+            if (withNotice > 600) findings.push(`${locale} popup ${name} with the frame generation notice ${width}px: ${withNotice}px tall`);
+            heights[`${locale} ${width}px ${name} + frame generation notice`] = withNotice;
+            if (withNotice > (tallest[locale]?.height ?? 0)) tallest[locale] = { height: withNotice, state: `${name} + frame generation notice ${width}px` };
+            if (withNotice > (tallestFrameGen[locale]?.height ?? 0)) tallestFrameGen[locale] = { height: withNotice, state: `${name} + frame generation notice ${width}px` };
+            // The click saved frame generation on: the next width starts from the state's own settings again.
+            await configure(worker, locale, (status as { settings?: object }).settings ?? {});
+          }
           await popup.close();
         }
       }

@@ -13,6 +13,7 @@ Keep this file, the `licenses/` directory, and the `compliance/` source director
 | Inter font, unmodified local Latin subsets | `@fontsource/inter`, version pinned in lockfile | SIL Open Font License 1.1, `Inter-OFL.txt` |
 | Tabler UI icons | `@tabler/icons-react`, version pinned in lockfile | MIT, `Tabler-MIT.txt` |
 | Contrast-adaptive sharpening approach | Idea from [AMD FidelityFX CAS](https://github.com/GPUOpen-Effects/FidelityFX-CAS) (MIT) | Attribution only: WebScaly's `present.wgsl` is an independent implementation; no FidelityFX source is included |
+| Frame interpolation approach: motion projected to the added frame with foreground priority | Idea from AMD FidelityFX frame interpolation in the [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) (MIT) | Attribution only: WebScaly's `fg-project.wgsl` and `fg-synth.wgsl` are independent implementations; no FidelityFX source, shader code or data is included |
 | Italy flag image | [Noto Emoji region flags v2.047](https://github.com/googlefonts/noto-emoji/tree/v2.047/third_party/region-flags) | Public domain / copyright-exempt flag, `Country-Flags-NOTICE.txt`; image unchanged |
 
 ## FSRCNNX source and replacement

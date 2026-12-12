@@ -3,7 +3,7 @@ import { Enhancement } from "../core/enhancement";
 import { DEFAULTS, type Algorithm } from "../shared/settings";
 import { qualityCase, qualityCases, type CaseResult } from "./gpu-quality";
 import { frameGenCases, frameGenEngineTimings, frameGenTimings } from "./gpu-framegen";
-import { fastMotionCases } from "./gpu-fastmotion";
+import { animeCases, cinemaCases, contentHintCases, fastMotionCases, filmedCases, handCases, heldCases, lineArtCases, paintedCases, strictMotionCases, sweepCases } from "./gpu-fastmotion";
 
 async function readPixels(device: GPUDevice, tex: GPUTexture) {
   const pitch = Math.ceil((tex.width * 4) / 256) * 256;
@@ -122,7 +122,47 @@ export async function validateGpu() {
   // fast objects crossing textured backgrounds, with what they uncover and cover (see gpu-fastmotion.ts).
   cases.push(...(await frameGenCases(device)));
   cases.push(...(await fastMotionCases(device)));
-  const frameGen = await frameGenTimings(device);
+  // What block matching finds hardest: small and thin objects, crossings, rotation, scaling, non-rigid motion,
+  // pans beyond the search range, cel animation and motion blur (STRICT_SCENES in gpu-fastmotion.ts).
+  const strict = await strictMotionCases(device);
+  cases.push(...strict.cases);
+  // Anime line art (antialiased diagonal outlines and outlined shapes, panning and moving) through frame
+  // generation and then Anime4K Quality: outline jaggedness and crumbs against the exact frames (LINE_ART_SCENES).
+  const lineArt = await lineArtCases(device);
+  cases.push(...lineArt.cases);
+  // Compressed anime (8 × 8 blocks with ringing around every line, 4:2:0 chroma) including figures on 2s over a
+  // pan, through frame generation and Anime4K Quality: outline jitter, gaps, the worst tiles and confetti
+  // (ANIME_CASES).
+  const anime = await animeCases(device);
+  cases.push(...anime.cases);
+  // A real stream's failure rebuilt (measured from a screen recording of a film, 2026-12-10): drawn hands changing
+  // pose at night after a hold and on ones, at the film's working size and shown at 1920 × 800 (HAND_SCENES).
+  const hands = await handCases(device);
+  cases.push(...hands.cases);
+  // Filmed video (a screen recording of a filmed movie, 2026-12-11): stand-ins that read as cel to the pair statistics,
+  // shown as made once the stream is recognised as filmed, and the switch on a pair that does tear (CINEMA_SCENES);
+  // and the content hint that recognises it, through the real thumbnail.
+  const cinema = await cinemaCases(device);
+  cases.push(...cinema.cases);
+  const hint = await contentHintCases(device);
+  cases.push(...hint.cases);
+  // Drawn animation over painted backgrounds (a donghua, 2026-12-11): the tear repair from CEL_DRAWN once the stream is
+  // recognised as drawn, unchanged while undecided and for filmed video.
+  const painted = await paintedCases(device);
+  cases.push(...painted.cases);
+  // From two screen recordings of 2026-12-11: confetti where a defocused foreground sweeps through a filmed picture
+  // (since 2026-12-12 reduced by regularizing filmed video's finest fields, not by softening), and held drawings that
+  // change only a little, shown as made.
+  const sweep = await sweepCases(device);
+  cases.push(...sweep.cases);
+  const held = await heldCases(device);
+  cases.push(...held.cases);
+  // From a recording of 2026-12-12: filmed video's tear repair shows only frames that came apart (a missed cut) as A,
+  // never a fast pan.
+  cases.push(...(await filmedCases(device)));
+  // The same timings with the stream marked as filmed video (the live-only regularization and
+  // safety net run there).
+  const frameGen = [...(await frameGenTimings(device)), ...(await frameGenTimings(device, 40, "live"))];
   const frameGenEngines = await frameGenEngineTimings(device);
   await device.queue.onSubmittedWorkDone();
   return {
@@ -139,6 +179,15 @@ export async function validateGpu() {
     cases,
     frameGen,
     frameGenEngines,
+    strictMotion: strict.rows,
+    lineArt: lineArt.rows,
+    anime: anime.rows,
+    hands: hands.rows,
+    cinema: cinema.rows,
+    contentHint: hint.rows,
+    painted: painted.rows,
+    sweep: sweep.rows,
+    held: held.rows,
     validationErrors: failures,
   };
 }

@@ -50,6 +50,13 @@ export function settingsFor(config: Configuration, target: Target) {
     config.defaults
   );
 }
+/** Whether two status replies carry the same data (they are plain JSON from the content scripts). */
+export function sameStatus(a: PlayerStatus | null | undefined, b: PlayerStatus | null | undefined) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+/** `poll`: how often the active tab's player status is read, in ms (0: never). */
 export function useStore(poll: number): Store {
   const [config, setConfig] = useState<Configuration>();
   const [tab, setTab] = useState<Tab>();
@@ -157,17 +164,30 @@ export function useStore(poll: number): Store {
       setStatus(null);
       return;
     }
+    // A page that shows no live status (Setup, Settings outside Diagnostics) passes 0 and asks nothing.
+    if (!poll) {
+      poke.current = () => {};
+      return;
+    }
     let live = true;
-    const refresh = () =>
+    // Polled every second; a reply equal to the last one (a paused or idle video, the same figures) keeps the
+    // previous object, so the page does not render its whole tree again for nothing.
+    // A Settings or Setup tab in the background asks nothing (each request wakes the worker and every frame of
+    // the video tab); it asks again as soon as it is shown.
+    const refresh = () => {
+      if (document.hidden) return;
       void tabDiagnostics(tab.id).then((d) => {
-        if (live) setStatus(d);
+        if (live) setStatus((prev) => (sameStatus(prev, d) ? prev : d));
       });
+    };
     poke.current = refresh;
     refresh();
     const id = setInterval(refresh, poll);
+    document.addEventListener("visibilitychange", refresh);
     return () => {
       live = false;
       clearInterval(id);
+      document.removeEventListener("visibilitychange", refresh);
     };
   }, [tab, poll]);
 

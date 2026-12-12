@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
   IconActivity,
+  IconAlertTriangle,
   IconAdjustmentsHorizontal,
   IconCamera,
   IconChevronDown,
@@ -88,6 +89,8 @@ function firstSentence(text: string) {
   return sentence.length > 150 ? sentence.slice(0, 147) + "…" : sentence;
 }
 
+/** How long the frame generation hardware notice stays after a multiplier is turned on. */
+const FG_NOTICE_MS = 6000;
 export function Popup() {
   useLocale();
   const store = useStore(1000);
@@ -97,6 +100,14 @@ export function Popup() {
   const [keys, setKeys] = useState<Record<string, string>>({});
   const [confirming, setConfirming] = useState(false);
   const [tuning, setTuning] = useState(false);
+  // Turning frame generation on shows a short hardware notice for a few seconds. It floats over the bottom of
+  // the popup (fixed, out of the layout), so no state of the popup grows taller.
+  const [fgNotice, setFgNotice] = useState(false);
+  useEffect(() => {
+    if (!fgNotice) return;
+    const timer = setTimeout(() => setFgNotice(false), FG_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [fgNotice]);
   useEffect(() => {
     void shortcuts().then(setKeys);
   }, []);
@@ -426,7 +437,11 @@ export function Popup() {
           options={multiplierOptions()}
           disabled={!editable}
           help={t("popup_frame_gen_help")}
-          onChange={(frameGen) => set({ frameGen })}
+          onChange={(frameGen) => {
+            if (frameGen > 1 && settings.frameGen <= 1) setFgNotice(true);
+            else if (frameGen <= 1) setFgNotice(false);
+            set({ frameGen });
+          }}
         />
         {/* While a multiplier is on, how frames are interpolated: a row like Upscaler and Quality, with each
             mode's one-line hint on hover or focus. Absent while Off, so other states keep their height. */}
@@ -584,6 +599,12 @@ export function Popup() {
 
       </>)}
       <Feedback error={store.error} notice={store.notice} compact />
+      {fgNotice && (
+        <p className="fg-toast" role="status" onClick={() => setFgNotice(false)}>
+          <IconAlertTriangle size={14} stroke={1.8} aria-hidden="true" />
+          <span>{t("popup_fg_notice")}</span>
+        </p>
+      )}
       <footer>
         <span>
           {keys["toggle-enhancement"]

@@ -197,8 +197,11 @@ else {
           // already being enhanced keeps its renderer through it.
           (v.readyState >= 2 || renderers.has(v)),
       )
-      .sort((a, b) => area(b) - area(a));
+      // A video already enhanced keeps its place against one about as large: two near-equal players, or one
+      // whose size wavers by a few pixels, would otherwise swap places and restart each other on every scan.
+      .sort((a, b) => weight(b) - weight(a));
   }
+  const weight = (v: HTMLVideoElement) => area(v) * (renderers.has(v) ? 1.25 : 1);
   /** The main player, plus a second only when it is a real player (not a hover preview). */
   function selection() {
     const [first, ...rest] = usable();
@@ -207,7 +210,8 @@ else {
       (v) =>
         v.clientWidth >= 320 &&
         v.clientHeight >= 180 &&
-        area(v) >= area(first) * 0.4,
+        // A second player already enhanced stays until it is clearly smaller (no on/off at the threshold).
+        area(v) >= area(first) * (renderers.has(v) ? 0.3 : 0.4),
     );
     return second ? [first, second] : [first];
   }

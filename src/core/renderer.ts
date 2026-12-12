@@ -4,7 +4,7 @@ import { canvasColorSpace, screenIsP3, videoPrimaries, type CanvasColorSpace } f
 import { Enhancement, HINT_SIZE } from "./enhancement";
 import { GpuTimer } from "./gpu-timer";
 import { FpsEstimator, outputSize, RateCounter } from "./timing";
-import { PlayerOverlay } from "./overlay";
+import { PlayerOverlay, pictureBox } from "./overlay";
 import type {
   Diagnostics,
   FrameGenStatus,
@@ -21,7 +21,7 @@ import { WebGLSpatial } from "./webgl";
 import { pixelCrop, type Crop } from "./crop";
 import { Governor, plan, type Plan } from "./governor";
 import type { Layout } from "./overlay";
-import { animationScore, ContentHint, recommendEngine } from "./content-hint";
+import { ContentHint, contentEvidence, recommendEngine } from "./content-hint";
 import captureCode from "./shaders/capture.wgsl?raw";
 
 export interface RendererServices {
@@ -38,10 +38,21 @@ export interface RendererServices {
 /** Skipped frames during this long after an adjustment, a seek, play or a rebuild are not a slowdown (ms). */
 const GRACE_MS = 2500;
 const HINT_INTERVAL = 3000;
+/** Until the content hint has decided, it is sampled this often (ms), so a film is recognised within seconds. */
+const HINT_INTERVAL_UNDECIDED = 1000;
 /** How long a lost WebGL context may take to come back before the renderer reports a graphics failure (ms). */
 const WEBGL_RESTORE_MS = 4000;
 /** A display resize is applied once the player has kept its size this long (ms). */
 const RESIZE_SETTLE = 150;
+/**
+ * How long a frame that cannot be read leaves the last enhanced frame on screen. A decoder that fails to hand
+ * over a frame now and then (a resolution switch, a hardware frame still in flight) would otherwise flash the
+ * original picture on every failed frame: the enhanced picture trembled against the original, forever, as
+ * each success reset the failure count.
+ */
+const FAILURE_GRACE_MS = 200;
+/** A WebGPU device that ran this long after its one retry earns another retry when it is lost again. */
+const GPU_RETRY_RESET_MS = 60_000;
 /**
  * Display-size reallocations whose error scopes have not reported yet, per device. Uncaptured errors are
  * device-wide: until the check reports, errors raised by frames on that device (the resizing renderer's next
@@ -93,6 +104,9 @@ export class VideoRenderer {
   private pipeline?: GPUComputePipeline;
   private sampler?: GPUSampler;
   private region?: GPUBuffer;
+  /** The capture pass's bind group layout and working-surface view, made once per pipeline and surface. */
+  private captureLayout?: [GPUComputePipeline, GPUBindGroupLayout];
+  private workView?: [GPUTexture, GPUTextureView];
   private plan?: Plan;
   private governor = new Governor();
   private hint = new ContentHint();
@@ -100,6 +114,7 @@ export class VideoRenderer {
   private battery = false;
   private holding = false;
   private gpuRetried = false;
+  private gpuRetriedAt = 0;
   /** Set by a failure that repeats on every attempt (cross-origin frames): no automatic retries until a new source or an explicit retry. */
   private terminal = false;
   private releaseDevice?: () => void;
@@ -118,6 +133,8 @@ export class VideoRenderer {
   private vfc = 0;
   private init?: Promise<void>;
   private failures = 0;
+  /** While frames cannot be read: hides the last enhanced frame once FAILURE_GRACE_MS has passed without one. */
+  private failureTimer?: ReturnType<typeof setTimeout>;
   private width = 0;
   private height = 0;
   private lastTime = -1;
@@ -145,6 +162,8 @@ export class VideoRenderer {
   private raf = 0;
   private rafLast = 0;
   private rafIntervals: number[] = [];
+  /** Animation frames since the display rate was last measured. */
+  private hzAge = 0;
   private displayHz = 0;
   private lastSlot?: Slot;
   /** A redraw was asked for while paced: the loop presents the current slot again. */
@@ -222,6 +241,7 @@ export class VideoRenderer {
         // A new source: its content and its load are measured again.
         this.hint.reset();
         this.diagnostics.hint = "";
+        this.fg?.setContent("");
         this.governor.reset();
         this.setSlowdown(false);
         this.recommendation();
@@ -349,13 +369,16 @@ export class VideoRenderer {
     height = this.video.videoHeight,
   ) {
     const r = pixelCrop(width, height, this.services?.crop);
-    return outputSize(
+    // The height the picture is drawn at, not the player's: a 2.39:1 film in a 16:9 player (fullscreen) is drawn 800
+    // device pixels tall on a 1080-pixel screen, between bars, and was rendered for 1080 (2592×1080 for 1920×800).
+    const drawn = pictureBox(
+      this.video.clientWidth,
+      this.video.clientHeight,
       r.width,
       r.height,
-      this.video.clientHeight * devicePixelRatio,
-      settings,
-      limit,
-    );
+      getComputedStyle(this.video).objectFit || "contain",
+    ).height;
+    return outputSize(r.width, r.height, drawn * devicePixelRatio, settings, limit);
   }
   private computePlan() {
     return plan(this.settings, this.battery);
@@ -525,8 +548,9 @@ export class VideoRenderer {
         r.stop();
         r.view.resetCanvas();
         // A driver reset usually recovers; retry WebGPU once before the WebGL fallback.
-        if (info.reason !== "destroyed" && !r.gpuRetried) {
+        if (info.reason !== "destroyed" && (!r.gpuRetried || performance.now() - r.gpuRetriedAt > GPU_RETRY_RESET_MS)) {
           r.gpuRetried = true;
+          r.gpuRetriedAt = performance.now();
           void r.start();
           return;
         }
@@ -890,14 +914,20 @@ export class VideoRenderer {
             decoded && this.diagnostics.decoded % 10 === 0
               ? this.timer!.start(encoder)
               : undefined;
+          // The external texture is valid for this task only, so the group is made per frame; its layout and the
+          // working surface's view stay the same until the pipeline or the surface is replaced.
+          if (this.captureLayout?.[0] !== this.pipeline) this.captureLayout = [this.pipeline!, this.pipeline!.getBindGroupLayout(0)];
+          if (this.workView?.[0] !== engine.work) this.workView = [engine.work, engine.work.createView()];
+          const layout = this.captureLayout![1],
+            work = this.workView![1];
           const group = device.createBindGroup({
-            layout: this.pipeline!.getBindGroupLayout(0),
+            layout,
             entries: [
               {
                 binding: 0,
                 resource: device.importExternalTexture({ source: frame, colorSpace: this.colorSpace }),
               },
-              { binding: 1, resource: engine.work.createView() },
+              { binding: 1, resource: work },
               { binding: 2, resource: this.sampler! },
               { binding: 3, resource: { buffer: this.region! } },
             ],
@@ -946,6 +976,8 @@ export class VideoRenderer {
       }
       this.lastTime = mediaTime;
       this.failures = 0;
+      clearTimeout(this.failureTimer);
+      this.failureTimer = undefined;
       const now = performance.now();
       if (decoded) {
         this.source.observe(mediaTime);
@@ -957,7 +989,7 @@ export class VideoRenderer {
         this.observeLoad(now);
         // A rebuild stopped this session meanwhile: its new canvas is not configured yet.
         if (epoch !== this.epoch) return;
-        if (now - this.hintAt > HINT_INTERVAL && !this.video.paused)
+        if (now - this.hintAt > (this.hint.decided ? HINT_INTERVAL : HINT_INTERVAL_UNDECIDED) && !this.video.paused)
           this.sampleHint(now);
       }
       this.diagnostics.sourceFps = this.source.fps;
@@ -966,6 +998,8 @@ export class VideoRenderer {
         : this.output.value(now);
       this.reportRates(now);
       this.view.showCanvas(!this.holding);
+      // The page may have moved the video without a resize or a scroll: the overlay follows it now.
+      this.view.track();
       if (
         this.diagnostics.state !== "active" ||
         this.diagnostics.messageKey !== this.runningMessage.key ||
@@ -987,8 +1021,17 @@ export class VideoRenderer {
         ["InvalidStateError", "OperationError"].includes(e.name) &&
         ++this.failures < 8
       ) {
-        this.view.showCanvas(false);
-        this.setState("waiting", msg("status_waiting_accessible"));
+        // The last enhanced frame stays for a moment: the next frame usually reads. Only frames that keep
+        // failing bring the original back (and eight in a row stop the renderer).
+        if (!this.failureTimer) {
+          const epoch = this.epoch;
+          this.failureTimer = setTimeout(() => {
+            this.failureTimer = undefined;
+            if (epoch !== this.epoch || !this.active || !this.failures) return;
+            this.view.showCanvas(false);
+            this.setState("waiting", msg("status_waiting_accessible"));
+          }, FAILURE_GRACE_MS);
+        }
       } else this.fail(e);
     }
   }
@@ -1023,7 +1066,10 @@ export class VideoRenderer {
     FrameGenerator.create(this.device!, engine.work.width, engine.work.height, quality).then(
       (g) => {
         if (build !== this.fgBuild || engine !== this.enhancement) g.destroy();
-        else this.fg = g;
+        else {
+          this.fg = g;
+          g.setContent(this.hint.value);
+        }
       },
       () => {
         // Enhancement continues without interpolation; reported as unavailable until the next rebuild.
@@ -1109,7 +1155,13 @@ export class VideoRenderer {
       if (this.rafIntervals.length > 30) this.rafIntervals.shift();
     }
     this.rafLast = now;
-    this.displayHz = VideoRenderer.fixedDisplayHz || estimateDisplayHz(this.rafIntervals);
+    // The rate is the median of the last 30 intervals and moves slowly: measured on every frame while the
+    // window fills (after a start or a reset), then on every eighth (at 240 Hz, 30 times a second).
+    if (VideoRenderer.fixedDisplayHz) this.displayHz = VideoRenderer.fixedDisplayHz;
+    else if (this.rafIntervals.length < 30 || ++this.hzAge >= 8) {
+      this.hzAge = 0;
+      this.displayHz = estimateDisplayHz(this.rafIntervals);
+    }
     if (!this.paced || !this.fg) return;
     const slot = this.pacer.due(now),
       again = !slot && this.repaint ? this.lastSlot : undefined;
@@ -1158,14 +1210,14 @@ export class VideoRenderer {
       if (capture && this.loupeState) engine.loupe(...this.loupeState);
     }
     this.presenting++;
-    void device.queue
-      .onSubmittedWorkDone()
-      .then(() => {
-        if (epoch === this.epoch) this.presenting = Math.max(0, this.presenting - 1);
-      })
-      .catch(() => {});
+    // A rejected wait releases its slot too: a stuck count would drop every later present.
+    const done = () => {
+      if (epoch === this.epoch) this.presenting = Math.max(0, this.presenting - 1);
+    };
+    void device.queue.onSubmittedWorkDone().then(done, done);
     this.lastSlot = slot;
     this.repaint = false;
+    this.view.track();
     if (fresh) {
       this.pacer.shown(slot);
       this.presents++;
@@ -1257,8 +1309,11 @@ export class VideoRenderer {
     void engine.thumbnail().then((thumb) => {
       if (!thumb || engine !== this.enhancement) return;
       this.diagnostics.hint = this.hint.observe(
-        animationScore(thumb.data, HINT_SIZE[0], HINT_SIZE[1], thumb.stride),
+        contentEvidence(thumb.data, HINT_SIZE[0], HINT_SIZE[1], thumb.stride),
       );
+      // Filmed video: frame generation drops its behaviour for drawings (held drawings, showing A for a torn pair);
+      // drawn animation: it applies it over detailed painted backgrounds too.
+      this.fg?.setContent(this.diagnostics.hint);
       this.recommendation();
     });
   }
@@ -1326,7 +1381,10 @@ export class VideoRenderer {
     // Holding the original hides the canvas; interpolation starts again from the next decoded frame.
     if (on) this.haltFrameGen();
     this.view.showCanvas(!on && this.active);
-    if (!on) this.render(this.video.currentTime, false);
+    if (on) return;
+    // A paused video released while the original was held is rebuilt on release, as the loupe does.
+    if (!this.active && this.parked) void this.start();
+    else this.render(this.video.currentTime, false);
   }
   /** Resolves with a PNG of the current enhanced frame (comparison split excluded). */
   async snapshot(): Promise<Blob | null> {
@@ -1403,6 +1461,8 @@ export class VideoRenderer {
   stop() {
     this.active = false;
     this.epoch++;
+    clearTimeout(this.failureTimer);
+    this.failureTimer = undefined;
     this.video.cancelVideoFrameCallback(this.vfc);
     this.busy = false;
     this.redraw = false;
@@ -1428,6 +1488,8 @@ export class VideoRenderer {
     this.webgl = undefined;
     this.region?.destroy();
     this.region = undefined;
+    this.captureLayout = undefined;
+    this.workView = undefined;
     this.context?.unconfigure();
     this.context = undefined;
     this.device = undefined;

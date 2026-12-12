@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — WebScaly
 
-Last updated: 2026-12-08. 0.8.0 is prepared and not yet uploaded (0.7.0 was prepared on 2026-12-04, when 0.6.0 was the published version). Status: published on the Chrome Web Store.
+Last updated: 2026-12-12. 0.8.5 is prepared and not yet uploaded. Status: published on the Chrome Web Store.
 
 **Live listing:** [WebScaly on the Chrome Web Store](https://chromewebstore.google.com/detail/webscaly/hdcnniaagmhkocoeahemlpgjecgpchfa). This is the recommended installation method. Source and development releases are available on [GitHub](https://github.com/Lorcuz/WebScaly).
 
@@ -29,15 +29,18 @@ The website, webscaly.com, carries the features, help, privacy policy and downlo
 
 Paste the plain text from `docs/store/description.txt` into Description (under 16,000 characters):
 
-Enhance the videos you watch, right in your browser. WebScaly sharpens detail, cleans up noise and banding, and upscales video on websites you approve, while your usual player keeps control of playback and sound.
+Enhance the videos you watch, right in your browser. WebScaly sharpens detail, cleans up noise and banding, and upscales video and can add in-between frames on websites you approve, while your usual player keeps control of playback and sound.
 
 See before-and-after comparisons, a tour of the popup and every setting at https://webscaly.com
+
+SMOOTHER MOTION
+Real-time frame generation adds 2×, 3× or 4× frames on high-refresh displays, so 24 fps video can play at 48, 72 or 96 fps. Choose Fast, Balanced or Quality interpolation. Scene cuts are never morphed, animation drawn on twos keeps its timing, and audio and playback speed stay untouched. A graphics card advisor suggests a setting for your hardware. Frame generation is off by default, needs WebGPU and needs a capable graphics card.
 
 CHOOSE YOUR ENHANCEMENT
 Spatial Detail: light, works on any video.
 Anime4K: restores line art and flat colour in animation.
 FSRCNNX: reconstructs finer detail in camera footage with 2× upscaling.
-Every engine is followed by a high-quality scaler (bicubic or Lanczos) and adaptive sharpening at your screen size. The difference shows from the start: each engine begins at its Quality level, which sets sharpening, denoise and deband together, and Setup lets you choose where each engine starts.
+Every upscaler is followed by a high-quality scaler (bicubic or Lanczos) and adaptive sharpening at your screen size. The difference shows from the start: each upscaler begins at its Quality level, which sets sharpening, denoise and deband together, and Setup lets you choose where each upscaler starts.
 
 FINE-TUNE THE PICTURE
 Adjust sharpening, denoise, deband, vibrance, contrast and brightness. Keep different settings for different websites, or apply a built-in preset: Anime, Live action, Low-res rescue or Battery friendly. A live before/after preview in Settings shows the effect on generated test footage.
@@ -46,7 +49,7 @@ SMOOTH PLAYBACK
 If your graphics card keeps falling behind, the popup offers to lower quality; WebScaly never lowers it on its own. Resizing the player or going fullscreen keeps the enhanced picture. Graphics memory is released shortly after enhancement stops or a tab stays in the background. Leave already-sharp videos untouched, save battery while unplugged, or pause everything with one click.
 
 A QUIET, COMPACT INTERFACE
-The popup shows the engine, resolution and speed at a glance. Optional in-player controls, comparison slider, snapshot and performance HUD stay hidden until you turn them on, and the controls hide while you watch. Keyboard shortcuts switch enhancement, comparison and engine, and the toolbar badge shows when a video is being enhanced.
+The popup shows the upscaler, resolution and speed at a glance. Optional in-player controls, comparison slider, snapshot and performance HUD stay hidden until you turn them on, and the controls hide while you watch. Keyboard shortcuts switch enhancement, comparison and upscaler, and the toolbar badge shows when a video is being enhanced.
 
 YOU CONTROL WEBSITE ACCESS
 WebScaly has no website access by default. A short Setup page after installation lets you choose: allow all websites once, so turning WebScaly on for a website takes one click with no further Chrome prompts, or let Chrome ask for each website for the most control. Either way, WebScaly runs only on websites you turn on. Before you turn one on, the popup tells you what WebScaly uses there: the website address and its video frames, on your device only. If a page plays its video in a player from another website, the popup shows both websites as two steps, because Chrome approves each website separately; access stays limited to those websites. Turn websites off, or switch back to asking for each website, whenever you want.
@@ -61,7 +64,7 @@ WHEN DIRECT ACCESS IS RESTRICTED
 The optional compatibility player lets you explicitly share your source tab and select the video area; enhancement starts on that area as soon as you select it. Audio remains in the original tab. Nothing is recorded or uploaded.
 
 COMPATIBILITY
-Requires Chrome 121 or newer. Performance and available engines depend on your browser, GPU and video player. A lighter spatial fallback is available when supported. Protected video and browser security restrictions can prevent enhancement; protected video is left untouched. WebScaly is developed and tested on Windows with an NVIDIA graphics card; other systems and graphics cards may work but have not been tested. Support is not guaranteed for every website or device.
+Requires Chrome 121 or newer. Performance and available upscalers depend on your browser, GPU and video player. A lighter spatial fallback is available when supported. Protected video and browser security restrictions can prevent enhancement; protected video is left untouched. WebScaly is developed and tested on Windows with an NVIDIA graphics card; other systems and graphics cards may work but have not been tested. Support is not guaranteed for every website or device.
 
 WEBSITE AND SUPPORT
 Website: https://webscaly.com
@@ -75,6 +78,10 @@ WebScaly is free, and its source code is published on GitHub. WebScaly-authored 
 ## Single purpose — Privacy practices
 
 Locally enhance accessible web video on websites the user explicitly approves.
+
+## What's new in 0.8.5 (paste where release notes are wanted)
+
+New in 0.8.5: real-time frame generation (2×, 3×, 4×) for smoother motion on high-refresh displays, much cleaner on both anime and live action. Also a graphics card advisor, a steadier picture on YouTube and other players, a clearer Settings layout and new dropdown menus. No new permissions; everything still runs on your device.
 
 ## Graphics and assets
 
@@ -117,7 +124,7 @@ The on-video controls (toolbar and comparison slider) are drawn by `ui-frame.htm
 
 **Keyboard shortcuts (`commands` manifest key, not a permission)**
 
-Declares optional shortcuts to switch enhancement, comparison and engine, save a snapshot or pause. Chrome shows and lets users change them at chrome://extensions/shortcuts. No extra permission or warning is involved.
+Declares optional shortcuts to switch enhancement, comparison and upscaler, save a snapshot or pause. Chrome shows and lets users change them at chrome://extensions/shortcuts. No extra permission or warning is involved.
 
 **Remote code**
 
@@ -139,7 +146,7 @@ The dashboard answers must match this table. Check them whenever this page or th
 | Location | No | No geolocation collection. |
 | Web history | Yes — local website-address handling | Reads current/approved page and player origins to enforce access; stores approved origins locally. With the optional access to all websites (Setup), Chrome also exposes open tabs' addresses; WebScaly only compares them with the websites the user turned on when access or that list changes. It does not keep a browsing-history log or upload URLs. |
 | User activity | No | No behavioral tracking, analytics or interaction history. |
-| Website content | Yes — local video processing | Decoded video frames or explicitly shared tab images are used locally for enhancement, then discarded; a small thumbnail is analysed locally to suggest an engine. A snapshot is saved to the user's downloads only when they ask. Nothing is uploaded or recorded. |
+| Website content | Yes — local video processing | Decoded video frames or explicitly shared tab images are used locally for enhancement, then discarded; a small thumbnail is analysed locally to suggest an upscaler and to tell drawn from filmed video. Settings and Setup read the graphics card's name to suggest a frame generation setting. A snapshot is saved to the user's downloads only when they ask. Nothing is uploaded or recorded. |
 
 These are disclosures of local handling, not claims of developer-side collection. Do not use a blanket "handles no user data" answer. Use the exact category labels presented by the dashboard and retain the policy's explanation of local-only use.
 
@@ -165,7 +172,8 @@ Use Chrome 121+ with a supported graphics context. No login is required. The sup
 
 | Version | Release prepared | Changes | Distribution |
 | --- | --- | --- | --- |
-| 0.8.0 | 2026-12-08 | Real-time frame generation (2×, 3×, 4×; Fast, Balanced, Quality; WebGPU), FPS counter, FG and FPS toolbar buttons, redesigned popup, Settings and Setup, Engine renamed Upscaler, full revocation of all-sites access when switching back to Ask for each website. No new permissions. See CHANGELOG.md. | Not uploaded |
+| 0.8.5 | 2026-12-12 | Steadier overlay positioning, more robust frame generation for drawn and filmed video, graphics card advisor, new dropdowns, Settings and Setup layout. No new permissions. See CHANGELOG.md. | [GitHub release](https://github.com/Lorcuz/WebScaly/releases/tag/v0.8.5); not yet uploaded to the store |
+| 0.8.0 | 2026-12-08 | Real-time frame generation (2×, 3×, 4×; Fast, Balanced, Quality; WebGPU), FPS counter, FG and FPS toolbar buttons, redesigned popup, Settings and Setup, Engine renamed Upscaler, full revocation of all-sites access when switching back to Ask for each website. No new permissions. See CHANGELOG.md. | [GitHub pre-release](https://github.com/Lorcuz/WebScaly/releases/tag/v0.8.0), superseded by 0.8.5 |
 | 0.7.0 | 2026-12-04 | One-click presets (Anime, Live action, Compressed, Custom), Deblock, draggable comparison split with badges and keyboard control, 2×/4× loupe, engine suggestion banner and ON* badge, per-engine settings, a slowdown offer instead of automatic quality drops, remembered embedded players, Copy diagnostics, Polish and Turkish (15 languages). No new permissions. See CHANGELOG.md. | Not uploaded |
 | 0.6.0 | 2026-11-29 | Setup page after installation (website access: ask for each website, or allow all websites once through the existing optional host permissions), a much sharper default picture with per-engine quality levels, and the interface in 13 languages. No new permissions. See CHANGELOG.md. | Published on the Chrome Web Store · [GitHub release](https://github.com/Lorcuz/WebScaly/releases/tag/v0.6.0) |
 | 0.5.0 | 2026-11-16 | Quality and reliability: in-place resize and fullscreen, WebGL recovery, lower GPU and memory use, background-tab release, per-website invalidation, clearer popup states and the disclosure next to Allow. No new permissions. See CHANGELOG.md. | Submitted for review · [GitHub release](https://github.com/Lorcuz/WebScaly/releases/tag/v0.5.0) |

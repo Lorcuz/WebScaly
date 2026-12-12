@@ -8,11 +8,15 @@ import "./frame.css";
 import { subscribeLocale, t } from "../shared/i18n";
 import { localizeTree } from "../shared/i18n-dom";
 import { startLanguage } from "./i18n-page";
+import { DomDropdown } from "./dropdown-dom";
 const params = new URLSearchParams(location.hash.slice(1)),
   token = params.get("token"),
   role = params.get("role"),
   parentOrigin = params.get("parent");
 const root = document.querySelector<HTMLElement>("#controls")!;
+/** The toolbar's menus, and the room (px) the open one needs below the bar (0 while none is open). */
+const dropdowns = new Map<string, DomDropdown>();
+let menuRoom = 0;
 /**
  * Frame generation cycles Off → 2× → 3× → 4×. The button reads "FG 2×"; its name starts with that text and
  * adds what it is, so speech input and screen readers agree with what is shown.
@@ -53,10 +57,7 @@ if (
     // Text comes from data-t keys (localizeTree), so a language change relabels without rebuilding.
     root.innerHTML = `<button id="toggle" class="power" data-t-aria-label="toolbar_enhance" data-t-title="toolbar_enhance_help">${ICONS.power}<span>WebScaly</span></button>
       <span class="sep" aria-hidden="true"></span>
-      <select id="engine" data-t-aria-label="toolbar_engine" data-t-title="toolbar_engine_help">
-        <option value="spatial" data-t="engine_spatial_short"></option><option value="anime4k">Anime4K</option><option value="fsrcnnx">FSRCNNX</option></select>
-      <select id="quality" data-t-aria-label="toolbar_quality" data-t-title="toolbar_quality_help">
-        <option value="fast" data-t="quality_fast"></option><option value="balanced" data-t="quality_balanced"></option><option value="quality" data-t="quality_quality"></option></select>
+      <span id="engine"></span><span id="quality"></span>
       <button id="framegen" class="text fg" data-t-title="toolbar_frame_gen_help"><span class="tag" aria-hidden="true">FG</span><b class="value"></b></button>
       <button id="fps" class="text" aria-pressed="false" data-t-aria-label="toolbar_fps" data-t-title="toolbar_fps_help">FPS</button>
       <span class="sep" aria-hidden="true"></span>
@@ -89,12 +90,29 @@ if (
     original.addEventListener("keyup", (e) => {
       if (e.key === " " || e.key === "Enter") hold(false);
     });
-    for (const id of ["engine", "quality"])
-      document
-        .getElementById(id)!
-        .addEventListener("change", (e) =>
-          send(id, (e.target as HTMLSelectElement).value),
-        );
+    // The upscaler and quality menus: WebScaly's own dropdowns. This frame is sized exactly to the bar, so
+    // while a menu is open it asks the page for the menu's height below the bar (reserve), and gives it back
+    // when the menu closes; the page keeps everything else placed by the bar's own size.
+    const reserve = (height: number) =>
+      new Promise<void>((done) => {
+        menuRoom = height;
+        reportSize();
+        if (!height) return done();
+        const need = root.getBoundingClientRect().height + height - 1,
+          since = performance.now();
+        const wait = () => (innerHeight >= need || performance.now() - since > 400 ? done() : requestAnimationFrame(wait));
+        requestAnimationFrame(wait);
+      });
+    const menus: [string, DomDropdown][] = [
+      ["engine", new DomDropdown([{ value: "spatial", key: "engine_spatial_short" }, { value: "anime4k", text: "Anime4K" }, { value: "fsrcnnx", text: "FSRCNNX" }], "toolbar_engine", (v) => send("engine", v), { reserve })],
+      ["quality", new DomDropdown([{ value: "fast", key: "quality_fast" }, { value: "balanced", key: "quality_balanced" }, { value: "quality", key: "quality_quality" }], "toolbar_quality", (v) => send("quality", v), { reserve })],
+    ];
+    for (const [id, menu] of menus) {
+      menu.root.id = id;
+      menu.root.querySelector("button")!.dataset.tTitle = `toolbar_${id}_help`;
+      document.getElementById(id)!.replaceWith(menu.root);
+      dropdowns.set(id, menu);
+    }
   } else {
     root.className = "compare";
     root.innerHTML =
@@ -115,11 +133,12 @@ if (
   root.addEventListener("focusin", () => send("focus", true));
   root.addEventListener("focusout", () => send("focus", false));
   // The parent sizes this frame to exactly its controls, so the transparent
-  // remainder never sits over the video catching clicks.
-  new ResizeObserver(() => {
+  // remainder never sits over the video catching clicks (plus, while a menu is open, the menu's room).
+  function reportSize() {
     const r = root.getBoundingClientRect();
-    send("size", { width: r.width, height: r.height });
-  }).observe(root);
+    send("size", { width: r.width, height: r.height, menu: menuRoom });
+  }
+  new ResizeObserver(reportSize).observe(root);
   // A small player cannot hold the whole toolbar: drop the label, then the quality
   // menu and FPS button, the engine menu, and frame generation (all still in the popup).
   let lastAvailable = 0;
@@ -170,10 +189,10 @@ if (
       ["engine", "algorithm"],
       ["quality", "quality"],
     ] as const) {
-      const select = document.querySelector<HTMLSelectElement>(`#${id}`);
-      if (select) {
-        select.value = s[key];
-        select.disabled = !s.enabled;
+      const menu = dropdowns.get(id);
+      if (menu) {
+        menu.value = s[key];
+        menu.disabled = !s.enabled;
       }
     }
     const fullscreen = document.getElementById("fullscreen");
@@ -189,11 +208,13 @@ if (
   // Labels follow the interface language; the controls announce themselves once they are labelled.
   const relabel = () => {
     localizeTree(root);
+    for (const menu of dropdowns.values()) menu.paint();
     labelFrameGen();
     document.title = t("toolbar_title");
     if (lastAvailable) fitTo(lastAvailable);
   };
   localizeTree(root);
+  for (const menu of dropdowns.values()) menu.paint();
   labelFrameGen();
   void startLanguage({ pages: false }).catch(() => {}).then(() => {
     relabel();

@@ -218,6 +218,10 @@ const TIGHT: Record<string, number> = {
   setup_fg_display: 24, setup_fg_measuring: 28, setup_fg_up_to: 44, setup_fg_no_room: 44,
   // The label above the preset chips under the Settings preview.
   enh_try_preset: 28,
+  // The graphics card advisor (Setup, Settings): the fit badge beside the card's name.
+  gpu_badge_top: 22, gpu_badge_high: 22, gpu_badge_mid: 22, gpu_badge_entry: 22, gpu_badge_low: 22, gpu_badge_unknown: 22,
+  // The popup's frame generation notice floats over the bottom edge of the 360 px popup in at most two lines.
+  popup_fg_notice: 64,
 };
 
 describe.each(LOCALES.filter((l) => l !== "en"))("%s catalogs", (locale: Locale) => {

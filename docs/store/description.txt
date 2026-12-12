@@ -1,12 +1,15 @@
-Enhance the videos you watch, right in your browser. WebScaly sharpens detail, cleans up noise and banding, and upscales video on websites you approve, while your usual player keeps control of playback and sound.
+Enhance the videos you watch, right in your browser. WebScaly sharpens detail, cleans up noise and banding, and upscales video and can add in-between frames on websites you approve, while your usual player keeps control of playback and sound.
 
 See before-and-after comparisons, a tour of the popup and every setting at https://webscaly.com
+
+SMOOTHER MOTION
+Real-time frame generation adds 2×, 3× or 4× frames on high-refresh displays, so 24 fps video can play at 48, 72 or 96 fps. Choose Fast, Balanced or Quality interpolation. Scene cuts are never morphed, animation drawn on twos keeps its timing, and audio and playback speed stay untouched. A graphics card advisor suggests a setting for your hardware. Frame generation is off by default, needs WebGPU and needs a capable graphics card.
 
 CHOOSE YOUR ENHANCEMENT
 Spatial Detail: light, works on any video.
 Anime4K: restores line art and flat colour in animation.
 FSRCNNX: reconstructs finer detail in camera footage with 2× upscaling.
-Every engine is followed by a high-quality scaler (bicubic or Lanczos) and adaptive sharpening at your screen size. The difference shows from the start: each engine begins at its Quality level, which sets sharpening, denoise and deband together, and Setup lets you choose where each engine starts.
+Every upscaler is followed by a high-quality scaler (bicubic or Lanczos) and adaptive sharpening at your screen size. The difference shows from the start: each upscaler begins at its Quality level, which sets sharpening, denoise and deband together, and Setup lets you choose where each upscaler starts.
 
 FINE-TUNE THE PICTURE
 Adjust sharpening, denoise, deband, vibrance, contrast and brightness. Keep different settings for different websites, or apply a built-in preset: Anime, Live action, Low-res rescue or Battery friendly. A live before/after preview in Settings shows the effect on generated test footage.
@@ -15,7 +18,7 @@ SMOOTH PLAYBACK
 If your graphics card keeps falling behind, the popup offers to lower quality; WebScaly never lowers it on its own. Resizing the player or going fullscreen keeps the enhanced picture. Graphics memory is released shortly after enhancement stops or a tab stays in the background. Leave already-sharp videos untouched, save battery while unplugged, or pause everything with one click.
 
 A QUIET, COMPACT INTERFACE
-The popup shows the engine, resolution and speed at a glance. Optional in-player controls, comparison slider, snapshot and performance HUD stay hidden until you turn them on, and the controls hide while you watch. Keyboard shortcuts switch enhancement, comparison and engine, and the toolbar badge shows when a video is being enhanced.
+The popup shows the upscaler, resolution and speed at a glance. Optional in-player controls, comparison slider, snapshot and performance HUD stay hidden until you turn them on, and the controls hide while you watch. Keyboard shortcuts switch enhancement, comparison and upscaler, and the toolbar badge shows when a video is being enhanced.
 
 YOU CONTROL WEBSITE ACCESS
 WebScaly has no website access by default. A short Setup page after installation lets you choose: allow all websites once, so turning WebScaly on for a website takes one click with no further Chrome prompts, or let Chrome ask for each website for the most control. Either way, WebScaly runs only on websites you turn on. Before you turn one on, the popup tells you what WebScaly uses there: the website address and its video frames, on your device only. If a page plays its video in a player from another website, the popup shows both websites as two steps, because Chrome approves each website separately; access stays limited to those websites. Turn websites off, or switch back to asking for each website, whenever you want.
@@ -30,7 +33,7 @@ WHEN DIRECT ACCESS IS RESTRICTED
 The optional compatibility player lets you explicitly share your source tab and select the video area; enhancement starts on that area as soon as you select it. Audio remains in the original tab. Nothing is recorded or uploaded.
 
 COMPATIBILITY
-Requires Chrome 121 or newer. Performance and available engines depend on your browser, GPU and video player. A lighter spatial fallback is available when supported. Protected video and browser security restrictions can prevent enhancement; protected video is left untouched. WebScaly is developed and tested on Windows with an NVIDIA graphics card; other systems and graphics cards may work but have not been tested. Support is not guaranteed for every website or device.
+Requires Chrome 121 or newer. Performance and available upscalers depend on your browser, GPU and video player. A lighter spatial fallback is available when supported. Protected video and browser security restrictions can prevent enhancement; protected video is left untouched. WebScaly is developed and tested on Windows with an NVIDIA graphics card; other systems and graphics cards may work but have not been tested. Support is not guaranteed for every website or device.
 
 WEBSITE AND SUPPORT
 Website: https://webscaly.com

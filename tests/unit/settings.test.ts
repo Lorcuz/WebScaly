@@ -375,8 +375,12 @@ describe("frame generation settings", () => {
   });
   it("Lower quality lightens interpolation first, then the multiplier down to 2×, then the picture", () => {
     const s = { ...DEFAULTS, frameGen: 4 as const, frameGenQuality: "quality" as const };
-    expect(lowerQuality(s)).toEqual({ frameGenQuality: "balanced" });
+    // At 3× and 4× Balanced costs more GPU time than Quality, so Quality steps straight to Fast.
+    expect(lowerQuality(s)).toEqual({ frameGenQuality: "fast" });
+    expect(lowerQuality({ ...s, frameGen: 3 })).toEqual({ frameGenQuality: "fast" });
     expect(lowerQuality({ ...s, frameGenQuality: "balanced" })).toEqual({ frameGenQuality: "fast" });
+    expect(lowerQuality({ ...s, frameGen: 2 })).toEqual({ frameGenQuality: "balanced" });
+    expect(lowerQuality({ ...s, frameGen: 2, frameGenQuality: "balanced" })).toEqual({ frameGenQuality: "fast" });
     expect(lowerQuality({ ...s, frameGenQuality: "fast" })).toEqual({ frameGen: 3 });
     expect(lowerQuality({ ...s, frameGen: 3, frameGenQuality: "fast" })).toEqual({ frameGen: 2 });
     // Never turned off: at 2× Fast the engine's own level is next.
@@ -395,6 +399,6 @@ describe("frame generation settings", () => {
     const s = { ...DEFAULTS, frameGen: 4 as const, frameGenQuality: "quality" as const };
     expect(lowerQuality(s, false)).toMatchObject({ quality: "balanced" });
     expect(lowerQuality({ ...s, quality: "fast", maxHeight: 360 }, false)).toBeNull();
-    expect(lowerQuality({ ...s, quality: "fast", maxHeight: 360 })).toEqual({ frameGenQuality: "balanced" });
+    expect(lowerQuality({ ...s, quality: "fast", maxHeight: 360 })).toEqual({ frameGenQuality: "fast" });
   });
 });

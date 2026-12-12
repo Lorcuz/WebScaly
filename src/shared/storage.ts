@@ -1,6 +1,11 @@
 import { EMPTY, normalizeConfiguration, type Configuration } from "./settings";
 export const STORAGE_KEY = "webscalyConfig";
-export async function readConfiguration(): Promise<Configuration> {
+/**
+ * The stored configuration. A read that fails (storage unavailable, or a configuration written by a newer
+ * version) gives the empty configuration, which is fine for display; `strict` callers that write back or
+ * reconcile get the error instead, so a failed read never replaces the saved websites with an empty list.
+ */
+export async function readConfiguration(strict = false): Promise<Configuration> {
   const storage = globalThis.chrome?.storage;
   try {
     const value = storage
@@ -9,7 +14,8 @@ export async function readConfiguration(): Promise<Configuration> {
     const safe = value ? normalizeConfiguration(value) : structuredClone(EMPTY);
     if (value?.version === 1) await writeConfiguration(safe);
     return safe;
-  } catch {
+  } catch (e) {
+    if (strict) throw e;
     return structuredClone(EMPTY);
   }
 }

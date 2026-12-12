@@ -36,7 +36,8 @@ async function finish(store: Store) {
 }
 function Setup() {
   const locale = useLocale();
-  const store = useStore(1500);
+  // Setup shows no live player status, so it never polls one.
+  const store = useStore(0);
   useEffect(() => {
     document.title = t("setup_page_title");
   }, [locale]);

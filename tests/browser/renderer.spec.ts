@@ -622,3 +622,87 @@ test("WebGPU Deblock smooths compression blocks but keeps real edges, with no GP
   expect(on.gpuErrors).toBe(0);
   expect(errors).toEqual([]);
 });
+
+// 0.8.0 audit (Bug #1, trembling picture): a frame that cannot be read hid the canvas, and the next frame that
+// could showed it again. Every success reset the failure count, so a decoder failing on alternate frames made
+// the picture switch between enhanced and original on every frame, forever.
+for (const frameGen of [1, 2] as const)
+  test(`frames that fail now and then keep the enhanced picture on screen (frame generation ${frameGen}×)`, async ({ page }) => {
+    await page.addInitScript(() => {
+      const Original = VideoFrame,
+        w = window as unknown as { flap: "off" | "alternate" | "all"; frames: number };
+      w.flap = "off";
+      w.frames = 0;
+      window.VideoFrame = new Proxy(Original, {
+        construct(target, args) {
+          const n = w.frames++;
+          if (args[0] instanceof HTMLVideoElement && (w.flap === "all" || (w.flap === "alternate" && n % 2)))
+            throw new DOMException("Decoder frame unavailable", "InvalidStateError");
+          return Reflect.construct(target, args);
+        },
+      });
+    });
+    const errors = await open(page);
+    await page.evaluate(() => window.harness.stream(1280, 30));
+    await page.evaluate((frameGen) => window.harness.start({ algorithm: "spatial", frameGen }), frameGen);
+    await active(page);
+    // Counts every change of the canvas between shown and hidden, and every canvas replacement.
+    await page.evaluate(() => {
+      const r = window.harness.renderer as any,
+        root = r.view.host.shadowRoot as ShadowRoot,
+        w = window as any;
+      w.flips = 0;
+      w.replaced = 0;
+      let shown = r.view.canvas.style.display;
+      new MutationObserver((records) => {
+        for (const m of records) {
+          if (m.type === "childList" && [...m.addedNodes].some((n) => n instanceof HTMLCanvasElement)) w.replaced++;
+          const now = r.view.canvas.style.display;
+          if (now !== shown) {
+            shown = now;
+            w.flips++;
+          }
+        }
+      }).observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["style"] });
+    });
+    await page.evaluate(() => ((window as any).flap = "alternate"));
+    await page.waitForTimeout(2500);
+    const flapping = await page.evaluate(() => {
+      const w = window as any,
+        r = window.harness.renderer as any;
+      return { flips: w.flips, replaced: w.replaced, frames: w.frames, state: r.diagnostics.state, shown: r.view.canvas.style.display };
+    });
+    expect(flapping.frames).toBeGreaterThan(40);
+    expect(flapping).toMatchObject({ flips: 0, replaced: 0, state: "active", shown: "block" });
+    // Frames that keep failing still bring the original back.
+    await page.evaluate(() => ((window as any).flap = "all"));
+    await expect
+      .poll(() => page.evaluate(() => (window.harness.renderer as any).view.canvas.style.display), { timeout: 3000 })
+      .toBe("none");
+    expect(errors).toEqual([]);
+  });
+
+// 0.8.0 audit: holding "show original" on a paused video long enough for its surfaces to be released left the
+// canvas hidden after release (only play, a seek or the loupe rebuilt it).
+test("releasing show original rebuilds a paused video whose surfaces were released meanwhile", async ({ page }) => {
+  const errors = await open(page);
+  await page.evaluate(() => window.harness.stream(1280, 30));
+  await page.evaluate(() => window.harness.start({ algorithm: "spatial" }));
+  await active(page);
+  await page.evaluate(() => {
+    const r = window.harness.renderer as any;
+    r.constructor.pausedReleaseMs = 300;
+    r.setOriginal(true);
+    window.harness.video.pause();
+  });
+  await expect
+    .poll(() => page.evaluate(() => !!window.harness.renderer?.diagnostics.parked), { timeout: 5000 })
+    .toBe(true);
+  await page.evaluate(() => (window.harness.renderer as any).setOriginal(false));
+  await active(page);
+  await expect
+    .poll(() => page.evaluate(() => (window.harness.renderer as any).view.canvas.style.display), { timeout: 5000 })
+    .toBe("block");
+  await page.evaluate(() => ((window.harness.renderer as any).constructor.pausedReleaseMs = 30_000));
+  expect(errors).toEqual([]);
+});

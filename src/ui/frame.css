@@ -40,8 +40,7 @@ main.compare {
   padding: 5px 12px;
   border-radius: 999px;
 }
-button,
-select {
+button {
   font: inherit;
   height: 28px;
   border: 1px solid transparent;
@@ -109,8 +108,7 @@ button.power {
   color: var(--text);
   padding: 0 9px 0 7px;
 }
-button:hover,
-select:hover:not(:disabled) {
+button:hover {
   background: var(--hover);
   color: var(--text);
 }
@@ -127,20 +125,102 @@ main[data-state="unavailable"] button.power {
 main[data-state="unavailable"][data-reason="protected"] button.power {
   color: var(--dim);
 }
-select {
-  appearance: none;
-  padding: 0 20px 0 8px;
-  background: transparent
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%239aafbd' stroke-width='1.6'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E")
-    no-repeat right 7px center;
+/* The upscaler and quality menus (dropdown-dom.ts): a trigger like the bar's buttons, as wide as its longest
+   option, and a menu in this frame's top layer, below the bar (the page grows the frame for it while open). */
+.dropdown {
+  display: inline-grid;
 }
-select:disabled {
+.dropdown-trigger {
+  gap: 5px;
+  padding: 0 6px 0 8px;
+}
+.dropdown-trigger:disabled {
   opacity: 0.45;
   cursor: default;
 }
-select option {
-  background: #17232d;
+.dropdown-trigger:disabled:hover {
+  background: transparent;
+  color: var(--dim);
+}
+.dropdown[data-open] .dropdown-trigger {
+  background: var(--hover);
   color: var(--text);
+}
+.dropdown-value {
+  display: grid;
+  text-align: start;
+}
+.dropdown-value > * {
+  grid-area: 1 / 1;
+  white-space: nowrap;
+}
+.dropdown-value .sizer {
+  visibility: hidden;
+}
+.dropdown-chevron {
+  width: 12px;
+  height: 12px;
+  color: var(--dim);
+  transition: rotate 140ms ease;
+}
+.dropdown[data-open] .dropdown-chevron {
+  rotate: 180deg;
+  color: var(--accent);
+}
+.dropdown-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #101820f7;
+  color: var(--text);
+  font: inherit;
+  box-shadow: 0 8px 22px #0000008c;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.dropdown-menu:popover-open {
+  display: grid;
+  align-content: start;
+  gap: 1px;
+}
+/* Clear of the bar's own padding and border (the room reserved below the trigger includes this). */
+.dropdown-menu[data-side="down"] {
+  margin-top: 5px;
+}
+.dropdown-option {
+  display: grid;
+  grid-template-columns: 13px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 0 10px 0 6px;
+  border-radius: 5px;
+  color: var(--dim);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dropdown-option[data-active] {
+  background: var(--hover);
+  color: var(--text);
+}
+.dropdown-option[aria-selected="true"] {
+  color: var(--accent);
+}
+.dropdown-check {
+  width: 13px;
+  height: 13px;
+  visibility: hidden;
+}
+.dropdown-option[aria-selected="true"] .dropdown-check {
+  visibility: visible;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dropdown-chevron {
+    transition: none;
+  }
 }
 .sep {
   width: 1px;
@@ -149,7 +229,6 @@ select option {
   background: var(--line);
 }
 button:focus-visible,
-select:focus-visible,
 input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;

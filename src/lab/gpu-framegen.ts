@@ -9,7 +9,7 @@
 //   • GPU time per mode at the 720p working size (ingest per decoded frame, synthesis per generated frame).
 import { texture } from "../core/device";
 import { Enhancement } from "../core/enhancement";
-import { FrameGenerator, type PairStats } from "../core/frame-gen";
+import { FrameGenerator, type ContentKind, type PairStats } from "../core/frame-gen";
 import { isSceneCut } from "../core/frame-pacing";
 import { GpuTimer } from "../core/gpu-timer";
 import { hash, textureAt } from "./procedural";
@@ -143,6 +143,12 @@ interface Pipeline {
   output?: [number, number];
   /** Frames rendered on the CPU to push through the same engine as decoded frames (references). */
   references?: Uint8Array<ArrayBuffer>[];
+  /** The stream has been recognised as filmed video (FrameGenerator.setLive). */
+  live?: boolean;
+  /** What the content hint has recognised the stream as (FrameGenerator.setContent). */
+  content?: ContentKind;
+  /** The scene-cut check never fires: a stand-in for a cut it misses (fg-repair.wgsl, WRECKED). */
+  noCut?: boolean;
 }
 /**
  * Feeds frames through the real path and returns the synthesized frames between the last two at each t, read
@@ -157,6 +163,10 @@ export async function interpolate(device: GPUDevice, mode: Mode, frames: Uint8Ar
   try {
     await engine.initialize("rgba8unorm", ow > w || oh > h);
     fg = await FrameGenerator.create(device, w, h, mode);
+    if (pipeline.live) fg.setLive(true);
+    if (pipeline.content) fg.setContent(pipeline.content);
+    // Thresholds `certain` and `bad` (bytes 12 and 16, CUT_THRESHOLDS) beyond any share of bad texels.
+    if (pipeline.noCut) device.queue.writeBuffer(fg["thresholds"], 12, new Float32Array([9, 9]));
     for (const [i, frame] of frames.entries()) {
       device.queue.writeTexture({ texture: source }, frame, { bytesPerRow: w * 4 }, [w, h]);
       const encoder = device.createCommandEncoder();
@@ -363,22 +373,25 @@ export async function frameGenCases(device: GPUDevice): Promise<CaseResult[]> {
       }),
     );
     cases.push(
-      await run(device, `frame generation ${mode}: a pan beyond the search range is followed or held, never smeared`, mode, async (checks) => {
-        // 58 px per frame at 640×360 (about 116 px per frame at 720p after the cap): past Fast and Balanced's
-        // search range. Either the vectors still find it, or the pair is treated as a cut and A is held.
+      await run(device, `frame generation ${mode}: fast pans are followed, never held or smeared`, mode, async (checks) => {
+        // 58 and 120 px per frame at 640×360 (about a tenth and a fifth of the width), within the 1/32 search
+        // (±192 px) and the dominant-motion estimate (±128 px). Every mode must follow them, neither holding A as
+        // for a cut nor blending: the midpoint within 0.015, Fast within 0.02 at 120 px (measured 0.016 for Fast at
+        // 120 px since the line-art support term, 0.010 before; 0.001 or less otherwise).
         const w = 640,
-          h = 360,
-          shift: [number, number] = [58, 6];
-        const pa = render({ seed: 13 }, w, h),
-          pb = render({ seed: 13, shift }, w, h),
-          expected = render({ seed: 13, shift: [shift[0] / 2, shift[1] / 2] }, w, h);
-        const { outputs, stats } = await interpolate(device, mode, [pa, pb], [0.5], w, h);
-        const inner = { x0: 64, y0: 24, x1: w - 64, y1: h - 24 };
-        const error = mae(outputs[0], expected, inner, w, h),
-          held = mae(outputs[0], pa, inner, w, h);
-        const followed = !stats.cut && error <= PATCH_LIMIT[mode] * 0.6;
-        const kept = stats.cut && held <= 0.004;
-        checks.outcome = check(followed || kept, stats.cut ? held : error, stats.cut ? "cut: A held exactly" : `followed: ≤ ${PATCH_LIMIT[mode] * 0.6}`);
+          h = 360;
+        for (const shift of [[58, 6], [120, 8]] as [number, number][]) {
+          const pa = render({ seed: 13 }, w, h),
+            pb = render({ seed: 13, shift }, w, h),
+            expected = render({ seed: 13, shift: [shift[0] / 2, shift[1] / 2] }, w, h);
+          const { outputs, stats } = await interpolate(device, mode, [pa, pb], [0.5], w, h);
+          const margin = Math.max(64, shift[0] / 2 + 16);
+          const inner = { x0: margin, y0: 24, x1: w - margin, y1: h - 24 };
+          const error = mae(outputs[0], expected, inner, w, h);
+          checks[`${shift[0]} px not a cut`] = check(!stats.cut, stats.cut ? 1 : 0, "no cut");
+          const limit = mode === "fast" && shift[0] > 100 ? 0.02 : 0.015;
+          checks[`${shift[0]} px followed`] = check(error <= limit, error, `≤ ${limit}`);
+        }
       }),
     );
   }
@@ -433,6 +446,8 @@ export async function frameGenCases(device: GPUDevice): Promise<CaseResult[]> {
 
 export interface FrameGenTiming {
   mode: Mode;
+  /** What the stream was marked as (FrameGenerator.setContent): "" undecided, "live" filmed video. */
+  content: ContentKind;
   size: [number, number];
   /** Median GPU (or queue wall) ms to ingest one decoded frame: copies, pyramid, motion, scene statistics. */
   ingestMs: number;
@@ -477,7 +492,7 @@ async function measure(device: GPUDevice, iterations: number, encode: (encoder: 
 /** Encodes of one workload per timed run (see measure). */
 const REPEAT = 10;
 /** GPU time per mode at the 720p working size (the cap while frame generation is on). */
-export async function frameGenTimings(device: GPUDevice, iterations = 40): Promise<FrameGenTiming[]> {
+export async function frameGenTimings(device: GPUDevice, iterations = 40, content: ContentKind = ""): Promise<FrameGenTiming[]> {
   const w = 1280,
     h = 720;
   const frames = [render({ seed: 3, patch: [400, 300], caption: false }, w, h), render({ seed: 3, shift: [10, 4], patch: [424, 312] }, w, h)];
@@ -495,6 +510,7 @@ export async function frameGenTimings(device: GPUDevice, iterations = 40): Promi
     try {
       await engine.initialize("rgba8unorm", false);
       fg = await FrameGenerator.create(device, w, h, mode);
+      fg.setContent(content);
       const timed = (encode: (encoder: GPUCommandEncoder, i: number) => void) => measure(device, iterations, encode, REPEAT);
       // Two frames in history first, so every ingest below analyses a pair (the two pictures alternate).
       let seq = 0;
@@ -515,7 +531,7 @@ export async function frameGenTimings(device: GPUDevice, iterations = 40): Promi
         engine.encodeOutput(encoder, target);
       });
       const per = (m: number) => Math.round((ingestMs + (m - 1) * synthMs) * 1000) / 1000;
-      timings.push({ mode, size: [w, h], ingestMs, synthMs, outputMs, perSourceFrame: { "2x": per(2), "3x": per(3), "4x": per(4) }, clock: gpu ? "gpu-timestamps" : "queue-wall" });
+      timings.push({ mode, content, size: [w, h], ingestMs, synthMs, outputMs, perSourceFrame: { "2x": per(2), "3x": per(3), "4x": per(4) }, clock: gpu ? "gpu-timestamps" : "queue-wall" });
     } finally {
       fg?.destroy();
       engine.destroy();

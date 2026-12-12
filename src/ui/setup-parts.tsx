@@ -11,9 +11,11 @@ import {
   type Language,
 } from "../shared/settings";
 import { browserLanguage, LOCALE_NAMES, matchLocale, t, type Key } from "../shared/i18n";
-import { ALL_SITES, extensionPage, isBroad, revokeAllSites } from "../shared/permissions";
+import { ALL_SITES, extensionPage, holdsBroadGrant, revokeAllSites } from "../shared/permissions";
 import { effectiveMultiplier, estimateDisplayHz } from "../core/frame-pacing";
 import { ReadyBadge, Segmented, Shortcut, Switch, useConfirm } from "./components";
+import { Dropdown } from "./dropdown";
+import { FrameGenNotice, GpuAdvisor } from "./gpu-advisor";
 import { isExtension, request, shortcuts } from "./client";
 import { engineName, errorText, qualityName, rich, useLocale } from "./i18n";
 import { applyLanguage } from "./i18n-page";
@@ -25,23 +27,19 @@ export function LanguagePicker({ store }: { store: Store }) {
   const language = store.config!.preferences.language;
   const chrome = LOCALE_NAMES[matchLocale(browserLanguage())];
   return (
-    <select
-      className="select"
-      aria-label={t("behavior_language")}
+    <Dropdown<Language>
+      className="language-picker"
+      label={t("behavior_language")}
       value={language}
-      onChange={(e) => {
-        const next = e.target.value as Language;
+      options={[
+        { value: "default", label: t("behavior_language_default", { language: chrome }) },
+        ...LOCALES.map((locale) => ({ value: locale, label: LOCALE_NAMES[locale], lang: locale })),
+      ]}
+      onChange={(next) => {
         void applyLanguage(next);
         void store.preferences({ language: next });
       }}
-    >
-      <option value="default">{t("behavior_language_default", { language: chrome })}</option>
-      {LOCALES.map((locale) => (
-        <option key={locale} value={locale} lang={locale}>
-          {LOCALE_NAMES[locale]}
-        </option>
-      ))}
-    </select>
+    />
   );
 }
 
@@ -95,15 +93,19 @@ export function AccessChoice({ store }: { store: Store }) {
   // Site access set to all sites on chrome://extensions): the choice is shown as it really is.
   const [leftover, setLeftover] = useState(false);
   const all = store.allSites;
+  // Read again whenever Chrome's grants change (onAdded / onRemoved), not only when the choice does: Site
+  // access changed on chrome://extensions, or a grant removed elsewhere, updates the notice at once.
   useEffect(() => {
     if (!isExtension || all !== false) return setLeftover(false);
     let live = true;
-    void chrome.permissions
-      .getAll()
-      .then((p) => live && setLeftover(!!p.origins?.some(isBroad)))
-      .catch(() => {});
+    const check = () => void holdsBroadGrant().then((held) => live && setLeftover(held));
+    check();
+    chrome.permissions.onAdded.addListener(check);
+    chrome.permissions.onRemoved.addListener(check);
     return () => {
       live = false;
+      chrome.permissions.onAdded.removeListener(check);
+      chrome.permissions.onRemoved.removeListener(check);
     };
   }, [all]);
   const openChrome = () => {
@@ -293,6 +295,8 @@ export function FrameGenSetup({ store }: { store: Store }) {
           })}
         </ul>
       )}
+      <GpuAdvisor />
+      {on && <FrameGenNotice />}
       <div className="rows levels">
         <div className="row wide level-row">
           <div className="text">

@@ -4,7 +4,7 @@ import {
   EMPTY,
   normalizeConfiguration,
 } from "../../src/shared/settings";
-import { ALL_SITES, extensionPage, invalidates, isBroad, permissionCovers, revokeAllSites, withoutRevoked, type GrantApi } from "../../src/shared/permissions";
+import { ALL_SITES, ALL_URLS, extensionPage, holdsBroadGrant, invalidates, isBroad, permissionCovers, revokeAllSites, withoutRevoked, type GrantApi } from "../../src/shared/permissions";
 import { MAX_PAIRS, pairedPlayers, prunePairs, rememberPair } from "../../src/shared/settings";
 import { LEGACY_PICTURE, tuned } from "../../src/shared/settings";
 let listener: any,
@@ -1020,14 +1020,15 @@ describe("switching back to Ask for each website", () => {
   it("removes every scheme-wide grant in one call and keeps per-website and subdomain approvals", async () => {
     const { api, held, calls } = fake([...ALL_SITES, "https://www.example.com/*", "https://*.example.org/*"]);
     const result = await revokeAllSites(api);
-    expect(calls).toEqual([ALL_SITES]);
+    // The two schemes in one call, then Chrome's own all-sites form in a call of its own.
+    expect(calls).toEqual([ALL_SITES, [ALL_URLS]]);
     expect(result).toEqual({ removed: ALL_SITES, remaining: [], stillAll: false });
     expect([...held]).toEqual(["https://www.example.com/*", "https://*.example.org/*"]);
   });
   it("also removes other scheme-wide forms Chrome reports, retrying one by one when the batch is refused", async () => {
     const { api, held, calls } = fake([...ALL_SITES, "*://*/*", "https://a.test/*"], { batchFails: true, refuse: ["*://*/*"] });
     const result = await revokeAllSites(api);
-    expect(calls).toEqual([[...ALL_SITES, "*://*/*"], ["http://*/*"], ["https://*/*"], ["*://*/*"]]);
+    expect(calls).toEqual([[...ALL_SITES, "*://*/*"], ["http://*/*"], ["https://*/*"], ["*://*/*"], [ALL_URLS]]);
     expect(result.removed).toEqual(ALL_SITES);
     // Chrome still holds the wildcard it would not remove: access to every website has not ended.
     expect(result.remaining).toEqual(["*://*/*"]);
@@ -1050,8 +1051,58 @@ describe("switching back to Ask for each website", () => {
       throw new Error("unavailable");
     };
     const result = await revokeAllSites(api);
-    expect(calls).toEqual([ALL_SITES]);
+    expect(calls).toEqual([ALL_SITES, [ALL_URLS]]);
     expect(result.stillAll).toBe(false);
+  });
+  // Chrome may record the grant from its prompt as <all_urls>, which then covers both schemes.
+  const covering = (granted: string[], opts: { keep?: string[]; refuse?: string[] } = {}) => {
+    const held = new Set(granted),
+      calls: string[][] = [];
+    const covers = (o: string) => held.has(o) || (held.has(ALL_URLS) && /^(https?|\*):\/\//.test(o)) || (o !== ALL_URLS && held.has(o.startsWith("http://") ? "http://*/*" : "https://*/*"));
+    const api = {
+      getAll: async () => ({ origins: [...held] }),
+      contains: async ({ origins }: { origins?: string[] }) => (origins ?? []).every(covers),
+      remove: async ({ origins }: { origins?: string[] }) => {
+        calls.push([...(origins ?? [])]);
+        if (origins?.some((o) => opts.refuse?.includes(o))) throw new Error("Only permissions specified in the manifest may be removed.");
+        for (const o of origins ?? []) if (!opts.keep?.includes(o)) held.delete(o);
+        return true;
+      },
+    } as unknown as GrantApi;
+    return { api, held, calls };
+  };
+  it("removes <all_urls> in its own call and verifies with contains that every website asks again", async () => {
+    const { api, held, calls } = covering([ALL_URLS, "https://www.example.com/*"]);
+    expect(await api.contains({ origins: ALL_SITES })).toBe(true);
+    const result = await revokeAllSites(api);
+    expect(calls).toEqual([ALL_SITES, [ALL_URLS]]);
+    expect(result).toEqual({ removed: [...ALL_SITES, ALL_URLS], remaining: [], stillAll: false });
+    expect(await api.contains({ origins: ALL_SITES })).toBe(false);
+    expect(await api.contains({ origins: [ALL_URLS] })).toBe(false);
+    expect([...held]).toEqual(["https://www.example.com/*"]);
+  });
+  it("keeps the two schemes removed when Chrome refuses <all_urls> (not an optional permission)", async () => {
+    const { api, calls } = covering([...ALL_SITES], { refuse: [ALL_URLS] });
+    const result = await revokeAllSites(api);
+    expect(calls).toEqual([ALL_SITES, [ALL_URLS]]);
+    expect(result).toEqual({ removed: ALL_SITES, remaining: [], stillAll: false });
+  });
+  it("reports all-sites access when Chrome keeps <all_urls>", async () => {
+    const { api } = covering([...ALL_SITES, ALL_URLS], { keep: [ALL_URLS] });
+    const result = await revokeAllSites(api);
+    expect(result.remaining).toEqual([ALL_URLS]);
+    expect(result.stillAll).toBe(true);
+    expect(await holdsBroadGrant(api)).toBe(true);
+  });
+  it("reads whether a scheme-wide grant is left, for the page to follow Chrome's own menus", async () => {
+    const { api, held } = covering(["https://a.test/*", "https://*.b.test/*"]);
+    expect(await holdsBroadGrant(api)).toBe(false);
+    held.add("https://*/*");
+    expect(await holdsBroadGrant(api)).toBe(true);
+    (api as { getAll: () => Promise<unknown> }).getAll = async () => {
+      throw new Error("unavailable");
+    };
+    expect(await holdsBroadGrant(api)).toBe(false);
   });
   it("names WebScaly's own page in Chrome's extension settings", () => {
     expect(extensionPage("abc")).toBe("chrome://extensions/?id=abc");

@@ -62,6 +62,8 @@ import {
   VERSION,
 } from "./client";
 import { About } from "./about";
+import { Dropdown } from "./dropdown";
+import { FrameGenNotice, GpuAdvisor } from "./gpu-advisor";
 import { VideoRenderer } from "../core/renderer";
 import { fixtureStream } from "../shared/fixture";
 import { SITE, SiteLink, WEBSITE } from "./links";
@@ -164,6 +166,8 @@ function FrameGeneration({ settings, set }: { settings: SettingsModel; set: (pat
           <SiteLink href={SITE.frameGen}>{t("link_fg_guide")}</SiteLink>
         </p>
       </header>
+      <GpuAdvisor />
+      {on && <FrameGenNotice />}
       <div className="rows">
         <Row title={t("enh_frame_gen_multiplier")} note={t("enh_frame_gen_multiplier_note")}>
           <Segmented
@@ -326,13 +330,15 @@ function Upscaling({
 
 export function Settings() {
   const locale = useLocale();
-  const store = useStore(1500);
   const params = new URLSearchParams(location.search);
   const [section, setSection] = useState(() => {
     const requested = params.get("section") ?? "Enhancement";
     const id = LEGACY[requested] ?? requested;
     return SECTIONS.some((s) => s.id === id) ? id : "Enhancement";
   });
+  // Only Diagnostics shows the video tab's live status: other sections do not poll it, so the page (and its
+  // live preview) never renders again for a status tick it does not show.
+  const store = useStore(section === "Diagnostics" ? 1500 : 0);
   const [editing, setEditing] = useState<Target>(params.get("profile") ?? undefined);
   const { config } = store;
   const main = useRef<HTMLElement>(null);
@@ -411,22 +417,18 @@ export function Settings() {
             <p>{t(meta.description)}</p>
           </div>
           {profiled && (
-            <label className="field">
-              <span className="label">{t("settings_editing_profile")}</span>
-              <select
-                className="select"
-                aria-label={t("settings_editing_profile")}
+            <div className="field">
+              <span className="label" aria-hidden="true">{t("settings_editing_profile")}</span>
+              <Dropdown<string>
+                label={t("settings_editing_profile")}
                 value={editing ?? ""}
-                onChange={(e) => setEditing(e.target.value || undefined)}
-              >
-                <option value="">{t("settings_default_profile")}</option>
-                {config.sites.map((s) => (
-                  <option key={s.origin} value={s.origin}>
-                    {siteLabel(s.origin, config.sites)}
-                  </option>
-                ))}
-              </select>
-            </label>
+                options={[
+                  { value: "", label: t("settings_default_profile") },
+                  ...config.sites.map((s) => ({ value: s.origin, label: siteLabel(s.origin, config.sites) })),
+                ]}
+                onChange={(origin) => setEditing(origin || undefined)}
+              />
+            </div>
           )}
         </header>
         {!isExtension && (
@@ -581,8 +583,9 @@ function Enhancement({ store, target }: { store: Store; target: Target }) {
   const settings = settingsFor(config, target);
   const set = (patch: Partial<SettingsModel>, delay = 0) => store.patch(target, patch, delay);
   const scope = target ? siteLabel(target, config.sites) : "";
-  // The large live preview comes first (in reading and tab order), with one-click presets under it. On wide
-  // windows it stays in view beside a column of settings, so every change is seen while it is made.
+  // The settings come first in reading and tab order, in the left column of wide windows; the large live
+  // preview with its one-click presets stays in view on the right, so every change is seen while it is made.
+  // Stacked (narrow windows) the preview moves above the settings (CSS order), where it stays in reach.
   const controls = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const column = controls.current;
@@ -599,13 +602,6 @@ function Enhancement({ store, target }: { store: Store; target: Target }) {
   }, []);
   return (
     <div className="enh">
-      <div className="enh-stage">
-        <Preview settings={settings} />
-        <PresetPicks
-          settings={settings}
-          apply={(picture) => set(expandPicture(settings, picture, config.preferences.levels))}
-        />
-      </div>
       <div className="enh-controls" ref={controls}>
       <Upscaling
         settings={settings}
@@ -696,35 +692,25 @@ function Enhancement({ store, target }: { store: Store; target: Target }) {
             />
           </Row>
           <Row title={t("enh_height")} note={t("enh_height_note")}>
-            <select
-              className="select"
-              aria-label={t("enh_height_label")}
+            <Dropdown<number>
+              label={t("enh_height_label")}
               value={settings.maxHeight}
-              onChange={(e) => set({ maxHeight: Number(e.target.value) })}
-            >
-              {[...new Set([720, 1080, 1440, 2160, settings.maxHeight])]
+              options={[...new Set([720, 1080, 1440, 2160, settings.maxHeight])]
                 .sort((a, b) => a - b)
-                .map((h) => (
-                  <option key={h} value={h}>
-                    {h}p
-                  </option>
-                ))}
-            </select>
+                .map((h) => ({ value: h, label: `${h}p` }))}
+              onChange={(maxHeight) => set({ maxHeight })}
+            />
           </Row>
           <Row title={t("enh_skip")} note={t("enh_skip_note")}>
-            <select
-              className="select"
-              aria-label={t("enh_skip")}
+            <Dropdown<SkipAbove>
+              label={t("enh_skip")}
               value={settings.skipAbove}
-              onChange={(e) => set({ skipAbove: Number(e.target.value) as SkipAbove })}
-            >
-              <option value={0}>{t("enh_skip_never")}</option>
-              {[720, 1080, 1440].map((height) => (
-                <option key={height} value={height}>
-                  {t("enh_skip_above", { height })}
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: 0, label: t("enh_skip_never") },
+                ...([720, 1080, 1440] as const).map((height) => ({ value: height, label: t("enh_skip_above", { height }) })),
+              ]}
+              onChange={(skipAbove) => set({ skipAbove })}
+            />
           </Row>
           <div className="row">
             <Switch
@@ -765,6 +751,13 @@ function Enhancement({ store, target }: { store: Store; target: Target }) {
         </div>
       </Group>
       </div>
+      </div>
+      <div className="enh-stage">
+        <Preview settings={settings} />
+        <PresetPicks
+          settings={settings}
+          apply={(picture) => set(expandPicture(settings, picture, config.preferences.levels))}
+        />
       </div>
     </div>
   );
