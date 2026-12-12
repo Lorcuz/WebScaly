@@ -100,7 +100,11 @@ await options.waitForTimeout(2500);await options.evaluate(()=>document.fonts.rea
 await options.evaluate(()=>{document.documentElement.style.zoom="0.85";const st=document.createElement("style");st.textContent=".sidebar{height:calc(100vh / 0.85)!important}.settings-shell{min-height:calc(100vh / 0.85)!important}";document.head.append(st);});await options.waitForTimeout(600);
 await toStage(options,"settings.png");
 await options.getByRole("button",{name:"Websites",exact:true}).click();await options.waitForTimeout(300);await toStage(options,"websites.png");
-const popup=await context.newPage();await hiDpi(popup,360,720);await popup.goto(`chrome-extension://${id}/popup.html?tab=${tabId}`);
+const popup=await context.newPage();await hiDpi(popup,360,720);// The popup's live readout is a fixed example: headless capture cannot sustain frame generation. The footer says so.
+await popup.addInitScript(()=>{const send=chrome.runtime.sendMessage.bind(chrome.runtime);
+ chrome.runtime.sendMessage=async(m,...rest)=>m?.type==="webscaly:tab-status"?{ok:true,value:{hiddenVideos:0,previews:0,videos:1,embeds:[],frames:[{frameId:0,origin:"http://127.0.0.1",videos:1}],renderers:[{state:"active",message:"",algorithm:"fsrcnnx",quality:"quality",sourceFps:24,outputFps:48,gpuMs:4.6,dropped:0,decoded:900,resolution:"640×360 → 1280×720",backend:"WebGPU",
+  frameGen:{requested:2,multiplier:2,quality:"balanced",state:"interpolating",displayHz:240,originalFps:24,outputFps:48,latencyMs:25,cuts:0,missed:0},fps:{original:24,output:48}}]}}:send(m,...rest);});
+await popup.goto(`chrome-extension://${id}/popup.html?tab=${tabId}`);
 await popup.getByRole("button",{name:"Remove access",exact:true}).waitFor();
 // Keep the demo tab in front so the live readout reports real frames, then read the popup.
 await page.bringToFront();await page.waitForTimeout(2200);
@@ -136,7 +140,7 @@ await render(shot({eyebrow:"Popup",title:"Everything within one click.",
  body:`<div style="display:flex;align-items:center;justify-content:space-between;width:1120px">
 <ol style="list-style:none;margin:0;padding:0;width:560px;display:grid;gap:34px">${steps.map(([t,d],i)=>`<li style="display:flex;gap:20px;align-items:flex-start"><span style="flex:none;width:36px;height:36px;border-radius:50%;background:#16352e;color:#79dfbd;font-weight:700;font-size:16px;display:grid;place-items:center;border:1px solid #2c5a4d">${i+1}</span><div><div style="font-size:21px;font-weight:600;letter-spacing:-.01em">${t}</div><div style="font-size:16px;line-height:24px;color:#a3b8c5;margin-top:5px">${d}</div></div></li>`).join("")}</ol>
 <div class="frame" style="width:392px;height:${popupHeight}px"><img src="${base}/popup.png" width="392" height="${popupHeight}" alt="Actual WebScaly popup"></div></div>`,
- foot:"Actual WebScaly popup, shown with a locally generated demo video."}),"03-popup-1280x800.png");
+ foot:"Actual WebScaly popup, shown with an example status: a 24 fps video at 2× on a 240 Hz display."}),"03-popup-1280x800.png");
 
 // 4. Websites, framed.
 await render(shot({eyebrow:"Privacy",title:"You choose the websites.",

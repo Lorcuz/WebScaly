@@ -15,7 +15,7 @@ The official release of real-time frame generation. It replaces the 0.8.0 pre-re
 ### Frame generation
 - Motion search starts at 1/32 of the working size, so pans are followed up to about 128 pixels per frame (measured at 640×360).
 - Both motion fields are projected forward to the added frame's time (`fg-project.wgsl`).
-- Motion fields are regularized along edges, guided by the structure of the picture (`fg-median.wgsl`), with a lighter-touch path that preserves texture in filmed video.
+- Motion fields are regularized along edges, guided by the structure of the picture (`fg-median.wgsl`), at full strength on filmed video, while textured areas keep their own motion.
 - Added frames blend detail continuously between the two decoded frames, with less flicker and fewer blocks (`fg-synth.wgsl`).
 - Drawn animation: a held drawing (animation on twos or threes) is detected and left as it is once a torn frame confirms it, instead of being morphed into the next pose (`fg-hold.wgsl`).
 - Frames that would come apart, and cuts the first check misses, show the decoded frame instead of a collage (`fg-repair.wgsl`). Filmed video is judged away from the picture edges that a pan brings in.
