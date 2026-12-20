@@ -1,5 +1,35 @@
 # Compatibility validation
 
+## Live websites, 0.8.5 (20 December 2026)
+
+A WebScaly 0.8.5 development build (newer than the published 0.8.5, with changes not yet released) was loaded into installed Chrome 159 on Windows 11 with an NVIDIA GeForce RTX 4060 Ti, in a fresh signed-out profile per website, with test-only website grants. **Passed** means the WebGPU renderer stayed active over seven samples in about 12 seconds of playback at the video's own frame rate, stayed active after pause and seek (not tried on live streams), showed an interpolated rate with 2× frame generation and was removed when access was revoked. **Blocked** means WebScaly reported that it cannot read the video. **Unverified** means playback could not be started. No DRM, sign-in, age gate or bot check was bypassed; consent banners were declined where a decline button was offered. The test network filters advertising hosts. Fullscreen, subtitles, comparison dragging and the compatibility player were not exercised.
+
+| Website | Direct enhancement | Player | Evidence and limits |
+| --- | --- | --- | --- |
+| YouTube | Passed | Video element | One public video, 480p30, signed out. Some automated visits got YouTube's "confirm you're not a bot" screen. |
+| Vimeo | Passed | Video element | 720p24. |
+| Twitch | Passed | Video element, live | 720p60 live channel; 2× reached about 112 of 120 fps. Pause and seek not tested on the live stream. |
+| Dailymotion | Unverified | Cross-origin frame | The site showed "Ad blocker detected" and didn't start the video, also without WebScaly. The test network filters ad hosts; the cause isn't established. |
+| AnimeUnity / Vixcloud | Passed | Cross-origin frame (vixcloud.cc) | 480p24. Page and player websites both allowed. |
+| AnimeWorld | Blocked | Video element | Media comes from another host without CORS, so the browser doesn't let it be read. It plays normally; the compatibility player wasn't tried. |
+| PeerTube (video.blender.org, framatube.org) | Passed | Video element | 1080p24 and 720p24. |
+| Wikimedia Commons | Passed | Video element | 1080p60. |
+| TED | Passed | Video element | 480p30. |
+| Odysee | Passed | Video element | 360p24. |
+| Kick | Passed | Video element, live | 720p live channel at about 47 fps. |
+| Mux Player demo | Passed | Video in shadow DOM | 720p24. |
+| hls.js demo | Passed | Video element | 720p60. |
+| Shaka Player demo | Passed | Video element | Unencrypted DASH sample, 25 fps. |
+| Video.js (videojs.org) | Passed | Video element | 540p24. |
+| Plyr (plyr.io) | Passed | Video element | 540p24. |
+| Internet Archive | Blocked | Video in shadow DOM | Media comes from another host without CORS, so the browser doesn't let it be read. It plays normally; the compatibility player wasn't tried. |
+| Streamable | Blocked | Video element | Media comes from another host without CORS, so the browser doesn't let it be read. It plays normally; the compatibility player wasn't tried. |
+| Cloudinary Video Player demo | Blocked | Video element | Media comes from another host without CORS, so the browser doesn't let it be read. It plays normally; the compatibility player wasn't tried. |
+| Rumble | Unverified | Video element | Two live streams stayed at 0:00 in the test browser. |
+| JW Player demo | Unverified | None loaded | The demo page failed with a certificate error on the test network. |
+
+## Earlier checks
+
 0.4.0 changes the rendering pipeline, the overlay and the interface; access control is unchanged. The controlled browser checks below were re-run on 0.4.0 (native video, JW-style, Video.js, Plyr, HLS, DASH, frames, shadow DOM, fallbacks, compatibility player). On 21 October 2026 the anonymous live check was repeated on 0.4.0 for YouTube, Vimeo, Twitch and Dailymotion with the same outcomes as below: Dailymotion enhanced sustained playback at native rate with WebGPU (512×288 → 1600×900, about 30 fps) and its toolbar and comparison drag passed; YouTube engaged the WebGPU renderer on decoded frames but paused anonymous playback; Vimeo and Twitch produced no decoded frames in the test browser, which most likely lacks the proprietary codecs those sites serve. AnimeWorld and AnimeUnity/Vixcloud were not repeated for 0.4.0.
 
 0.4.1 re-ran the controlled browser checks in Chromium and spot-checked branded Chrome (extension reload and background-worker recovery, popup and settings accessibility scan, WebGPU and WebGL algorithm output checks). On 7 November 2026 a small live sample was played anonymously with explicit test-only grants: YouTube (one video), the Plyr and hls.js demonstration pages and a direct MP4 enhanced with pause, seek, comparison and revocation behaving as expected. The Video.js and DASH reference players attached the renderer but were not exercised for every check. Vimeo playback could not be started under automation, so Vimeo is unverified for 0.4.1, and cross-origin media such as Wikimedia Commons stayed native by design. Subtitles, fullscreen, multiple videos and resizing were verified on local test pages only, not on live sites. Results come from one browser, one operating system and one graphics vendor.

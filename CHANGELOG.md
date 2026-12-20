@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Compatibility records
+- Live websites were re-checked with a 0.8.5 development build on 20 December 2026 and recorded in docs/COMPATIBILITY.md. Enhanced with 2× frame generation: YouTube, Vimeo, Twitch, AnimeUnity / Vixcloud, PeerTube (two servers), Wikimedia Commons, TED, Odysee, Kick and the Mux, hls.js, Shaka, Video.js and Plyr demo players. Not readable (media without CORS): AnimeWorld, Internet Archive, Streamable and the Cloudinary demo. Unverified: Dailymotion (ad-blocker notice), Rumble (live streams did not start) and the JW Player demo (certificate error). No code changed.
+
 ## 0.8.5 — 12 December 2026
 
 The official release of real-time frame generation. It replaces the 0.8.0 pre-release with steadier overlay positioning, a much more robust interpolator for both drawn and filmed video, a graphics card advisor and a reworked Settings layout. No new permissions, no network access, and settings carry over.
