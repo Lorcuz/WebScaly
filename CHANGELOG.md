@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Compatibility records
-- Live websites were re-checked with a 0.8.5 development build on 20 December 2026 and recorded in docs/COMPATIBILITY.md. Enhanced with 2× frame generation: YouTube, Vimeo, Twitch, AnimeUnity / Vixcloud, PeerTube (two servers), Wikimedia Commons, TED, Odysee, Kick and the Mux, hls.js, Shaka, Video.js and Plyr demo players. Not readable (media without CORS): AnimeWorld, Internet Archive, Streamable and the Cloudinary demo. Unverified: Dailymotion (ad-blocker notice), Rumble (live streams did not start) and the JW Player demo (certificate error). No code changed.
+- Live websites were re-checked with a 0.8.5 development build on 20 December 2026 and recorded in docs/COMPATIBILITY.md. Enhanced with 2× frame generation: YouTube, Vimeo, Twitch, AnimeUnity / Vixcloud, PeerTube (two servers), Wikimedia Commons, TED, Odysee, Kick and the Mux, hls.js, Shaka, Video.js and Plyr demo players. Not readable (media without CORS): AnimeWorld, Internet Archive, Streamable and the Cloudinary demo. No code changed.
 
 ## 0.8.5 — 12 December 2026
 
