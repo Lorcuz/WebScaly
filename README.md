@@ -161,7 +161,7 @@ The GitHub Actions workflow runs the unit tests, lint, build, package and a depe
 
 ## Support and feedback
 
-Start with [webscaly.com/help](https://webscaly.com/help/). Report a reproducible problem through [GitHub Issues](https://github.com/Lorcuz/WebScaly/issues), email [notlorcuz@gmail.com](mailto:notlorcuz@gmail.com), or contact [Lorcuz on Discord](https://discord.com/users/754255237195235369). Avoid posting configuration exports, private video addresses or browser profiles. For security issues, use the private email process in [SECURITY.md](SECURITY.md). See [SUPPORT.md](SUPPORT.md) for what to include.
+Start with [webscaly.com/help](https://webscaly.com/help/). Report a reproducible problem through [GitHub Issues](https://github.com/Lorcuz/WebScaly/issues), email [lorcuz@webscaly.com](mailto:lorcuz@webscaly.com), or contact [Lorcuz on Discord](https://discord.com/users/754255237195235369). Avoid posting configuration exports, private video addresses or browser profiles. For security issues, use the private email process in [SECURITY.md](SECURITY.md). See [SUPPORT.md](SUPPORT.md) for what to include.
 
 Optional PayPal support is available from **Settings → About → Support WebScaly**. A donation is never required to use the extension.
 
