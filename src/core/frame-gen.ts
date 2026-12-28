@@ -102,6 +102,8 @@ export const FRAME_GEN_MODES: Record<Quality, ModePlan> = {
 export const HISTORY = 3;
 /** Pyramid level the scene-cut statistics read (1/8 size; every mode estimates motion there). */
 const STATS_LEVEL = 3;
+/** The pyramid levels built with the 6×6 Gaussian filter (fg-pyramid.wgsl, WIDE): a sixteenth and a thirty-second. */
+export const WIDE_FROM = 4;
 const LAMBDA = { search: 0.0015, refine: 0.004 };
 /** The pyramid level whose flat share tells how much of the picture is cel (fg-stats.wgsl): a quarter. */
 const CEL_LEVEL = 2;
@@ -182,6 +184,11 @@ export class FrameGenerator {
    * held drawing that changes (fg-hold.wgsl), confirmed or dropped at ½.
    */
   private repaired: GPUBuffer[] = [];
+  /**
+   * Per set: whether each finest field texel's vectors continue the pair before's motion (fg-hold.wgsl, CONTINUES), for
+   * synthesis; written with the hold passes, valid when they ran for the pair ([3] of `repaired`).
+   */
+  private continues: GPUTexture[] = [];
   /** Per set: the pair whose decision is made (judged at ½ before its first frame; −1 after the set is analysed). */
   private judged = [-1, -1];
   /** The repair's workgroups for the frame being made (an indirect dispatch: the whole frame or none). */
@@ -209,6 +216,8 @@ export class FrameGenerator {
   private pipelines!: {
     downImage: GPUComputePipeline;
     downLevel: GPUComputePipeline;
+    /** The levels from WIDE_FROM (fg-pyramid.wgsl, WIDE). */
+    downWide: GPUComputePipeline;
     /** By `${op}:${patch}`. */
     motion: Map<string, GPUComputePipeline>;
     /** By level. */
@@ -308,6 +317,7 @@ export class FrameGenerator {
       const repaired = d.createBuffer({ label: `Frame generation repaired ${set}`, size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
       this.repaired.push(repaired);
       this.owned.push(repaired);
+      this.continues.push(make(...this.sizes[p.finest], `Frame generation motion continuity ${set}`, "rgba8unorm"));
     }
     this.readings = make(this.width, this.height, "Frame generation readings");
     this.torn = d.createBuffer({ label: "Frame generation torn tiles", size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
@@ -358,9 +368,10 @@ export class FrameGenerator {
     const motion = new Map<string, GPUComputePipeline>();
     const kinds = new Set(p.steps.map((s) => `${s.op}:${s.patch}`));
     const scale = 2 ** p.finest;
-    const [downImage, downLevel, medianCoarse, median, diffuseCoarse, diffuse, settleCoarse, settle, check, stats, mark, holdDecide, project, synth, edges, detect, decide, repair] = await Promise.all([
+    const [downImage, downLevel, downWide, medianCoarse, median, diffuseCoarse, diffuse, settleCoarse, settle, check, stats, mark, holdDecide, project, synth, edges, detect, decide, repair] = await Promise.all([
       compute("fg:down:image", pyramidWGSL, "Frame generation pyramid (image)", "down", { FROM_IMAGE: 1 }),
-      compute("fg:down:level", pyramidWGSL, "Frame generation pyramid", "down", { FROM_IMAGE: 0 }),
+      compute("fg:down:level", pyramidWGSL, "Frame generation pyramid", "down", { FROM_IMAGE: 0, WIDE: 0 }),
+      compute("fg:down:wide", pyramidWGSL, "Frame generation pyramid (wide)", "down", { FROM_IMAGE: 0, WIDE: 1 }),
       compute(`fg:median:${2 ** REGULAR_LEVEL}:raw`, medianWGSL, "Frame generation regularization data", "median", { SCALE: 2 ** REGULAR_LEVEL, MEDIAN: 0 }),
       compute(`fg:median:${scale}`, medianWGSL, "Frame generation vector median", "median", { SCALE: scale }),
       compute("fg:diffuse:coarse", medianWGSL, "Frame generation regularization", "diffuse", { ADAPTIVE: 0 }),
@@ -379,12 +390,13 @@ export class FrameGenerator {
       compute("fg:repair:repair", repairWGSL, "Frame generation tear repair", "repair"),
       ...[...kinds].map(async (kind) => {
         const [op, patch] = kind.split(":");
-        motion.set(kind, await compute(`fg:${kind}`, motionWGSL, `Frame generation motion ${op}`, op, { PATCH: Number(patch) }));
+        motion.set(kind, await compute(`fg:${kind}`, motionWGSL, `Frame generation motion ${op}`, op, { PATCH: Number(patch), CENSUS_ON: kind === "search:1" || kind === "seek:1" ? 1 : 0 }));
       }),
     ]);
     this.pipelines = {
       downImage: downImage as GPUComputePipeline,
       downLevel: downLevel as GPUComputePipeline,
+      downWide: downWide as GPUComputePipeline,
       motion,
       median: Object.assign([], { [REGULAR_LEVEL]: medianCoarse as GPUComputePipeline, [p.finest]: median as GPUComputePipeline }),
       diffuse: Object.assign([], { [REGULAR_LEVEL]: diffuseCoarse as GPUComputePipeline, [p.finest]: diffuse as GPUComputePipeline }),
@@ -401,12 +413,16 @@ export class FrameGenerator {
       repair: repair as GPUComputePipeline,
     };
   }
+  /** The pipeline that builds pyramid level l from the one below (the image for level 1). */
+  private downPipeline(l: number) {
+    return l === 1 ? this.pipelines.downImage : l >= WIDE_FROM ? this.pipelines.downWide : this.pipelines.downLevel;
+  }
   private bindPyramids() {
     const d = this.device;
     for (let s = 0; s < HISTORY; s++) {
       const groups: GPUBindGroup[] = [];
       for (let l = 1; l <= this.plan.coarsest; l++) {
-        const pipeline = l === 1 ? this.pipelines.downImage : this.pipelines.downLevel;
+        const pipeline = this.downPipeline(l);
         groups[l] = d.createBindGroup({
           layout: pipeline.getBindGroupLayout(0),
           entries: [
@@ -572,6 +588,8 @@ export class FrameGenerator {
         [8, this.holdCounts],
         [10, this.field(set, "forward")],
         [11, this.field(1 - set, "backward")],
+        [12, this.continues[set]],
+        [13, this.field(set, "backward")],
       ],
       p.finest,
     );
@@ -646,8 +664,7 @@ export class FrameGenerator {
     }
     const pass = encoder.beginComputePass();
     for (let l = 1; l <= this.plan.coarsest; l++) {
-      const pipeline = l === 1 ? this.pipelines.downImage : this.pipelines.downLevel;
-      dispatch(pass, pipeline, this.pyramidGroups[slot][l], ...this.sizes[l]);
+      dispatch(pass, this.downPipeline(l), this.pyramidGroups[slot][l], ...this.sizes[l]);
     }
     // The frame's strongest luma steps, for the tear check of frames made from it (fg-repair.wgsl).
     dispatch(pass, this.pipelines.edges, this.edgesGroups[slot], this.width, this.height);
@@ -765,6 +782,8 @@ export class FrameGenerator {
           { binding: 7, resource: target.createView() },
           { binding: 8, resource: { buffer: this.landed } },
           { binding: 10, resource: this.readings.createView() },
+          { binding: 11, resource: this.continues[set].createView() },
+          { binding: 12, resource: { buffer: this.repaired[set] } },
         ],
       });
       this.synthGroups.set(key, group);
@@ -815,6 +834,8 @@ export class FrameGenerator {
           { binding: 2, resource: { buffer: this.stats[set] } },
           { binding: 3, resource: { buffer: params } },
           { binding: 4, resource: { buffer: this.landed } },
+          { binding: 5, resource: this.continues[set].createView() },
+          { binding: 6, resource: { buffer: this.repaired[set] } },
         ],
       });
       this.projectGroups.set(key, projection);

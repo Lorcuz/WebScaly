@@ -83,9 +83,11 @@
   "frame_gen_reason_webgl": "Benötigt WebGPU, das hier nicht verfügbar ist",
   "frame_gen_reason_error": "Konnte auf dieser Grafikkarte nicht starten",
   "toolbar_frame_gen": "Zwischenbilder",
-  "toolbar_frame_gen_help": "Flüssigere Bewegung: Aus, dann 2×, 3× und 4× Zwischenbilder.",
+  "toolbar_frame_gen_help": "Flüssigere Bewegung: Aus, 2×, 3× oder 4× Zwischenbilder wählen.",
   "toolbar_frame_gen_off": "Aus",
   "toolbar_fps": "FPS-Zähler",
   "toolbar_fps_help": "Original → angezeigte Bilder pro Sekunde auf dem Video anzeigen.",
-  "toast_frame_gen": "Zwischenbilder · <b>{value}</b>"
+  "toast_frame_gen": "Zwischenbilder · <b>{value}</b>",
+  "toast_engine_skipped": "<b>{engine}</b> aktiv. Um {skipped} zu nutzen, wähle es im Popup.",
+  "toast_engine_confirm": "Um {skipped} zu nutzen, wähle es im Popup."
 }

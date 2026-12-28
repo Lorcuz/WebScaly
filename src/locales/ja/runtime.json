@@ -83,9 +83,11 @@
   "frame_gen_reason_webgl": "WebGPU が必要ですが、ここでは使えません",
   "frame_gen_reason_error": "このグラフィックカードでは開始できませんでした",
   "toolbar_frame_gen": "フレーム生成",
-  "toolbar_frame_gen_help": "動きを滑らかに: オフ、2×、3×、4× の中間フレームを順に切り替えます。",
+  "toolbar_frame_gen_help": "動きを滑らかに: 中間フレームをオフ、2×、3×、4× から選びます。",
   "toolbar_frame_gen_off": "オフ",
   "toolbar_fps": "FPS カウンター",
   "toolbar_fps_help": "元 → 表示中の毎秒フレーム数を動画上に表示します。",
-  "toast_frame_gen": "フレーム生成 · <b>{value}</b>"
+  "toast_frame_gen": "フレーム生成 · <b>{value}</b>",
+  "toast_engine_skipped": "<b>{engine}</b> を使用中。{skipped} を使うにはポップアップで選んでください。",
+  "toast_engine_confirm": "{skipped} を使うにはポップアップで選んでください。"
 }

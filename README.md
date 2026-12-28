@@ -2,7 +2,7 @@
 
 <h1 align="center">WebScaly</h1>
 <p align="center">Local video upscaling and real-time frame generation for Chrome.</p>
-<p align="center">Version 0.8.5 · Chrome 121 or newer · No accounts, no tracking, no cloud processing</p>
+<p align="center">Version 0.8.6 · Chrome 121 or newer · No accounts, no tracking, no cloud processing</p>
 <p align="center"><a href="https://chromewebstore.google.com/detail/webscaly/hdcnniaagmhkocoeahemlpgjecgpchfa"><strong>Install from the Chrome Web Store</strong></a> · <a href="https://webscaly.com"><strong>Website</strong></a> · <a href="#see-it-in-action">Watch the film</a> · <a href="#getting-started">Get started</a> · <a href="PRIVACY.md">Privacy</a> · <a href="SUPPORT.md">Support</a> · <a href="THIRD_PARTY_NOTICES.md">Licenses</a></p>
 
 WebScaly is a Chrome extension that enhances accessible web video on websites you choose. It sharpens detail, reduces light noise and banding, upscales video and, if you like, adds in-between frames for smoother motion, all on your own graphics card, while the website's player keeps control of playback and sound.
@@ -13,6 +13,7 @@ WebScaly is a Chrome extension that enhances accessible web video on websites yo
 - **Real-time frame generation:** 2×, 3× or 4× frames per video frame for smoother motion on high-refresh displays, with Fast, Balanced and Quality interpolation. See [Frame generation](#frame-generation).
 - **Graphics card advisor:** Setup and Settings recognise your card from a list of 293 models and suggest a frame generation setting for it.
 - **Picture controls:** sharpening, denoise, deband, vibrance, contrast and brightness, per-website profiles, and built-in or custom presets.
+- **Honest warnings:** before an upscaler, level or frame generation step that your graphics card is estimated not to manage, WebScaly asks first, with the estimated time per frame and a lighter choice.
 - **Smart playback:** when the graphics card keeps falling behind, the popup offers to lower quality (nothing is lowered without you), already-sharp videos can be left untouched, battery saver applies while unplugged, and the popup suggests the upscaler that suits the content without switching by itself.
 - **Player tools:** optional compact controls, comparison slider, hold-to-show-original, snapshots and a performance HUD, all hidden until you turn them on.
 - **Shortcuts and status:** keyboard shortcuts for on/off, comparison, upscaler and pause, and a per-tab badge on the toolbar icon.
@@ -91,7 +92,7 @@ To work, WebScaly handles on your device:
 
 None of this is sent to the developer or anyone else. WebScaly's use of this information complies with the Chrome Web Store User Data Policy, including its Limited Use requirements. You can remove website access at any time.
 
-GitHub, email, Discord and PayPal are optional services you can choose to open; their own privacy policies apply. Read the [privacy policy](PRIVACY.md) for storage, retention and support details.
+GitHub, email, Discord and Ko-fi are optional services you can choose to open; their own privacy policies apply. Read the [privacy policy](PRIVACY.md) for storage, retention and support details.
 
 ## Permissions
 
@@ -163,7 +164,7 @@ The GitHub Actions workflow runs the unit tests, lint, build, package and a depe
 
 Start with [webscaly.com/help](https://webscaly.com/help/). Report a reproducible problem through [GitHub Issues](https://github.com/Lorcuz/WebScaly/issues), email [lorcuz@webscaly.com](mailto:lorcuz@webscaly.com), or contact [Lorcuz on Discord](https://discord.com/users/754255237195235369). Avoid posting configuration exports, private video addresses or browser profiles. For security issues, use the private email process in [SECURITY.md](SECURITY.md). See [SUPPORT.md](SUPPORT.md) for what to include.
 
-Optional PayPal support is available from **Settings → About → Support WebScaly**. A donation is never required to use the extension.
+Optional support is available on [Ko-fi](https://ko-fi.com/lorcuz), also linked from **Settings → About**. A donation is never required to use the extension.
 
 ## License
 

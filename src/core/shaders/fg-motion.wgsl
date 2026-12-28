@@ -2,7 +2,8 @@
 // A field belongs to one frame (`refLevel`) and points at the other (`tgtLevel`): refLevel(p) ≈ tgtLevel(p + v).
 // Vectors are chosen by the mean absolute difference of structure plus a quarter of luma over a patch, each
 // texel's difference capped (ROBUST) so the part of a patch that the other frame uncovers or covers cannot
-// outweigh the part that matches: a moving object's vector then reaches its own edges.
+// outweigh the part that matches: a moving object's vector then reaches its own edges; plus how many of the
+// sixteen census bits of each texel differ (CENSUS; fg-pyramid.wgsl: which of its neighbours are brighter or darker).
 // Texel layout of a field: xy = vector in working-resolution pixels, z = structure cost of that vector (the
 // brightness-independent part, which the scene-cut statistics use), w = texture energy of the patch
 // (mean |structure|).
@@ -18,6 +19,9 @@ struct Level {
   subpixel: u32,
 }
 override PATCH: i32 = 1;
+// Whether the score counts the census (CENSUS): in the searches (search and seek), which pick vectors from many
+// whole-texel candidates; refinement keeps to the vectors they found, ±1 texel.
+override CENSUS_ON: bool = true;
 @group(0) @binding(0) var refLevel: texture_2d<f32>;
 @group(0) @binding(1) var tgtLevel: texture_2d<f32>;
 @group(0) @binding(2) var<uniform> level: Level;
@@ -27,6 +31,14 @@ override PATCH: i32 = 1;
 
 // Per-texel differences above these count only this much when choosing a vector (structure, luma).
 const ROBUST = vec2f(0.04, 0.12);
+// Weight of the census distance per texel (the share of its sixteen census bits that differ, 0 … 1). The census
+// matches where the frames show the same edges, lines and corners, whatever their brightness and wherever within a
+// texel they fall. Where motion is a fraction of a texel off the search's whole-texel steps, a thin high-contrast line
+// or a bar's edge leaves large luma and structure differences at the right vector, capped by ROBUST, so they could score
+// worse than a wrong vector whose patch slides along the line or off it; its census still matches. Measured on a 24p test
+// pattern of thin white bars over black (src/lab/gpu-kodi.ts) moving 1.92 texels a frame at 1/16 size: in the bars'
+// shafts a vertical shift of two texels scored 0.0306 against 0.0354 for none, so the bars' vectors wobbled up and down.
+const CENSUS = 0.03;
 // Rescue (refine with a rescue radius): a texel is searched again when its best raw structure cost is above
 // RESCUE_FLOOR and above RESCUE_RATIO times its texture energy; the result must score below RESCUE_GAIN times
 // the current vector's, distance costing RESCUE_LAMBDA per texel.
@@ -39,24 +51,31 @@ const RESCUE_GAIN = 0.6;
 const RESCUE_LAMBDA = 0.0004;
 fn taps() -> f32 { return f32((2 * PATCH + 1) * (2 * PATCH + 1)); }
 
-fn at(t: texture_2d<f32>, p: vec2i) -> vec2f {
-  return textureLoad(t, clamp(p, vec2i(0), vec2i(textureDimensions(t)) - 1), 0).rg;
+// A pyramid texel: luma, structure and census (brighter, darker).
+fn at(t: texture_2d<f32>, p: vec2i) -> vec4f {
+  return textureLoad(t, clamp(p, vec2i(0), vec2i(textureDimensions(t)) - 1), 0);
 }
 struct Sum {
   raw: vec2f,
   robust: vec2f,
+  census: u32,
 }
-fn accumulate(s: Sum, a: vec2f, b: vec2f) -> Sum {
+fn accumulate(s: Sum, a: vec4f, b: vec4f) -> Sum {
   let d = abs(vec2f(a.g - b.g, a.r - b.r));
-  return Sum(s.raw + d, s.robust + min(d, ROBUST));
+  // The censuses are stored as 1 + bits / 256 (fg-pyramid.wgsl): XOR of the f32 bit patterns cancels the exponent and
+  // leaves the differing bits at 15–22; the darker half moves down to 7–14, so one count covers both.
+  var census = s.census;
+  if (CENSUS_ON) { census += countOneBits((bitcast<u32>(a.b) ^ bitcast<u32>(b.b)) | ((bitcast<u32>(a.a) ^ bitcast<u32>(b.a)) >> 8u)); }
+  return Sum(s.raw + d, s.robust + min(d, ROBUST), census);
 }
-// (structure cost, luma cost, robust score).
+// (structure cost, luma cost, robust score). The raw costs leave the census out: they say how well the pictures match
+// (scene cuts, fg-stats.wgsl; match quality, fg-median.wgsl; the sub-texel fit), the score chooses the vector.
 fn finish(s: Sum) -> vec3f {
-  return vec3f(s.raw / taps(), (s.robust.x + 0.25 * s.robust.y) / taps());
+  return vec3f(s.raw / taps(), (s.robust.x + 0.25 * s.robust.y + CENSUS / 16.0 * f32(s.census)) / taps());
 }
 // Costs of vector v at p, from the level textures.
 fn costs(p: vec2i, v: vec2i) -> vec3f {
-  var s = Sum(vec2f(0.0), vec2f(0.0));
+  var s = Sum(vec2f(0.0), vec2f(0.0), 0u);
   for (var y = -PATCH; y <= PATCH; y++) {
     for (var x = -PATCH; x <= PATCH; x++) {
       let o = vec2i(x, y);
@@ -69,14 +88,14 @@ fn score(c: vec3f) -> f32 { return c.z; }
 // Costs of vector v at p over a 3×3 patch, whatever PATCH is (the rescue search: a patch larger than a small
 // object would match the background around it instead).
 fn costs3(p: vec2i, v: vec2i) -> vec3f {
-  var s = Sum(vec2f(0.0), vec2f(0.0));
+  var s = Sum(vec2f(0.0), vec2f(0.0), 0u);
   for (var y = -1; y <= 1; y++) {
     for (var x = -1; x <= 1; x++) {
       let o = vec2i(x, y);
       s = accumulate(s, at(refLevel, p + o), at(tgtLevel, p + o + v));
     }
   }
-  return vec3f(s.raw / 9.0, (s.robust.x + 0.25 * s.robust.y) / 9.0);
+  return vec3f(s.raw / 9.0, (s.robust.x + 0.25 * s.robust.y + CENSUS / 16.0 * f32(s.census)) / 9.0);
 }
 // The cost the sub-texel fit uses (see refine).
 fn fitCost(p: vec2i, v: vec2i) -> f32 {

@@ -11,7 +11,7 @@ import type {
   RendererState,
   UnavailableReason,
 } from "../shared/player-status";
-import { expandPicture, lowerQuality, pictureOf, type Algorithm, type EngineLevels, type Picture, type Quality, type Settings } from "../shared/settings-core";
+import { expandPicture, lowerQuality, pictureOf, switchKey, type Algorithm, type EngineLevels, type Picture, type Quality, type Settings } from "../shared/settings-core";
 import { FrameGenerator, HISTORY } from "./frame-gen";
 import { effectiveMultiplier, estimateDisplayHz, FramePacer, RollingRate, Steady, type EffectiveMultiplier, type Slot } from "./frame-pacing";
 import { english, msg, type Msg } from "../shared/i18n";
@@ -22,6 +22,7 @@ import { pixelCrop, type Crop } from "./crop";
 import { Governor, plan, type Plan } from "./governor";
 import type { Layout } from "./overlay";
 import { ContentHint, contentEvidence, recommendEngine } from "./content-hint";
+import { CadenceMeter } from "./cadence";
 import captureCode from "./shaders/capture.wgsl?raw";
 
 export interface RendererServices {
@@ -40,6 +41,8 @@ const GRACE_MS = 2500;
 const HINT_INTERVAL = 3000;
 /** Until the content hint has decided, it is sampled this often (ms), so a film is recognised within seconds. */
 const HINT_INTERVAL_UNDECIDED = 1000;
+/** A cadence burst (src/core/cadence.ts, 0.8 s of consecutive decoded frames) starts this often (ms). */
+const CADENCE_INTERVAL = 1000;
 /** How long a lost WebGL context may take to come back before the renderer reports a graphics failure (ms). */
 const WEBGL_RESTORE_MS = 4000;
 /** A display resize is applied once the player has kept its size this long (ms). */
@@ -51,6 +54,8 @@ const RESIZE_SETTLE = 150;
  * each success reset the failure count.
  */
 const FAILURE_GRACE_MS = 200;
+/** A choice that supersedes a pipeline still being built waits this long, so a burst of clicks builds only the last. */
+const SWITCH_SETTLE_MS = 60;
 /** A WebGPU device that ran this long after its one retry earns another retry when it is lost again. */
 const GPU_RETRY_RESET_MS = 60_000;
 /**
@@ -111,6 +116,11 @@ export class VideoRenderer {
   private governor = new Governor();
   private hint = new ContentHint();
   private hintAt = 0;
+  /** Bursts of consecutive decoded frames for the content hint's cadence evidence (src/core/cadence.ts). */
+  private cadence = new CadenceMeter();
+  /** Block readbacks are handled in the order the frames were drawn. */
+  private cadenceQueue: Promise<void> = Promise.resolve();
+  private cadenceAt = 0;
   private battery = false;
   private holding = false;
   private gpuRetried = false;
@@ -132,6 +142,9 @@ export class VideoRenderer {
   private redraw = false;
   private vfc = 0;
   private init?: Promise<void>;
+  /** The plan the pipeline being built was started with (unset until the graphics device is ready). */
+  private building?: Plan;
+  private settling = false;
   private failures = 0;
   /** While frames cannot be read: hides the last enhanced frame once FAILURE_GRACE_MS has passed without one. */
   private failureTimer?: ReturnType<typeof setTimeout>;
@@ -181,6 +194,8 @@ export class VideoRenderer {
   private resize: ResizeObserver;
   private resizeTimer?: ReturnType<typeof setTimeout>;
   private runningMessage: Msg = msg("status_active");
+  /** FSRCNNX's path in the running pipeline when the gate chose it (fsrcnnxPath's hysteresis); else undefined. */
+  private fsrcPath?: FsrcnnxPath;
   constructor(
     readonly video: HTMLVideoElement,
     private settings: Settings,
@@ -241,6 +256,7 @@ export class VideoRenderer {
         // A new source: its content and its load are measured again.
         this.hint.reset();
         this.diagnostics.hint = "";
+        this.fsrcPath = undefined;
         this.fg?.setContent("");
         this.governor.reset();
         this.setSlowdown(false);
@@ -398,16 +414,20 @@ export class VideoRenderer {
     this.suspended = false;
     if (this.init) return this.init;
     const generation = ++this.epoch;
-    this.init = this.initialize(generation)
+    this.building = undefined;
+    const run: Promise<void> = this.initialize(generation)
       .catch((e) => {
         if (generation === this.epoch && !this.disposed) this.fail(e);
       })
       .finally(() => {
+        // A newer start replaced this one (stop() then start()): it clears its own promise.
+        if (this.init && this.init !== run) return;
         this.init = undefined;
         // The rebuilt pipeline now holds the device itself (or failed); the hold that kept it warm can go.
         this.unpark();
       });
-    return this.init;
+    this.init = run;
+    return run;
   }
   private async initialize(generation: number) {
     this.setState("loading", msg("status_preparing"));
@@ -448,13 +468,16 @@ export class VideoRenderer {
       settings = current.settings,
       region = pixelCrop(vw, vh, this.services?.crop),
       neural = settings.algorithm !== "spatial";
-    const [w, h] = workingSize(region, settings, current.workScale, device.limits.maxTextureDimension2D);
+    this.building = current;
     const [ow, oh] = this.outputFor(
       settings,
       device.limits.maxTextureDimension2D,
       vw,
       vh,
     );
+    const limit = device.limits.maxTextureDimension2D,
+      path = fsrcnnxPath(region, settings, current.workScale, limit, [ow, oh], this.fsrcPath);
+    const [w, h] = workingSize(region, settings, current.workScale, limit, [ow, oh], this.fsrcPath);
     const context = this.view.canvas.getContext("webgpu");
     if (!context) {
       this.view.resetCanvas();
@@ -468,7 +491,8 @@ export class VideoRenderer {
       fallback = false;
     try {
       try {
-        await engine.initialize(format, ow > w || oh > h);
+        // FSRCNNX builds its network only on the path the gate chose (fsrcnnxPath), whatever the output size.
+        await engine.initialize(format, ow > w || oh > h, path ? path === "network" : ow > w || oh > h);
       } catch (e) {
         engine.destroy();
         if (!neural) throw e;
@@ -529,6 +553,9 @@ export class VideoRenderer {
       this.diagnostics.backend = "WebGPU";
       this.diagnostics.algorithm = fallback ? "spatial" : settings.algorithm;
       this.diagnostics.quality = settings.quality;
+      // What was built, not what was asked for: a fallback to Spatial Detail has no FSRCNNX path.
+      this.diagnostics.fsrcnnx = engine.fsrcnnx;
+      this.fsrcPath = !fallback && gated(settings, [ow, oh]) ? path : undefined;
       this.diagnostics.source = [region.width, region.height];
       this.diagnostics.work = [w, h];
       this.diagnostics.output = [ow, oh];
@@ -541,6 +568,7 @@ export class VideoRenderer {
         : msg("status_engine_active", { engine: settings.algorithm });
       committed = true;
       this.activate(vw, vh);
+      this.applyLatest(current);
       const reference = new WeakRef(this);
       void device.lost.then((info) => {
         const r = reference.deref();
@@ -604,6 +632,7 @@ export class VideoRenderer {
       this.diagnostics.backend = engine.backend;
       this.diagnostics.algorithm = "spatial";
       this.diagnostics.quality = current.settings.quality;
+      this.diagnostics.fsrcnnx = undefined;
       this.diagnostics.gpuMs = null;
       this.diagnostics.source = [r.width, r.height];
       this.diagnostics.work = [r.width, r.height];
@@ -802,6 +831,18 @@ export class VideoRenderer {
       canvas = this.view.canvas;
     if (ow === canvas.width && oh === canvas.height) return;
     const engine = this.enhancement;
+    // FSRCNNX runs its 2× network only while the display enlarges the source; crossing that size (a 1080p video going
+    // fullscreen on a 1440p screen, or back) needs a new working size and pipeline.
+    if (engine && this.device) {
+      const region = pixelCrop(this.video.videoWidth, this.video.videoHeight, this.services?.crop);
+      const limit = this.device.limits.maxTextureDimension2D,
+        path = fsrcnnxPath(region, this.plan.settings, this.plan.workScale, limit, [ow, oh], this.fsrcPath);
+      const [w, h] = workingSize(region, this.plan.settings, this.plan.workScale, limit, [ow, oh], this.fsrcPath);
+      if ((path && engine.rebuildsFor(path)) || w !== engine.work.width || h !== engine.work.height) {
+        void this.restart();
+        return;
+      }
+    }
     if (engine) {
       let checked: Promise<void>;
       try {
@@ -880,6 +921,8 @@ export class VideoRenderer {
         this.diagnostics.dropped++;
         // Skipped frames still describe the source rate (otherwise heavy drops halve "Source fps").
         this.source.observe(mediaTime);
+        // A burst of consecutive frames cannot span an unmeasured one.
+        this.cadence.gap();
       } else this.redraw = true;
       return;
     }
@@ -949,6 +992,7 @@ export class VideoRenderer {
           submitted = true;
           this.timer!.read(timing);
           if (ingest) this.ingested(seq, arrival!);
+          if (decoded && this.cadence.active) this.measureCadence(engine, mediaTime);
         } finally {
           // A failed encode must not keep a timer slot (three leaks freeze GPU time) or leave the split off.
           if (!submitted) this.timer?.cancel(timing);
@@ -991,6 +1035,11 @@ export class VideoRenderer {
         if (epoch !== this.epoch) return;
         if (now - this.hintAt > (this.hint.decided ? HINT_INTERVAL : HINT_INTERVAL_UNDECIDED) && !this.video.paused)
           this.sampleHint(now);
+        // A cadence burst about every second, whatever the hint's sampling pace (src/core/cadence.ts).
+        if (!this.cadence.active && now - this.cadenceAt > CADENCE_INTERVAL && !this.video.paused) {
+          this.cadenceAt = now;
+          this.cadence.begin();
+        }
       }
       this.diagnostics.sourceFps = this.source.fps;
       this.diagnostics.outputFps = this.video.paused
@@ -1063,17 +1112,21 @@ export class VideoRenderer {
     const build: { quality: Quality; failed?: boolean } = { quality },
       engine = this.enhancement!;
     this.fgBuild = build;
+    this.diagnostics.fgLoading = true;
     FrameGenerator.create(this.device!, engine.work.width, engine.work.height, quality).then(
       (g) => {
         if (build !== this.fgBuild || engine !== this.enhancement) g.destroy();
         else {
           this.fg = g;
-          g.setContent(this.hint.value);
+          this.diagnostics.fgLoading = undefined;
+          g.setContent(this.hint.frameGenContent);
         }
       },
       () => {
         // Enhancement continues without interpolation; reported as unavailable until the next rebuild.
-        if (build === this.fgBuild) build.failed = true;
+        if (build !== this.fgBuild) return;
+        build.failed = true;
+        this.diagnostics.fgLoading = undefined;
       },
     );
   }
@@ -1082,6 +1135,7 @@ export class VideoRenderer {
     this.fg?.destroy();
     this.fg = undefined;
     this.fgBuild = undefined;
+    this.diagnostics.fgLoading = undefined;
   }
   /** After an ingest was submitted: the pacer learns the frame's timing, and pacing starts once measured. */
   private ingested(seq: number, frame: DecodedFrame) {
@@ -1302,6 +1356,23 @@ export class VideoRenderer {
     this.diagnostics.recommend = next;
     this.services?.onState?.(this.diagnostics);
   }
+  /** Reads this decoded frame's block luma for the running cadence burst; a completed burst goes to the hint. */
+  private measureCadence(engine: Enhancement, mediaTime: number) {
+    const read = engine.blockLuma(),
+      fps = this.source.fps,
+      meter = this.cadence;
+    this.cadenceQueue = this.cadenceQueue
+      .then(() => read)
+      .then((blocks) => {
+        if (engine !== this.enhancement || !blocks) return meter.gap();
+        const label = meter.frame(mediaTime, blocks, fps);
+        if (!label) return;
+        this.diagnostics.hint = this.hint.observeCadence(label);
+        this.fg?.setContent(this.hint.frameGenContent);
+        this.recommendation();
+      })
+      .catch(() => meter.gap());
+  }
   private sampleHint(now: number) {
     this.hintAt = now;
     const engine = this.enhancement;
@@ -1313,7 +1384,7 @@ export class VideoRenderer {
       );
       // Filmed video: frame generation drops its behaviour for drawings (held drawings, showing A for a torn pair);
       // drawn animation: it applies it over detailed painted backgrounds too.
-      this.fg?.setContent(this.diagnostics.hint);
+      this.fg?.setContent(this.hint.frameGenContent);
       this.recommendation();
     });
   }
@@ -1341,14 +1412,21 @@ export class VideoRenderer {
     this.recommendation();
     if (this.terminal) return; // retried explicitly from the toolbar or by a new source
     if (old.skipAbove !== s.skipAbove) {
-      await this.restart();
+      await this.restart(true);
       return;
     }
     const next = this.computePlan();
+    // The pipeline being built already suits these settings (the same choice echoed back from storage, a slider):
+    // it takes them when it starts, instead of being built a second time.
+    if (!this.active && this.init && (!this.building || !needsRebuild(this.building, next))) return this.init;
     if (!this.active || !this.plan || needsRebuild(this.plan, next, this.keepsWorkingSize(next))) {
-      await this.restart();
+      await this.restart(true);
       return;
     }
+    // The interpolator is built from the next decoded frame on; say so until it is ready.
+    if (next.settings.frameGen > 1 && this.device && !this.video.paused && this.fgBuild?.quality !== next.settings.frameGenQuality)
+      this.diagnostics.fgLoading = true;
+    this.diagnostics.applied = switchKey(s);
     this.plan = next;
     this.note(next);
     // Applied in place (a quality change on Spatial or FSRCNNX, battery saver): report what now runs.
@@ -1358,14 +1436,27 @@ export class VideoRenderer {
     this.render(this.video.currentTime, false);
     this.armPark();
   }
+  /** Settings changed while the pipeline was being built are applied to it in place. */
+  private applyLatest(built: Plan) {
+    const latest = this.computePlan();
+    if (JSON.stringify(latest.settings) === JSON.stringify(built.settings)) return;
+    this.plan = latest;
+    this.note(latest);
+    this.diagnostics.quality = latest.settings.quality;
+    this.enhancement?.update(latest.settings);
+    this.render(this.video.currentTime, false, true);
+  }
   /** Whether the running pipeline already has the working size `next` would build (WebGL has no bound). */
   private keepsWorkingSize(next: Plan) {
     if (this.webgl) return true;
     const engine = this.enhancement;
     if (!engine || !this.device) return false;
     const region = pixelCrop(this.video.videoWidth, this.video.videoHeight, this.services?.crop);
-    const [w, h] = workingSize(region, next.settings, next.workScale, this.device.limits.maxTextureDimension2D);
-    return w === engine.work.width && h === engine.work.height;
+    const limit = this.device.limits.maxTextureDimension2D,
+      output = this.outputFor(next.settings, limit),
+      path = fsrcnnxPath(region, next.settings, next.workScale, limit, output, this.fsrcPath);
+    const [w, h] = workingSize(region, next.settings, next.workScale, limit, output, this.fsrcPath);
+    return w === engine.work.width && h === engine.work.height && !(path && engine.rebuildsFor(path));
   }
   /** Battery saver from the content script; rebuilds only when the plan changes. */
   setBattery(on: boolean) {
@@ -1417,9 +1508,23 @@ export class VideoRenderer {
     this.diagnostics.adaptive = p.note;
     this.diagnostics.adaptiveSteps = p.steps;
   }
-  private async restart() {
+  /**
+   * Rebuilds the pipeline. A build still in flight is abandoned rather than waited for: it stops at its next step,
+   * and what it compiled stays cached. `switching`: the user chose something else, so a loading indicator is due.
+   */
+  private async restart(switching = false) {
+    const superseded = !!this.init || this.settling,
+      running = this.active || superseded;
     this.stop();
-    if (this.init) await this.init;
+    if (switching && running && this.settings.enabled) this.diagnostics.switching = true;
+    if (superseded) {
+      const epoch = this.epoch;
+      this.settling = true;
+      this.setState("loading", msg("status_preparing"));
+      await new Promise((resolve) => setTimeout(resolve, SWITCH_SETTLE_MS));
+      if (epoch !== this.epoch || this.disposed) return;
+      this.settling = false;
+    }
     if (!this.disposed) await this.start();
   }
   private reset() {
@@ -1429,8 +1534,9 @@ export class VideoRenderer {
     this.diagnostics.sourceFps = 0;
     this.diagnostics.outputFps = 0;
     // Seeking, a new source, a rate change, a hidden tab, Picture-in-Picture or a stop: the next decoded
-    // frame starts a new interpolation segment (no pair spans the gap).
+    // frame starts a new interpolation segment (no pair spans the gap), and no cadence burst spans it either.
     this.haltFrameGen();
+    this.cadence.abort();
   }
   /** A state with a keyed message (English kept in `message` for reports), or raw text such as a driver error. */
   private setState(state: RendererState, status: Msg | string, keyed?: Msg) {
@@ -1440,6 +1546,8 @@ export class VideoRenderer {
       this.diagnostics.state !== state || this.diagnostics.message !== message;
     this.diagnostics.state = state;
     this.diagnostics.message = message;
+    if (state !== "loading") this.diagnostics.switching = undefined;
+    if (state === "active") this.diagnostics.applied = switchKey(this.settings);
     this.diagnostics.messageKey = key?.key;
     this.diagnostics.messageParams = key?.params;
     this.view.status(this.diagnostics);
@@ -1461,6 +1569,10 @@ export class VideoRenderer {
   stop() {
     this.active = false;
     this.epoch++;
+    this.init = undefined;
+    this.building = undefined;
+    this.settling = false;
+    this.diagnostics.fgLoading = undefined;
     clearTimeout(this.failureTimer);
     this.failureTimer = undefined;
     this.video.cancelVideoFrameCallback(this.vfc);
@@ -1518,15 +1630,79 @@ function keyedError(key: Msg["key"], message: string) {
  * The working size for a source region: neural engines (their surfaces include a 2× output) and frame
  * generation (motion is estimated and frames are interpolated at this size) stay within 720p and 921,600
  * pixels; Spatial Detail alone goes up to the maximum height and 2,073,600 pixels.
+ *
+ * FSRCNNX without frame generation, when the output (`output`, the display size) does not enlarge the source by more
+ * than FSRCNNX_GATE (fsrcnnxPath, `previous` for its hysteresis), works at the size Spatial Detail would (its bound
+ * may reduce a large source) and skips its network (Enhancement.initialize, network false): the 2× network is for
+ * enlarging. Before 2026-12-19 a
+ * 1080p video on a 1080p screen was reduced to 1280×720, enlarged by
+ * the network to 2560×1440 and reduced again to 1920×1080, which lost detail (PSNR 32.1 dB against the
+ * uncompressed frame, against 37.6 dB at its own size) and cost ten times the GPU time.
  */
 export function workingSize(
   region: { width: number; height: number },
   settings: Pick<Settings, "algorithm" | "maxHeight" | "frameGen">,
   workScale: number,
   maxTexture: number,
+  output?: readonly [number, number],
+  previous?: FsrcnnxPath,
 ): [number, number] {
-  const neural = settings.algorithm !== "spatial",
-    bounded = neural || settings.frameGen > 1;
+  if (fsrcnnxPath(region, settings, workScale, maxTexture, output, previous) === "native")
+    return boundSize(region, settings, workScale, maxTexture, false, false);
+  const neural = settings.algorithm !== "spatial";
+  return boundSize(region, settings, workScale, maxTexture, neural || settings.frameGen > 1, neural);
+}
+/**
+ * How much the display must enlarge the video before FSRCNNX's 2× network runs, as display size ÷ the source picture
+ * (the cropped source region in source pixels, times the work scale), on the more enlarged axis. Measured 2026-12-19
+ * on film against the native path (which enlarges with EASU, as Spatial Detail does): at 1.07× (720p on a 1366×768
+ * screen) the network (about 2.3 ms on the reference card) only tied the native path (0.15 ms); from 1.125× (720p on
+ * 1440×810) it won. The gate sits at 1.10× from a fresh start; a running pipeline keeps its path until the enlargement
+ * passes 1.12× or drops below 1.08×, so resizing a window around the gate never rebuilds back and forth, and 1.07× is
+ * always native, 1.125× always the network.
+ *
+ * Until 2026-12-21 the enlargement was measured against Spatial Detail's bound instead of the source. For a source
+ * above that bound's 2,073,600 pixels (a 2560×1080 ultrawide video, a 4K video) the bound is a reduction, so a video
+ * shown at its own size measured 1.15× (ultrawide) or 2× (4K) and ran the network from 720p, which keeps fewer source
+ * pixels than the native path (1478×623 against 2217×935 for the ultrawide video) and enlarges nothing the source
+ * does not already have.
+ */
+export const FSRCNNX_GATE = { start: 1.1, enter: 1.12, leave: 1.08 } as const;
+/** Whether FSRCNNX runs its 2× network or cleans and sharpens the picture at its own size (Enhancement.initialize). */
+export type FsrcnnxPath = "network" | "native";
+/**
+ * FSRCNNX's path for this display size, or undefined for the other engines. `previous` is the path of the running
+ * pipeline when the gate decided it (renderer), for the hysteresis in FSRCNNX_GATE. Frame generation works within
+ * 720p, where the network always runs; so does a caller that gives no output size.
+ */
+export function fsrcnnxPath(
+  region: { width: number; height: number },
+  settings: Pick<Settings, "algorithm" | "maxHeight" | "frameGen">,
+  workScale: number,
+  maxTexture: number,
+  output?: readonly [number, number],
+  previous?: FsrcnnxPath,
+): FsrcnnxPath | undefined {
+  if (settings.algorithm !== "fsrcnnx") return undefined;
+  if (!output || settings.frameGen > 1) return "network";
+  // Against the source, not the size the native path works at: that size is a reduction for sources above Spatial
+  // Detail's pixel bound, which is not an enlargement of the video (FSRCNNX_GATE).
+  const enlargement = Math.max(output[0] / (region.width * workScale), output[1] / (region.height * workScale));
+  if (previous === "network") return enlargement < FSRCNNX_GATE.leave ? "native" : "network";
+  return enlargement <= (previous === "native" ? FSRCNNX_GATE.enter : FSRCNNX_GATE.start) ? "native" : "network";
+}
+/** Whether the gate decides FSRCNNX's path here (FSRCNNX without frame generation, with a display size). */
+function gated(settings: Pick<Settings, "algorithm" | "frameGen">, output?: readonly [number, number]) {
+  return settings.algorithm === "fsrcnnx" && settings.frameGen <= 1 && !!output;
+}
+function boundSize(
+  region: { width: number; height: number },
+  settings: Pick<Settings, "maxHeight">,
+  workScale: number,
+  maxTexture: number,
+  bounded: boolean,
+  neural: boolean,
+): [number, number] {
   const cap = bounded ? Math.min(720, settings.maxHeight) : settings.maxHeight,
     limit = maxTexture / (neural ? 2 : 1);
   const ratio =

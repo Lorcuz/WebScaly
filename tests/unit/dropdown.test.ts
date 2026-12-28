@@ -1,7 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { edge, GAP, keyIntent, MARGIN, page, placeMenu, step, typeahead } from "../../src/ui/dropdown-core";
+import { edge, GAP, keyIntent, MARGIN, page, placeMenu, step, triggerMoved, typeahead } from "../../src/ui/dropdown-core";
 
 const box = (left: number, top: number, width = 200, height = 34) => ({ left, top, width, right: left + width, bottom: top + height });
+
+describe("light dismiss on scroll", () => {
+  it("closes only when the trigger moved on screen, not when scroll anchoring kept it still", () => {
+    // Scroll anchoring: the page scrolled 18 px to make up for a caption that grew above, the trigger stayed put.
+    expect(triggerMoved(box(20, 560), box(20, 560))).toBe(false);
+    expect(triggerMoved(box(20, 560), box(20, 560.6))).toBe(false);
+    // The reader scrolled the page or the column behind the menu.
+    expect(triggerMoved(box(20, 560), box(20, 520))).toBe(true);
+    expect(triggerMoved(box(20, 560), box(-30, 560))).toBe(true);
+  });
+});
 
 describe("menu placement", () => {
   it("opens below the trigger when the menu fits there", () => {

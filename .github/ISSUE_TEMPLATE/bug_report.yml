@@ -4,7 +4,7 @@ title: "[Bug] "
 body:
   - type: markdown
     attributes:
-      value: "Remove personal details, private video addresses and credentials. For security issues, email notlorcuz@gmail.com instead."
+      value: "Remove personal details, private video addresses and credentials. For security issues, email lorcuz@webscaly.com instead."
   - type: textarea
     id: problem
     attributes:

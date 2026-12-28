@@ -17,6 +17,11 @@ export interface Diagnostics {
   messageParams?: Params;
   /** Engine actually running (may differ from the request after a fallback). */
   algorithm: string;
+  /**
+   * FSRCNNX only, as built: "network" while its 2× network runs, "native" while the display does not enlarge the
+   * picture enough for the network to help (renderer.ts FSRCNNX_GATE) and it is cleaned and sharpened at its own size.
+   */
+  fsrcnnx?: "network" | "native";
   quality?: string;
   sourceFps: number;
   outputFps: number;
@@ -35,6 +40,12 @@ export interface Diagnostics {
   adaptive?: string;
   /** The same note as keys. */
   adaptiveSteps?: { key: Key; params?: Params }[];
+  /** A change of engine or size is being built (the choice was the user's, not a new source). */
+  switching?: boolean;
+  /** The frame interpolator for the chosen mode is still being built. */
+  fgLoading?: boolean;
+  /** switchKey() of the settings the running pipeline was last given. */
+  applied?: string;
   /** Picture settings the renderer is using (after battery saver). */
   picture?: Picture;
   /**

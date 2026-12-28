@@ -313,6 +313,192 @@ test("Anime4K adds and drops its 2x stage in place when fullscreen crosses the w
   expect(errors).toEqual([]);
 });
 
+test("FSRCNNX skips its network at 1:1 and rebuilds with it when fullscreen enlarges the source, and back", async ({ page }) => {
+  const errors = await open(page);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.evaluate(() => window.harness.resizePlayer(640));
+  // 1280x720 in a 640 px player: the output is the source's size, so FSRCNNX cleans and sharpens it without the 2x
+  // network (until 2026-12-19 it ran the network to 2560x1440 and reduced the result again).
+  await page.evaluate(() => window.harness.stream(1280, 30));
+  await page.evaluate(() => window.harness.start({ algorithm: "fsrcnnx", quality: "quality" }));
+  await active(page);
+  await settle(page);
+  const state = () =>
+    page.evaluate(() => {
+      const r = window.harness.renderer as any;
+      return { network: !!r.enhancement?.neural, work: r.diagnostics.work?.join("x"), algorithm: r.diagnostics.algorithm };
+    });
+  expect(await state()).toEqual({ network: false, work: "1280x720", algorithm: "fsrcnnx" });
+  await watch(page);
+  // Animation frames on which the enhanced picture is not shown (the native video shows through) while a crossing
+  // rebuilds the pipeline; compiled pipelines come from the per-device cache.
+  await page.evaluate(() => {
+    const r = window.harness.renderer as any;
+    const gap = ((window as any).gap = { frames: 0, start: 0, longest: 0, current: 0 });
+    const loop = () => {
+      if (!window.watch.on) return;
+      const shown = r.diagnostics.state === "active" && r.view.canvasShown;
+      if (!shown) { gap.frames++; gap.current++; gap.longest = Math.max(gap.longest, gap.current); } else gap.current = 0;
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  });
+  const crossings: number[] = [];
+  for (let cycle = 0; cycle < 2; cycle++) {
+    await page.click("#fullscreen-player");
+    await page.waitForFunction(() => !!document.fullscreenElement);
+    await expect.poll(state, { timeout: 15000 }).toEqual({ network: true, work: "1280x720", algorithm: "fsrcnnx" });
+    await active(page);
+    await settle(page);
+    expect((await sizes(page)).canvas).toEqual([1920, 1080]);
+    expect(await centreBrightness(page)).toBeGreaterThan(12);
+    await page.evaluate(() => document.exitFullscreen());
+    await page.waitForFunction(() => !document.fullscreenElement);
+    await expect.poll(state, { timeout: 15000 }).toEqual({ network: false, work: "1280x720", algorithm: "fsrcnnx" });
+    await active(page);
+    await settle(page);
+    expect((await sizes(page)).canvas).toEqual([1280, 720]);
+    expect(await centreBrightness(page)).toBeGreaterThan(12);
+    crossings.push(2);
+  }
+  // Rapid toggling across the size: rebuilds must not pile up (each crossing that lands restarts once at most).
+  for (let i = 0; i < 2; i++) {
+    await page.click("#fullscreen-player");
+    await page.waitForFunction(() => !!document.fullscreenElement);
+    await page.waitForTimeout(60);
+    await page.evaluate(() => document.exitFullscreen());
+    await page.waitForFunction(() => !document.fullscreenElement);
+    await page.waitForTimeout(60);
+  }
+  await expect.poll(state, { timeout: 15000 }).toEqual({ network: false, work: "1280x720", algorithm: "fsrcnnx" });
+  await active(page);
+  await settle(page);
+  const gap = await page.evaluate(() => (window as any).gap);
+  const w = await report(page);
+  console.log(`FSRCNNX native/network crossings: ${JSON.stringify({ restarts: w.restarts, pipelines: w.pipelines, framesNotShown: gap.frames, longestGap: gap.longest, frames: w.frames })}`);
+  expect(w.restarts).toBeLessThanOrEqual(crossings.length * 2 + 4);
+  // The network's pipelines were compiled in the background when FSRCNNX started without it (FsrcEngine.warm), so a
+  // crossing only allocates: measured 4 rebuilds, 8 frames without the enhanced picture, at most 4 in a row (before
+  // the warm-up the first crossing compiled 8 pipelines and showed the native video for 66 frames).
+  expect(w.pipelines).toBe(0);
+  expect(gap.longest).toBeLessThanOrEqual(12);
+  expect(w.bad).toBe(0);
+  expect(w.engines).toBeLessThanOrEqual(1 + crossings.length * 2 + 4 + 1);
+  expect(errors).toEqual([]);
+});
+
+test("FSRCNNX runs its network only from about 1.1× enlargement, keeps its path near the gate, and frame generation always uses it", async ({ page }) => {
+  const errors = await open(page);
+  await page.setViewportSize({ width: 2700, height: 1600 });
+  // A 720p source in a 16:9 player of this CSS width (device pixel ratio 1): 1366 → 1365×768 is 1.067×, the size of a
+  // 720p video fullscreen on a 1366×768 laptop; 1440 → 1.125×; 1920 → 1080p; 2560 → 1440p.
+  await page.evaluate(() => window.harness.resizePlayer(1366));
+  await page.evaluate(() => window.harness.stream(1280, 30));
+  await page.evaluate(() => window.harness.start({ algorithm: "fsrcnnx", quality: "quality" }));
+  await active(page);
+  await settle(page);
+  const state = () =>
+    page.evaluate(() => {
+      const r = window.harness.renderer as any;
+      return {
+        network: !!r.enhancement?.neural,
+        path: r.diagnostics.fsrcnnx,
+        work: r.diagnostics.work?.join("x"),
+        algorithm: r.diagnostics.algorithm,
+      };
+    });
+  const at = async (width: number, expected: { network: boolean; work?: string }) => {
+    await page.evaluate((w) => window.harness.resizePlayer(w), width);
+    await expect
+      .poll(state, { timeout: 15000 })
+      .toEqual({ network: expected.network, path: expected.network ? "network" : "native", work: expected.work ?? "1280x720", algorithm: "fsrcnnx" });
+    await active(page);
+    await settle(page);
+  };
+  expect(await state()).toEqual({ network: false, path: "native", work: "1280x720", algorithm: "fsrcnnx" });
+  expect((await sizes(page)).canvas).toEqual([1365, 768]);
+  await watch(page);
+  // Into the network at 1.125×, 1080p and 1440p.
+  await at(1440, { network: true });
+  expect((await sizes(page)).canvas).toEqual([1440, 810]);
+  await at(1920, { network: true });
+  await at(2560, { network: true });
+  // Back down: inside the hysteresis band (1.09×) the network stays; at 1.067× it is native again.
+  await at(1395, { network: true });
+  await at(1366, { network: false });
+  // Up into the band from native (1.09×, 1.11×): no rebuild, still native; past 1.12× the network.
+  await at(1395, { network: false });
+  await at(1421, { network: false });
+  await at(1440, { network: true });
+  const w = await report(page);
+  console.log(`FSRCNNX gate crossings: ${JSON.stringify({ restarts: w.restarts, pipelines: w.pipelines, frames: w.frames })}`);
+  // Three crossings (in, out, in); the moves inside the band rebuilt nothing. The network's pipelines were compiled in
+  // the background (FsrcEngine.warm), so no crossing compiled one.
+  expect(w.restarts).toBeLessThanOrEqual(3 + 2);
+  expect(w.pipelines).toBe(0);
+  expect(w.bad).toBe(0);
+  // Frame generation works within 720p with the network, at any enlargement; turned off again at 1.067×, the gate
+  // starts over from its 1.10× midpoint and the picture goes native.
+  await page.evaluate(() => window.harness.resizePlayer(1366));
+  await page.evaluate(async () => {
+    const r = window.harness.renderer as any;
+    await r.configure({ ...r.settings, frameGen: 2 });
+  });
+  await expect.poll(state, { timeout: 15000 }).toEqual({ network: true, path: "network", work: "1280x720", algorithm: "fsrcnnx" });
+  await active(page);
+  await page.evaluate(async () => {
+    const r = window.harness.renderer as any;
+    await r.configure({ ...r.settings, frameGen: 1 });
+  });
+  await expect.poll(state, { timeout: 15000 }).toEqual({ network: false, path: "native", work: "1280x720", algorithm: "fsrcnnx" });
+  await active(page);
+  expect(errors).toEqual([]);
+});
+
+test("FSRCNNX keeps sources above Spatial Detail's 2,073,600-pixel bound native at their own size (ultrawide, 4K)", async ({ page }) => {
+  const errors = await open(page);
+  const state = () =>
+    page.evaluate(() => {
+      const r = window.harness.renderer as any;
+      return {
+        network: !!r.enhancement?.neural,
+        path: r.diagnostics.fsrcnnx,
+        work: r.diagnostics.work?.join("x"),
+        canvas: [r.view.canvas.width, r.view.canvas.height].join("x"),
+      };
+    });
+  // 2560×1080 shown 2560×1080 (device pixel ratio 1, 1440p limit): the bound reduces it to 2217×935, which
+  // is not an enlargement of the video; measured against that bound it read 1.15× and ran the network from 1478×623.
+  await page.setViewportSize({ width: 2620, height: 1200 });
+  await page.evaluate(() => window.harness.resizePlayer(2560));
+  await page.evaluate(() => window.harness.stream(2560, 30, 1080));
+  await page.evaluate(() => window.harness.start({ algorithm: "fsrcnnx", quality: "quality", maxHeight: 1440 }));
+  await active(page);
+  await settle(page);
+  await expect.poll(state, { timeout: 15000 }).toEqual({ network: false, path: "native", work: "2217x935", canvas: "2560x1080" });
+  // Enlarged past the gate (a 2900 px wide player, 1.13×), the network runs from 720p as before.
+  await page.setViewportSize({ width: 3000, height: 1400 });
+  await page.evaluate(() => window.harness.resizePlayer(2900));
+  await expect.poll(state, { timeout: 15000 }).toMatchObject({ network: true, path: "network", work: "1478x623" });
+  await active(page);
+  // 3840×2160 shown 3840×2160 (2160p limit): works at 1920×1080 and is enlarged back with EASU; it read 2×.
+  await page.setViewportSize({ width: 3900, height: 2300 });
+  await page.evaluate(() => window.harness.resizePlayer(3840));
+  await page.evaluate(() => window.harness.stream(3840, 30, 2160));
+  await page.evaluate(() => window.harness.start({ algorithm: "fsrcnnx", quality: "quality", maxHeight: 2160 }));
+  await active(page);
+  await settle(page);
+  await expect.poll(state, { timeout: 15000 }).toEqual({ network: false, path: "native", work: "1920x1080", canvas: "3840x2160" });
+  // With frame generation the network always runs, within 720p.
+  await page.evaluate(async () => {
+    const r = window.harness.renderer as any;
+    await r.configure({ ...r.settings, frameGen: 2 });
+  });
+  await expect.poll(state, { timeout: 15000 }).toMatchObject({ network: true, path: "network", work: "1280x720" });
+  await active(page);
+  expect(errors).toEqual([]);
+});
+
 test("Anime4K's cached pipelines are released with their device and rebuilt on the next one", async ({ page }) => {
   const errors = await open(page);
   await page.setViewportSize({ width: 1920, height: 1080 });
@@ -523,7 +709,12 @@ test("GPU errors from one renderer's failed resize do not stop another renderer 
     return s;
   });
   expect(states).not.toContain("unavailable");
-  expect(await page.evaluate(() => (window as any).other.diagnostics.state)).toBe("active");
+  // Polled, not read once: under load a frame that cannot be read for a moment puts a renderer in "waiting" for
+  // FAILURE_GRACE_MS (renderer.ts) until the next frame reads, which is by design. "Never unavailable" is checked above;
+  // here the other renderer must be active and still enhancing new frames.
+  await expect.poll(() => page.evaluate(() => (window as any).other.diagnostics.state), { timeout: 10000 }).toBe("active");
+  const otherBefore = await page.evaluate(() => (window as any).other.diagnostics.decoded);
+  await expect.poll(async () => (await page.evaluate(() => (window as any).other.diagnostics.decoded)) - otherBefore, { timeout: 10000 }).toBeGreaterThan(5);
   await page.evaluate(() => (window as any).other.dispose());
   expect(errors).toEqual([]);
 });

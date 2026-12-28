@@ -57,6 +57,12 @@ struct Stats {
   // The content hint's decision as in Thresholds.content: 0 undecided, 1 filmed, 2 drawn.
   content: f32,
 }
+// A second histogram cut: histograms at least APART apart with only APART_BAD × limits.bad texels bad. Two shots whose
+// flat areas the motion search matches (flat red hair to grey metal: 0.13 bad texels, histograms 0.70 apart) slip past
+// the rule with limits.bad; without any bad share, a brightness step would be a cut. Mirrored by isSceneCut() in
+// src/core/frame-pacing.ts.
+const APART = 0.45;
+const APART_BAD = 0.4;
 const CEL_FLAT = 0.006;
 const CEL_RELATIVE = 0.5;
 // Texels this dark with this little structure are left out (letterbox bars, black frames).
@@ -164,7 +170,7 @@ fn main(@builtin(local_invocation_index) li: u32) {
     var sum = 0.0;
     for (var k = 0u; k < 256u; k++) { sum += costs[k]; }
     let share = f32(atomicLoad(&badCount)) / count;
-    let cut = share >= limits.certain || (share >= limits.bad && apart >= limits.histogram);
+    let cut = share >= limits.certain || (share >= limits.bad && apart >= limits.histogram) || (share >= APART_BAD * limits.bad && apart >= APART);
     let cell = atomicLoad(&dominant) & 2047u;
     let motion = vec2f(f32(i32(cell % SIDE) - REACH), f32(i32(cell / SIDE) - REACH)) * limits.scale;
     let content = round(limits.content);

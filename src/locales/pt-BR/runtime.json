@@ -83,9 +83,11 @@
   "frame_gen_reason_webgl": "Requer WebGPU, que não está disponível aqui",
   "frame_gen_reason_error": "Não foi possível iniciar nesta placa de vídeo",
   "toolbar_frame_gen": "Geração de quadros",
-  "toolbar_frame_gen_help": "Movimento mais suave: desativado e depois 2×, 3× e 4× quadros intermediários.",
+  "toolbar_frame_gen_help": "Movimento mais suave: escolha desativado, 2×, 3× ou 4× quadros intermediários.",
   "toolbar_frame_gen_off": "Não",
   "toolbar_fps": "Contador de FPS",
   "toolbar_fps_help": "Mostra no vídeo os quadros por segundo originais → exibidos.",
-  "toast_frame_gen": "Geração de quadros · <b>{value}</b>"
+  "toast_frame_gen": "Geração de quadros · <b>{value}</b>",
+  "toast_engine_skipped": "<b>{engine}</b> ativado. Para usar {skipped}, escolha-o no pop-up.",
+  "toast_engine_confirm": "Para usar {skipped}, escolha-o no pop-up."
 }

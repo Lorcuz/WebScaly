@@ -73,6 +73,10 @@ struct Stats {
 // For the tear check after synthesis (fg-repair.wgsl), per pixel: the readings' mean vector (xy) and whether the pixel
 // was synthesized at all (w: 0 where it is cut or still).
 @group(0) @binding(10) var readings: texture_storage_2d<rgba16float, write>;
+// Whether each field texel's vectors continue the pair before's motion (fg-hold.wgsl, CONTINUES: r forward, g backward)
+// and the pair's flags: [3] says the map is for this pair.
+@group(0) @binding(11) var continuity: texture_2d<f32>;
+@group(0) @binding(12) var<storage, read> pairFlags: array<u32, 4>;
 
 // Cost of a one-frame reading (a matched two-frame reading costs its patch mismatch, about 0.005–0.03).
 const ONE_SIDED = 0.06;
@@ -93,6 +97,14 @@ const CONTRADICTED = 0.15;
 // pixel, unchanged, in both frames is there in between (a caption over a pan keeps its edge rows, whatever
 // the coarser motion field next to it says).
 const PERSIST = 0.1;
+// ... in proportion to how much the content there is something (luma range over the pixel and its four neighbours in A
+// from STATIC_FROM, fully from STATIC_TO): a caption's strokes and edges, a logo. A flat static area (black, a clear sky)
+// shows nothing that could persist in front of what moves: a thin object moving further than its own width between the
+// frames passes pixels that are flat background in both of them, and must be drawn there at t. On a 24p test pattern of
+// thin white bars over black (src/lab/gpu-kodi.ts), the flat black kept the zero vector there, and bars moving twice
+// their width a frame vanished from the frames made at ½ (88% of their light missing).
+const STATIC_FROM = 0.03;
+const STATIC_TO = 0.1;
 // Added to every other reading where moving content lands at the pixel at t (fg-project.wgsl) and its own
 // two-frame reading matches (mismatch below COVER_FROM, fading out by COVER_TO): that content is in front.
 const COVERED = 0.12;
@@ -136,6 +148,8 @@ var<private> fieldLast: vec2i;
 var<private> x: vec2f;
 var<private> t: f32;
 var<private> still: f32;
+// How much the still content at the pixel is something rather than a flat area (see STATIC_FROM).
+var<private> something: f32;
 var<private> tried: array<vec2f, 8>;
 var<private> count: i32;
 var<private> sum: vec4f;
@@ -171,6 +185,9 @@ fn flowF(p: vec2f) -> vec4f { return textureLoad(forward, texel(p), 0); }
 fn flowB(p: vec2f) -> vec4f { return textureLoad(backward, texel(p), 0); }
 // 0 where two vectors agree (within half a field texel), 1 where they clearly differ.
 fn differ(d: f32) -> f32 { return smoothstep(0.5 * SCALE, 1.5 * SCALE, d); }
+// How surely a field texel's content moves: its patch has structure (SURE_FROM … SURE_TO), its vector survives the
+// round trip and is at least half a pixel long.
+fn moves(f: vec4f) -> f32 { return smoothstep(SURE_FROM, SURE_TO, f.w) * (1.0 - differ(f.z)) * smoothstep(0.25, 0.5, length(f.xy)); }
 // A landed vector (xy, working pixels) and whether there is one (z).
 fn unpack(packed: u32) -> vec3f {
   if (packed == 0u) { return vec3f(0.0); }
@@ -296,7 +313,7 @@ fn evaluate(v: vec2f) {
     backing = max(backing, supportW[k] * (1.0 - differ(length(v - supportV[k]))));
   }
   let lacking = SUPPORT * (supportAny - backing);
-  let persist = select(PERSIST * still, 0.0, landing);
+  let persist = select(PERSIST * still * something, 0.0, landing);
   let covered = COVERED * cover;
   if (landing) { landedMismatch = e; }
   let costs = vec3f(
@@ -373,17 +390,43 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let passing = arriving.z > 0.0 && length(arriving.xy) >= 0.5;
   // Unchanged here and at two or more of the four neighbours (a single equal pixel in moving texture is chance).
   still = 0.0;
+  something = 0.0;
+  // Whether the vectors of the field texel holding the pixel continue the pair before's motion (fg-hold.wgsl): where they
+  // do not (a repeated pattern's alias on static content, as a counter's digits), the pixel keeps 0.8.5's static rules.
+  var map = vec3f(1.0, 1.0, 0.0);
+  if (pairFlags[3] != 0u) {
+    // In place (b) reaches one field texel further: the rim of a changing digit's cell, whose texels see the static
+    // background around it and are not marked themselves, blended both digits there.
+    let at = texel(x);
+    map = textureLoad(continuity, at, 0).rgb;
+    for (var k = 0; k < 9; k++) {
+      map.z = max(map.z, textureLoad(continuity, clamp(at + vec2i(k % 3 - 1, k / 3 - 1), vec2i(0), fieldLast), 0).b);
+    }
+  }
+  let continues = map.xy;
   let here = unchanged(a0, b0);
   if (here > 0.0) {
     var around = 0.0;
+    var low = luma(a0);
+    var high = low;
     for (var k = 0; k < 4; k++) {
       let q = clamp(xi + vec2i(select(k * 2 - 1, 0, k >= 2), select(0, k * 2 - 5, k >= 2)), vec2i(0), vec2i(dims) - 1);
-      around += unchanged(textureLoad(imageA, q, 0), textureLoad(imageB, q, 0));
+      let a = textureLoad(imageA, q, 0);
+      let same = unchanged(a, textureLoad(imageB, q, 0));
+      around += same;
+      // Only what stays counts as static content: the edge of something moving away is not.
+      if (same > 0.5) {
+        low = min(low, luma(a));
+        high = max(high, luma(a));
+      }
     }
     still = here * smoothstep(1.5, 2.5, around);
-    // Static content (letterbox bars, interface, a still background): nothing can beat the zero vector here.
-    // The nearer frame as it is, so its fine detail (grain, dither) is not averaged with the other's.
-    if (still >= 1.0 && around >= 3.0 && !passing) {
+    something = max(smoothstep(STATIC_FROM, STATIC_TO, high - low), 1.0 - min(continues.x, continues.y));
+    // Static content (letterbox bars, interface, a still background): nothing can beat the zero vector here. The
+    // nearer frame as it is, so its fine detail (grain, dither) is not averaged with the other's. Not where the field
+    // texel holding the pixel surely moves (moves): flat background that a thin object crosses between the frames
+    // is unchanged in both, and the object must be drawn there at t (see STATIC_FROM).
+    if (still >= 1.0 && around >= 3.0 && !passing && moves(flowF(x)) * continues.x < 0.5 && moves(flowB(x)) * continues.y < 0.5) {
       textureStore(output, xi, vec4f(select(a0, b0, t >= 0.5).rgb, 1.0));
       textureStore(readings, xi, vec4f(0.0));
       return;
@@ -475,21 +518,31 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let spanB = span(imageB, x + (1.0 - t) * mean);
   colour = clamp(colour, min(spanA[0], spanB[0]), max(spanA[1], spanB[1]));
 
-  if (MODE == 2u) {
-    // Static high-contrast edges (subtitles, logos, interface): unchanged between A and B and next to a
-    // strong step in A. They are held exactly, whatever motion surrounds them.
-    var low = 1e9;
-    var high = -1e9;
+  let kept = unchanged(a0, b0);
+  let moving = min(continues.x, continues.y) > 0.5;
+  if (MODE == 2u && kept > 0.0) {
+    // Static high-contrast edges (subtitles, logos, interface): unchanged between A and B and next to a strong step in
+    // both. They are held exactly, whatever motion surrounds them. In both: a pixel beside the edge of something that
+    // moves away (a bar of a test pattern, an object over a flat wall) has the step in one frame only, and must take the
+    // moving content's place at t, not be held as it was (it blackened the edge columns of bars moving over black).
+    var low = vec2f(1e9);
+    var high = vec2f(-1e9);
     for (var y = -1; y <= 1; y++) {
       for (var xo = -1; xo <= 1; xo++) {
-        let l = luma(textureLoad(imageA, clamp(xi + vec2i(xo, y), vec2i(0), vec2i(dims) - 1), 0));
+        let q = clamp(xi + vec2i(xo, y), vec2i(0), vec2i(dims) - 1);
+        let l = vec2f(luma(textureLoad(imageA, q, 0)), luma(textureLoad(imageB, q, 0)));
         low = min(low, l);
         high = max(high, l);
       }
     }
-    let edge = smoothstep(0.12, 0.3, high - low);
-    colour = mix(colour, mix(a0, b0, t), unchanged(a0, b0) * edge);
+    let step = high - low;
+    let edge = smoothstep(0.12, 0.3, select(step.x, min(step.x, step.y), moving));
+    colour = mix(colour, mix(a0, b0, t), kept * edge);
   }
+  // Content that changes in place (fg-hold.wgsl, IN_PLACE): the nearer frame as it is, also where a pixel of it is the
+  // same in both frames (inside a changing digit's cell; motion candidates drew stray pieces of the other digit there).
+  let held = map.z;
+  colour = mix(colour, select(a0, b0, t >= 0.5), held);
   textureStore(output, xi, vec4f(colour.rgb, 1.0));
-  textureStore(readings, xi, vec4f(mean, 0.0, 1.0));
+  textureStore(readings, xi, vec4f(mean * (1.0 - held), 0.0, 1.0));
 }

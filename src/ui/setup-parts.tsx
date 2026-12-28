@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { IconShieldLock, IconWorldCheck } from "@tabler/icons-react";
 import {
   ALGORITHMS,
+  expandPicture,
   LOCALES,
   QUALITIES,
   siteLabel,
@@ -12,6 +13,7 @@ import {
 } from "../shared/settings";
 import { browserLanguage, LOCALE_NAMES, matchLocale, t, type Key } from "../shared/i18n";
 import { ALL_SITES, extensionPage, holdsBroadGrant, revokeAllSites } from "../shared/permissions";
+import { confirmLoad } from "./load-gate";
 import { effectiveMultiplier, estimateDisplayHz } from "../core/frame-pacing";
 import { ReadyBadge, Segmented, Shortcut, Switch, useConfirm } from "./components";
 import { Dropdown } from "./dropdown";
@@ -222,7 +224,13 @@ export function EngineLevels({ store }: { store: Store }) {
             }))}
             help={t("setup_quality_help")}
             disabled={!store.config}
-            onChange={(quality) => void store.run(() => request("levels", { algorithm, quality }))}
+            onChange={(quality) => {
+              // The level applies to the profiles that use this upscaler: a heavy one is confirmed first.
+              const before = { ...store.config!.defaults, ...expandPicture(store.config!.defaults, { algorithm }, levels) };
+              void confirmLoad(before, { ...before, ...expandPicture(before, { quality }) }).then(
+                (ok) => ok && store.run(() => request("levels", { algorithm, quality })),
+              );
+            }}
           />
         </div>
       ))}

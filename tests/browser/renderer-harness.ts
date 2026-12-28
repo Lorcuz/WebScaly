@@ -10,19 +10,23 @@ const harness = {
   DEFAULTS,
   video,
   renderer: undefined as VideoRenderer | undefined,
-  /** A procedural captureStream source whose size can change mid-stream. */
-  async stream(width = 1280, fps = 30) {
+  /**
+   * A procedural captureStream source whose size can change mid-stream (16:9 unless a height is given). With `hold` > 1
+   * the moving square only moves every `hold` frames, as drawings held on twos or threes do; `side` is its size.
+   */
+  async stream(width = 1280, fps = 30, height = Math.round((width * 9) / 16), hold = 1, side = 80) {
     harness.stopSource();
     source = document.createElement("canvas");
     source.width = width;
-    source.height = Math.round((width * 9) / 16);
+    source.height = height;
     const ctx = source.getContext("2d")!;
     let frame = 0;
     const draw = () => {
       ctx.fillStyle = "#142539";
       ctx.fillRect(0, 0, source!.width, source!.height);
       ctx.fillStyle = "#7ee1bf";
-      ctx.fillRect((frame * 9) % Math.max(1, source!.width - 80), 40, 80, 80);
+      const step = Math.floor(frame / hold) * hold;
+      ctx.fillRect((step * 9) % Math.max(1, source!.width - side), 40, side, side);
       frame++;
     };
     draw();

@@ -7,20 +7,27 @@
 // finds such cuts in the frame just made, per 8 × 8 tile, and if there are enough of them shows A instead (what the
 // video shows until B is due):
 //   edges:  per decoded frame, how strong its strongest luma step is around each pixel (the largest central
-//           difference over the 3 × 3 pixels around it, so an edge a pixel off still counts).
+//           difference over the 3 × 3 pixels around it, so an edge a pixel off still counts), and its luma.
 //   detect: per tile (one workgroup), the generated pixels whose own luma step exceeds by TEAR what both frames
 //           have where the readings took them from (A at x − t·v, B at x + (1 − t)·v, v the readings' mean vector,
 //           written by synthesis, of the pixel or of one of its four neighbours: at the edge of a moving object the
 //           pixel on the background side has the background's vector, its neighbour the object's): seams between
 //           pieces from different places. A tile with SEAMS seams is torn; torn tiles are counted.
+//           Faint tears are counted apart, relative to the contrast already there: a step that exceeds the sources'
+//           by more than FAINT and by more than the sources' own step (more than twice as strong), on a pixel
+//           whose luma is at least NOVEL from what both frames have at those places (a value neither frame has: ink
+//           crumbs in a dark or hazy area, too weak for TEAR or too few for FEW). A tile with CRUMB_SEAMS of them
+//           is crumbed.
 //   decide: one invocation, after detect: whether the pair is shown as A, when it already is (an earlier frame tore),
 //           when it is a held drawing that changes (fg-hold.wgsl) and at least FEW_HELD tiles tore, or, in cel
-//           pictures, at least FEW tiles tore; FEW_BROKEN where the pair's motion breaks with
-//           the pair before's (fg-hold.wgsl: a drawing redrawn on every frame); or, in filmed video, at least WRECKED
-//           of all tiles tore (a frame that came apart, a missed cut). Writes the repair's workgroups.
+//           pictures, at least FEW tiles tore or FEW_CRUMB are crumbed (FEW_BROKEN of either where the pair's motion
+//           breaks with the pair before's, fg-hold.wgsl: a drawing redrawn on every frame); or, in filmed video, at
+//           least WRECKED of all tiles tore (a frame that came apart, a missed cut). Writes the repair's workgroups.
 //   repair: A over the whole frame, dispatched by decide's count (none when the frame is shown as made).
-// A pair is decided once, at ½ (FrameGenerator.synth makes that frame first at 3× and 4×): every frame made from it is
-// either made or A, never a torn first frame and A after it.
+// A pair is decided once, by the first frame made from it, which is the one at ½ (FrameGenerator.synth makes that frame
+// first at 3× and 4×): every frame made from it is then made or A as that frame was, never made frames and A mixed
+// (repaired[0]: 0 undecided, 1 shown as A, 2 made). Until 2026-12-16 every later frame could still turn the pair to A:
+// in filmed video Fast 3× made the frame at ⅓ and showed A at ⅔ (the 24p test pattern, gpu-kodi.ts), stepping back.
 // Measured 2026-12-10 at t = ¼, ½, ¾, every mode, frames made by themselves: drawings of a film changing on ones (an
 // arm sweeping, hands; working size 1487×619, shown at 1920×800) 40–168 torn tiles; the lab's replica of the hands on
 // ones 12–18 (motion broken: 0.87–0.91 of the sure texels); frames of the film that interpolate cleanly (a slow pan
@@ -57,8 +64,8 @@ struct Params {
 @group(0) @binding(5) var stepsB: texture_2d<f32>;
 @group(0) @binding(6) var linearSampler: sampler;
 @group(0) @binding(7) var<uniform> params: Params;
-// Torn tiles of the frame being made.
-@group(0) @binding(8) var<storage, read_write> torn: atomic<u32>;
+// Tiles of the frame being made: [0] torn, [1] crumbed.
+@group(0) @binding(8) var<storage, read_write> torn: array<atomic<u32>, 2>;
 @group(0) @binding(9) var imageA: texture_2d<f32>;
 @group(0) @binding(10) var<storage, read> stats: Stats;
 @group(0) @binding(11) var output: texture_storage_2d<rgba16float, write>;
@@ -75,7 +82,17 @@ struct Params {
 const TEAR = 0.04;
 // Seams in a tile that make it torn (of 64 pixels).
 const SEAMS = 4u;
-// Torn tiles that make a frame torn, and in a pair whose motion breaks with the pair before's.
+// Faint tears (see the header): the step beyond the sources', the pixel's distance from both frames' luma (luma
+// units), the seams that make a tile crumbed and the crumbed tiles that make a frame torn.
+const FAINT = 0.02;
+const NOVEL = 0.02;
+const CRUMB_SEAMS = 6u;
+const FEW_CRUMB = 16.0;
+// Torn tiles that make a frame torn, and torn or crumbed tiles in a pair whose motion breaks with the pair before's.
+// Measured 2026-12-28 on an anime episode's decoded frames (1280×720): a dark light-to-dark drawing change left ink
+// crumbs on screen with 111 crumbed but only 14 torn tiles. FEW stays at 32: at 48 a frame with a broken subtitle
+// (34 torn) was shown as made. FEW_BROKEN stays low: the lab's hands on ones over a dark ground tear in only 12–17
+// tiles, none crumbed, though a clean camera shake of a held drawing reaches 16–78.
 const FEW = 32.0;
 const FEW_BROKEN = 8.0;
 // Torn tiles that confirm a held drawing's change as a new picture (fg-hold.wgsl): any. Only a frame made without a
@@ -117,6 +134,7 @@ fn luma(c: vec4f) -> f32 { return dot(c.rgb, vec3f(0.2126, 0.7152, 0.0722)); }
 
 var<workgroup> tile: array<f32, 144>;
 var<workgroup> seams: atomic<u32>;
+var<workgroup> crumbSeams: atomic<u32>;
 // detect: the frame's luma and the readings over the tile with a one-pixel border (10 × 10).
 var<workgroup> lumas: array<f32, 100>;
 var<workgroup> vectors: array<vec4f, 100>;
@@ -145,13 +163,16 @@ fn edges(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: 
       strongest = max(strongest, 0.5 * max(dx, dy));
     }
   }
-  textureStore(steps, p, vec4f(strongest, 0.0, 0.0, 1.0));
+  textureStore(steps, p, vec4f(strongest, tile[local.y * 12 + local.x], 0.0, 1.0));
 }
 
-// Per generated frame, one workgroup per 8 × 8 tile: counts the tile as torn (see the header).
+// Per generated frame, one workgroup per 8 × 8 tile: counts the tile as torn and as crumbed (see the header).
 @compute @workgroup_size(8, 8)
 fn detect(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u32) {
-  if (li == 0u) { atomicStore(&seams, 0u); }
+  if (li == 0u) {
+    atomicStore(&seams, 0u);
+    atomicStore(&crumbSeams, 0u);
+  }
   let size = vec2i(textureDimensions(generated));
   let last = size - 1;
   let origin = vec2i(wg.xy) * 8 - 1;
@@ -173,38 +194,53 @@ fn detect(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li:
     let band = abs(stats.motion) + BORDER;
     inside = all(vec2f(p) >= band) && all(vec2f(p) < vec2f(size) - band);
   }
-  if (all(p < size) && inside && vectors[k].w > 0.5 && own > TEAR) {
+  if (all(p < size) && inside && vectors[k].w > 0.5 && own > FAINT) {
     let x = vec2f(p);
     let t = params.t;
     let dims = vec2f(size);
     // Where the pixel's own vector and its four neighbours' take it: at the edge of a moving object, the pixel on
     // the background side has the background's vector, its neighbour the object's, along which A and B have it.
     var have = 0.0;
+    // How close the pixel's luma comes to what either frame has at those places.
+    var apart = 1.0;
     for (var n = 0; n < 5; n++) {
       let v = vectors[k + array<i32, 5>(0, -1, 1, -10, 10)[n]].xy;
-      have = max(have, textureSampleLevel(stepsA, linearSampler, (x - t * v + 0.5) / dims, 0.0).r);
-      have = max(have, textureSampleLevel(stepsB, linearSampler, (x + (1.0 - t) * v + 0.5) / dims, 0.0).r);
+      let a = textureSampleLevel(stepsA, linearSampler, (x - t * v + 0.5) / dims, 0.0).rg;
+      let b = textureSampleLevel(stepsB, linearSampler, (x + (1.0 - t) * v + 0.5) / dims, 0.0).rg;
+      have = max(have, max(a.r, b.r));
+      apart = min(apart, min(abs(lumas[k] - a.g), abs(lumas[k] - b.g)));
     }
     if (own - have > TEAR) { atomicAdd(&seams, 1u); }
+    if (own - have > max(FAINT, have) && apart >= NOVEL) { atomicAdd(&crumbSeams, 1u); }
   }
   workgroupBarrier();
-  if (li == 0u && atomicLoad(&seams) >= SEAMS) { atomicAdd(&torn, 1u); }
+  if (li == 0u) {
+    if (atomicLoad(&seams) >= SEAMS) { atomicAdd(&torn[0], 1u); }
+    if (atomicLoad(&crumbSeams) >= CRUMB_SEAMS) { atomicAdd(&torn[1], 1u); }
+  }
 }
 
-// Once per generated frame (one invocation): whether to show A, when enough of the frame tore (cel pictures only) or
-// an earlier frame of the pair did. Writes the repair's workgroups, so a frame that did not tear costs nothing more
+// Once per generated frame (one invocation): whether to show A. The pair's first frame (at ½) decides, from how much of it
+// tore; the later ones follow it. Writes the repair's workgroups, so a frame that did not tear costs nothing more
 // (read by every pixel, the counters themselves would serialize the whole frame on one address).
 @compute @workgroup_size(1)
 fn decide() {
   let size = textureDimensions(imageA);
-  let few = select(FEW, FEW_BROKEN, atomicLoad(&repaired[1]) != 0u);
-  let tore = stats.cel >= select(CEL, CEL_DRAWN, stats.content == 2.0) && f32(atomicLoad(&torn)) >= few;
-  let held = atomicLoad(&repaired[2]) != 0u && f32(atomicLoad(&torn)) >= FEW_HELD;
+  let tornTiles = f32(atomicLoad(&torn[0]));
+  let crumbTiles = f32(atomicLoad(&torn[1]));
+  let broken = atomicLoad(&repaired[1]) != 0u;
+  let cel = stats.cel >= select(CEL, CEL_DRAWN, stats.content == 2.0);
+  let tore = cel && (tornTiles >= select(FEW, FEW_BROKEN, broken) || crumbTiles >= select(FEW_CRUMB, FEW_BROKEN, broken));
+  let held = atomicLoad(&repaired[2]) != 0u && max(tornTiles, crumbTiles) >= FEW_HELD;
   // Filmed video: only a frame torn across a large share of its tiles (see WRECKED).
   let tiles = f32(((size.x + 7u) / 8u) * ((size.y + 7u) / 8u));
-  let wrecked = stats.content == 1.0 && f32(atomicLoad(&torn)) >= WRECKED * tiles;
-  let show = tore || held || wrecked || atomicLoad(&repaired[0]) != 0u;
-  if (show) { atomicStore(&repaired[0], 1u); }
+  let wrecked = stats.content == 1.0 && tornTiles >= WRECKED * tiles;
+  let decided = atomicLoad(&repaired[0]);
+  var show = decided == 1u;
+  if (decided == 0u) {
+    show = tore || held || wrecked;
+    atomicStore(&repaired[0], select(2u, 1u, show));
+  }
   // The held flag decides the frame at ½ only; the later frames follow [0].
   atomicStore(&repaired[2], 0u);
   repairSize[0] = select(0u, (size.x + 7u) / 8u, show);

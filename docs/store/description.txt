@@ -38,7 +38,7 @@ Requires Chrome 121 or newer. Performance and available upscalers depend on your
 WEBSITE AND SUPPORT
 Website: https://webscaly.com
 Help and contact: https://webscaly.com/help/
-Questions or feedback: notlorcuz@gmail.com
+Questions or feedback: lorcuz@webscaly.com
 Bug reports: https://github.com/Lorcuz/WebScaly/issues
 Privacy policy: https://webscaly.com/privacy/
 

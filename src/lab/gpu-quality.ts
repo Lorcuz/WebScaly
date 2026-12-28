@@ -5,7 +5,7 @@
 // at least as sharp as plain bilinear scaling with bounded ringing, colours keep their hue, and fine detail keeps
 // its contrast. Tolerances are statistical, so they hold across GPU vendors and driver precision differences.
 import { texture } from "../core/device";
-import { Enhancement } from "../core/enhancement";
+import { Enhancement, type EngineVariant } from "../core/enhancement";
 import { DEFAULTS, tuned, type Algorithm, type Settings } from "../shared/settings";
 
 type Quality = Settings["quality"];
@@ -38,7 +38,7 @@ export function qualityCases(): QualityCase[] {
       algorithm,
       quality,
       input,
-      output: [input[0] * scale, input[1] * scale],
+      output: [Math.round(input[0] * scale), Math.round(input[1] * scale)],
     });
   const small: [number, number] = [128, 72],
     large: [number, number] = [192, 108];
@@ -50,7 +50,9 @@ export function qualityCases(): QualityCase[] {
   add("spatial", "balanced", small, 1);
   add("anime4k", "balanced", small, 1, " (restore only)");
   add("anime4k", "quality", small, 1, " (restore only)");
-  add("fsrcnnx", "balanced", small, 1, " (2x network, reduced)");
+  // At 1:1 FSRCNNX skips its network (since 2026-12-19); between 1× and 2× it reduces the network's 2× result.
+  add("fsrcnnx", "balanced", small, 1, " (native, no network)");
+  add("fsrcnnx", "quality", small, 1.5, " (2x network, reduced)");
   for (const algorithm of ["spatial", "anime4k", "fsrcnnx"] as Algorithm[]) add(algorithm, "balanced", large, 2);
   return cases;
 }
@@ -279,4 +281,100 @@ export async function qualityCase(device: GPUDevice, c: QualityCase): Promise<Ca
     ok: !errors.length && Object.values(checks).length > 0 && Object.values(checks).every((x) => x.ok),
     wallMs: Math.round(performance.now() - start),
   };
+}
+
+/** Renders one input through an engine variant and returns the output pixels. */
+async function renderVariant(device: GPUDevice, px: Uint8Array<ArrayBuffer>, w: number, h: number, out: [number, number], settings: Settings, variant: EngineVariant) {
+  const source = texture(device, w, h, "FSRCNNX case source"),
+    target = texture(device, out[0], out[1], "FSRCNNX case target"),
+    engine = new Enhancement(device, w, h, out, settings, variant);
+  try {
+    device.queue.writeTexture({ texture: source }, px, { bytesPerRow: w * 4 }, [w, h]);
+    await engine.initialize("rgba8unorm", out[0] > w || out[1] > h);
+    const encoder = device.createCommandEncoder();
+    engine.load(encoder, source);
+    engine.encode(encoder, target);
+    device.queue.submit([encoder.finish()]);
+    return await read(device, target, 4);
+  } finally {
+    engine.destroy();
+    source.destroy();
+    target.destroy();
+  }
+}
+/**
+ * FSRCNNX adapter checks (2026-12-19): the fused last mapping + residual pass gives exactly the manifest's separate
+ * passes' picture, at 2× and through a reduction; and the luma-guided chroma keeps saturated edges closer to the
+ * ideal picture than bilinear chroma on a red/cyan checkerboard whose chroma was subsampled like 4:2:0.
+ */
+export async function fsrcnnxCases(device: GPUDevice): Promise<CaseResult[]> {
+  const out: CaseResult[] = [];
+  const w = 160,
+    h = 96;
+  const textured = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const v = 128 + 60 * Math.sin(x * 0.7 + Math.sin(y * 0.3) * 3) * Math.cos(y * 0.45) + (x > w / 2 ? 30 : -30);
+      textured.set([Math.max(0, Math.min(255, v)), Math.max(0, Math.min(255, v * 0.8 + 20)), Math.max(0, Math.min(255, 255 - v)), 255], (y * w + x) * 4);
+    }
+  const settings: Settings = { ...DEFAULTS, ...tuned("fsrcnnx", "quality"), comparison: false };
+  for (const size of [[w * 2, h * 2], [w * 1.5, h * 1.5]] as [number, number][]) {
+    const start = performance.now(),
+      errors: string[] = [],
+      checks: Record<string, Check> = {};
+    try {
+      const fused = await renderVariant(device, textured, w, h, size, settings, {});
+      const manifest = await renderVariant(device, textured, w, h, size, settings, { fsrcnnxFuse: false });
+      let differing = 0;
+      for (let i = 0; i < fused.length; i++) if (fused[i] !== manifest[i]) differing++;
+      checks.identical = check(differing === 0, differing, "0 differing bytes");
+    } catch (e) {
+      errors.push((e as Error).message);
+    }
+    out.push({ label: `fsrcnnx fused passes = manifest passes ${w}x${h}→${size.join("x")}`, algorithm: "fsrcnnx", quality: "quality", input: [w, h], output: size, checks, errors, ok: !errors.length && Object.values(checks).every((c) => c.ok), wallMs: Math.round(performance.now() - start) });
+  }
+  // Red/cyan checkerboard (8 px squares), chroma averaged over 2 × 2 and spread back bilinearly (4:2:0).
+  {
+    const start = performance.now(),
+      errors: string[] = [],
+      checks: Record<string, Check> = {};
+    try {
+      const sharp = (x: number, y: number) => ((Math.floor(x / 8) + Math.floor(y / 8)) % 2 ? [235, 40, 40] : [40, 230, 230]);
+      const Y = (c: number[]) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+      const px = new Uint8Array(w * h * 4);
+      for (let y = 0; y < h; y++)
+        for (let x = 0; x < w; x++) {
+          const c = sharp(x, y),
+            l = Y(c);
+          // Chroma (RGB − luma) averaged over 2 × 2 blocks and upsampled bilinearly, as a decoder does with 4:2:0.
+          const half = (X: number, Y2: number) => {
+            const v = [0, 0, 0];
+            for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const n = sharp(2 * X + i, 2 * Y2 + j), ln = Y(n); for (let k = 0; k < 3; k++) v[k] += (n[k] - ln) / 4; }
+            return v;
+          };
+          const fx = (x + 0.5) / 2 - 0.5, fy = (y + 0.5) / 2 - 0.5, X0 = Math.floor(fx), Y0 = Math.floor(fy), tx = fx - X0, ty = fy - Y0;
+          const c00 = half(X0, Y0), c10 = half(X0 + 1, Y0), c01 = half(X0, Y0 + 1), c11 = half(X0 + 1, Y0 + 1);
+          const ch = [0, 1, 2].map((k) => (c00[k] * (1 - tx) + c10[k] * tx) * (1 - ty) + (c01[k] * (1 - tx) + c11[k] * tx) * ty);
+          px.set([...ch.map((v) => Math.max(0, Math.min(255, Math.round(l + v)))), 255], (y * w + x) * 4);
+        }
+      const flat: Settings = { ...settings, strength: 0, denoise: 0, deband: 0 };
+      const err = (p: Uint8Array) => {
+        let e = 0;
+        for (let y = 8; y < h * 2 - 8; y++)
+          for (let x = 8; x < w * 2 - 8; x++) {
+            const c = sharp((x + 0.5) / 2, (y + 0.5) / 2), i = (y * w * 2 + x) * 4, lo = Y([p[i], p[i + 1], p[i + 2]]), lc = Y(c);
+            for (let k = 0; k < 3; k++) e += Math.abs(p[i + k] - lo - (c[k] - lc));
+          }
+        return e / ((w * 2 - 16) * (h * 2 - 16) * 3);
+      };
+      const guided = err(await renderVariant(device, px, w, h, [w * 2, h * 2], flat, {}));
+      const bilinear = err(await renderVariant(device, px, w, h, [w * 2, h * 2], flat, { chroma: "bilinear" }));
+      // Measured 0.77 on 2026-12-19 (RTX 4060 Ti); the synthetic image of the chroma test in docs: 26.4 → 33.8 dB.
+      checks.chromaError = check(guided <= 0.85 * bilinear, guided / bilinear, "guided ≤ 0.85 × bilinear chroma error");
+    } catch (e) {
+      errors.push((e as Error).message);
+    }
+    out.push({ label: `fsrcnnx guided chroma on a red/cyan checkerboard ${w}x${h}→${w * 2}x${h * 2}`, algorithm: "fsrcnnx", quality: "quality", input: [w, h], output: [w * 2, h * 2], checks, errors, ok: !errors.length && Object.values(checks).every((c) => c.ok), wallMs: Math.round(performance.now() - start) });
+  }
+  return out;
 }

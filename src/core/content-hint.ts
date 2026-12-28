@@ -1,4 +1,5 @@
 import type { Algorithm } from "../shared/settings-core";
+import type { Cadence } from "./cadence";
 
 /** A frame that carries no evidence either way (empty, near-black or near-white: fades, credits). */
 export const NO_EVIDENCE = null;
@@ -122,6 +123,16 @@ const HISTORY = 8,
 const LINE_MEMORY = 40;
 /** Samples without a drawn frame since the start before "live" may be decided (ten seconds while undecided). */
 const LIVE_AFTER = 10;
+/** Cadence bursts (src/core/cadence.ts, about one a second) after a held one during which "live" is not decided. */
+const HELD_MEMORY = 120;
+/**
+ * Bursts of continuous motion, with no held burst since the source started, after which line art alone no longer makes
+ * "animation". Camera footage with thin dark structures against flat areas (station trusses against the Earth,
+ * branches against the sky) passes the line-art test as often as an outlined drawn series, but its frames all change:
+ * replayed 2026-12-21, the three camera clips gave no held burst in about 1,040 (both working sizes), the drawn clips
+ * 10–40 each (tests/unit/fixtures/content-hint-cadence.ts).
+ */
+const MOTION_PROOF = 4;
 /**
  * Smooths evidence over time and changes its answer only on strong, consistent evidence: enough samples and most of
  * them agreeing. Frames without evidence are skipped rather than diluting the history, and an answer is kept
@@ -129,11 +140,20 @@ const LIVE_AFTER = 10;
  *  - "animation": at least half the samples show line art (LINE_DRAWN; a film showed none) and they look flat and
  *    crisp on average (the score), or three quarters of them show line art whatever the score (LINE_STRONG).
  *  - "live": most samples show no line art at all (LINE_NONE), none in the history shows even a little (LINE_SOME),
- *    and none showed line art in the last LINE_MEMORY samples, or since the start for LIVE_AFTER samples, so a dark or outline-free stretch of a cartoon does not pass for film. "live"
- *    also switches off frame generation's behaviour for drawings (FrameGenerator.setLive), so it must be the certain
- *    side. Replayed from every starting second (2026-12-11), two recorded films were never "animation" and "live"
- *    within 9 s at the median; a drawn series, a drawn film and a donghua were never "live" and "animation" within 3 s
- *    at the median (at most 23 s, from inside a night or pool stretch).
+ *    and none showed line art in the last LINE_MEMORY samples, or since the start for LIVE_AFTER samples, so a dark or
+ *    outline-free stretch of a cartoon does not pass for film. "live" also switches off frame generation's behaviour
+ *    for drawings (FrameGenerator.setLive), so it must be the certain side. Replayed from every starting second
+ *    (2026-12-11), two recorded films were never "animation" and "live" within 9 s at the median; a drawn series, a
+ *    drawn film and a donghua were never "live" and "animation" within 3 s at the median (at most 23 s, from inside a
+ *    night or pool stretch).
+ *  - Cadence (observeCadence, src/core/cadence.ts, since 2026-12-21): a burst of drawings held for two to four frames
+ *    ends "live" and keeps it away for HELD_MEMORY bursts; continuous motion with no held burst since the start
+ *    (MOTION_PROOF) keeps line art alone from deciding "animation", withdraws one already decided, and turns a
+ *    contradicting "live" into undecided. Without cadence bursts (no observeCadence) the rules are line art only, as
+ *    before. Replayed from every starting second through the real renderer (2026-12-21, six clips at two working sizes),
+ *    camera clips spent 0–2.2% of the time as "animation" instead of 27–82%, and no drawn clip spent more time or more
+ *    starts as "live" than before (outlined series 12.9% → 3.9% at full size, 1.4% → 0% at 720 lines); drawn clips
+ *    animated on ones stay undecided for longer instead (docs/ARCHITECTURE.md).
  */
 export class ContentHint {
   value: "animation" | "live" | "" = "";
@@ -141,6 +161,13 @@ export class ContentHint {
   /** Samples since the last one with line art, or since the start when none had any. */
   private sinceLines = 0;
   private seenLines = false;
+  /** Whether cadence bursts are being measured (observeCadence); without them the rules are line art only. */
+  private cadenceSeen = false;
+  /** Cadence bursts since the last held one (Infinity before any), and continuous ones since the start. */
+  private sinceHeld = Infinity;
+  private motion = 0;
+  /** Whether any decision was made for this source: sampling stays at its decided pace after a withdrawal. */
+  private wasDecided = false;
   observe(sample: ContentEvidence | typeof NO_EVIDENCE) {
     if (sample === NO_EVIDENCE || !Number.isFinite(sample.score) || !Number.isFinite(sample.line)) return this.value;
     this.history.push(sample);
@@ -153,29 +180,100 @@ export class ContentHint {
     const average = this.history.reduce((a, b) => a + b.score, 0) / n,
       agree = (test: (s: ContentEvidence) => boolean) => this.history.filter(test).length / n >= 0.75;
     const drawnShare = this.history.filter((s) => s.line >= LINE_DRAWN).length / n;
-    if ((average > 0.7 && drawnShare >= 0.5) || drawnShare >= LINE_STRONG) this.value = "animation";
-    else if (
+    if ((average > 0.7 && drawnShare >= 0.5) || drawnShare >= LINE_STRONG) {
+      // Line art that the cadence contradicts leaves the hint undecided; it still ends a "live" decision, so drawn
+      // animation that was taken for film at first gets frame generation's handling of drawings back.
+      if (!this.disproved) this.value = "animation";
+      else {
+        if (this.value === "live") this.value = "";
+        // Evidence for a decision: sample at the decided pace, so LINE_MEMORY spans the same time as after "animation".
+        this.wasDecided = true;
+      }
+    } else if (
       this.sinceLines >= (this.seenLines ? LINE_MEMORY : LIVE_AFTER) &&
       agree((s) => s.line < LINE_NONE) &&
-      this.history.every((s) => s.line < LINE_SOME)
+      this.history.every((s) => s.line < LINE_SOME) &&
+      !this.heldRecently
     )
       this.value = "live";
+    return this.settle();
+  }
+  /**
+   * One cadence burst (src/core/cadence.ts). A held burst (drawings held for two to four frames) is strong evidence of
+   * drawn animation: it ends a "live" decision at once (so frame generation's handling of held drawings comes back) and
+   * keeps "live" away for HELD_MEMORY bursts. Bursts of continuous motion without any held one disprove an "animation"
+   * that rests on line art alone (MOTION_PROOF). Static and unclear bursts only count time.
+   */
+  observeCadence(cadence: Cadence) {
+    this.cadenceSeen = true;
+    if (cadence === "held") {
+      this.sinceHeld = 0;
+      if (this.value === "live") this.value = "";
+    } else {
+      this.sinceHeld++;
+      if (cadence === "continuous") this.motion++;
+    }
+    return this.settle();
+  }
+  private get heldRecently() {
+    return this.sinceHeld < HELD_MEMORY;
+  }
+  /**
+   * Cadence shows motion in every frame and never a held drawing since the source started: line art alone does not make
+   * this animation. One held burst lifts it for the rest of the source.
+   */
+  private get disproved() {
+    return this.cadenceSeen && this.sinceHeld === Infinity && this.motion >= MOTION_PROOF;
+  }
+  /**
+   * An "animation" that the cadence has since disproved is withdrawn (undecided), so it is not kept by hysteresis. The
+   * hint keeps sampling at its decided pace (decided), so LINE_MEMORY still spans the same time and a withdrawal does not
+   * make "live" easier to reach.
+   */
+  private settle() {
+    if (this.value === "animation" && this.disproved) this.value = "";
+    if (this.value) this.wasDecided = true;
     return this.value;
   }
-  /** Whether a decision has been made (until then it is sampled more often). */
+  /**
+   * What frame generation is told (FrameGenerator.setContent): the decision, or "animation" while undecided once a
+   * cadence burst has shown held drawings recently (and continuous motion has not disproved drawn content), so its
+   * handling of drawings (the tear repair's lower flat-share bar, fg-repair.wgsl CEL_DRAWN) does not wait for line art
+   * to decide. The decision itself, engine suggestions and the diagnostics are unchanged.
+   */
+  get frameGenContent(): "animation" | "live" | "" {
+    if (this.value) return this.value;
+    return this.cadenceSeen && this.heldRecently && !this.disproved ? "animation" : "";
+  }
+  /** Whether a decision has been made for this source (until then it is sampled more often). */
   get decided() {
-    return this.value !== "";
+    return this.value !== "" || this.wasDecided;
   }
   reset() {
     this.history = [];
     this.sinceLines = 0;
     this.seenLines = false;
+    this.cadenceSeen = false;
+    this.sinceHeld = Infinity;
+    this.motion = 0;
+    this.wasDecided = false;
     this.value = "";
   }
 }
 /**
  * The engine to suggest for this content, or undefined when the engine in use already suits it. Anime4K and
  * FSRCNNX run on WebGPU only, so nothing is suggested on the WebGL fallback (it runs Spatial Detail).
+ *
+ * Only camera footage on Anime4K gets a suggestion (FSRCNNX). Anime4K is never suggested: "animation" is not certain
+ * enough to push an engine that makes camera footage look painted. Replayed 2026-12-19 through the real renderer on
+ * camera footage (one working frame a second, every starting second), the line-art share passed LINE_DRAWN in 69–79%
+ * of a space recording's samples (station trusses against the Earth) and 20–39% of a nature film's (branches against
+ * the sky), more often than in an outlined drawn series at the same working size (20–63%), and the hint called the
+ * nature film animation from 129 of 137 starts at 1920×1080 and 1280×720, the space recording from 56–60 of 97 and a
+ * short film from 74 of 286 at 1487×619. No line-art or flatness limit kept every camera clip below it without losing
+ * the drawn films and donghua (tests/unit/fixtures/content-hint-working.ts). The hint itself is unchanged: frame
+ * generation still uses it (FrameGenerator.setContent). "live" is the certain side and stays: at the working size
+ * Anime4K runs at (720 lines), no drawn clip was ever called live.
  */
 export function recommendEngine(
   hint: ContentHint["value"] | undefined,
@@ -183,7 +281,6 @@ export function recommendEngine(
   backend: string | undefined,
 ): Algorithm | undefined {
   if (backend !== "WebGPU") return undefined;
-  if (hint === "animation" && current !== "anime4k") return "anime4k";
   if (hint === "live" && current === "anime4k") return "fsrcnnx";
   return undefined;
 }

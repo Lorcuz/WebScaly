@@ -91,9 +91,27 @@ describe("frame generation rules from the 2026-12-11 recordings", () => {
     expect(hold).not.toMatch(/atomicStore\(&repaired\[0\]/);
     // The repair's decision confirms it with any torn tile, then clears it so later frames follow flag 0.
     expect(constant(repairWGSL, "FEW_HELD")).toBe(1);
-    expect(repair).toMatch(/let held = atomicLoad\(&repaired\[2\]\) != 0u && f32\(atomicLoad\(&torn\)\) >= FEW_HELD;/);
-    expect(repair).toMatch(/let show = tore \|\| held \|\| wrecked \|\| atomicLoad\(&repaired\[0\]\) != 0u;/);
+    expect(repair).toMatch(/let held = atomicLoad\(&repaired\[2\]\) != 0u && max\(tornTiles, crumbTiles\) >= FEW_HELD;/);
+    // Only the pair's first frame (at ½) decides, for every rule (filmed WRECKED included); the later frames follow
+    // flag 0 (1 shown as A, 2 made), so a 3× or 4× pair never mixes made frames and A.
+    expect(repair).toMatch(/var show = decided == 1u;\s*if \(decided == 0u\) \{\s*show = tore \|\| held \|\| wrecked;\s*atomicStore\(&repaired\[0\], select\(2u, 1u, show\)\);/);
     expect(repair).toMatch(/atomicStore\(&repaired\[2\], 0u\);/);
+  });
+});
+
+// Frames of a drawn episode, 2026-12-28: faint ink crumbs across a light-to-dark drawing change reached the screen with
+// 14 torn tiles. A raised FEW (48) showed a broken subtitle with 34 torn tiles as made.
+describe("frame generation tear rule for drawn pictures", () => {
+  test("a pair tears on many torn tiles, or on fewer whose step neither frame's contrast nor luma explains", () => {
+    const repair = code(repairWGSL);
+    expect(constant(repairWGSL, "FEW")).toBe(32);
+    expect(constant(repairWGSL, "FEW_CRUMB")).toBe(16);
+    expect(constant(repairWGSL, "FEW_BROKEN")).toBe(8);
+    expect(repair).toMatch(/if \(own - have > TEAR\) \{ atomicAdd\(&seams, 1u\); \}/);
+    expect(repair).toMatch(/if \(own - have > max\(FAINT, have\) && apart >= NOVEL\) \{ atomicAdd\(&crumbSeams, 1u\); \}/);
+    expect(repair).toMatch(/\(tornTiles >= select\(FEW, FEW_BROKEN, broken\) \|\| crumbTiles >= select\(FEW_CRUMB, FEW_BROKEN, broken\)\);/);
+    // The edges pass keeps the frame's luma beside the strongest step, for the novelty test.
+    expect(repair).toMatch(/vec4f\(strongest, tile\[local\.y \* 12 \+ local\.x\], 0\.0, 1\.0\)/);
   });
 });
 
@@ -112,7 +130,7 @@ describe("frame generation rules for filmed video from the 2026-12-12 recording"
     const repair = code(repairWGSL);
     expect(constant(repairWGSL, "WRECKED")).toBe(0.025);
     expect(repair).toMatch(/let tiles = f32\(\(\(size\.x \+ 7u\) \/ 8u\) \* \(\(size\.y \+ 7u\) \/ 8u\)\);/);
-    expect(repair).toMatch(/let wrecked = stats\.content == 1\.0 && f32\(atomicLoad\(&torn\)\) >= WRECKED \* tiles;/);
+    expect(repair).toMatch(/let wrecked = stats\.content == 1\.0 && tornTiles >= WRECKED \* tiles;/);
     // At the recording's working size (1487 × 619: 186 × 78 tiles) that is 363 torn tiles; its fast action that was made
     // well tore at most 353 (2.43%), its frames that came apart 404–912, its missed cuts (simulated) 704 or more.
     expect(Math.ceil(constant(repairWGSL, "WRECKED") * Math.ceil(1487 / 8) * Math.ceil(619 / 8))).toBe(363);
@@ -121,7 +139,7 @@ describe("frame generation rules for filmed video from the 2026-12-12 recording"
     const repair = code(repairWGSL);
     expect(constant(repairWGSL, "BORDER")).toBe(8);
     expect(repair).toMatch(/if \(stats\.content == 1\.0\) \{\s*let band = abs\(stats\.motion\) \+ BORDER;\s*inside = all\(vec2f\(p\) >= band\) && all\(vec2f\(p\) < vec2f\(size\) - band\);\s*\}/);
-    expect(repair).toMatch(/if \(all\(p < size\) && inside && vectors\[k\]\.w > 0\.5 && own > TEAR\)/);
+    expect(repair).toMatch(/if \(all\(p < size\) && inside && vectors\[k\]\.w > 0\.5 && own > FAINT\)/);
     // The detect pass reads the pair's statistics (dominant motion, content), bound at 10 as for decide.
     const detect = /detect: d\.createBindGroup\(\{[\s\S]*?\}\),\s*decide:/.exec(frameGenTS)?.[0] ?? "";
     expect(detect).toMatch(/\{ binding: 10, resource: \{ buffer: this\.stats\[set\] \} \}/);

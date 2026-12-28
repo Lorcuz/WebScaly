@@ -32,6 +32,11 @@ struct Params {
 @group(0) @binding(2) var<storage, read> stats: Stats;
 @group(0) @binding(3) var<uniform> params: Params;
 @group(0) @binding(4) var<storage, read_write> landed: array<atomic<u32>>;
+// Content that changes in place (fg-hold.wgsl, IN_PLACE: b) does not move: its vectors are a repeated glyph's alias, and
+// projected they drew pieces of it beside it (stray ink around a counter's changing digits). [3] says the map is for
+// this pair.
+@group(0) @binding(5) var continuity: texture_2d<f32>;
+@group(0) @binding(6) var<storage, read> pairFlags: array<u32, 4>;
 
 fn land(at: vec2f, v: vec2f, size: vec2u) {
   let q = vec2i(floor((at + 0.5) / SCALE));
@@ -46,6 +51,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let size = textureDimensions(forward);
   if (any(id.xy >= size) || stats.cut != 0u) { return; }
   let p = vec2i(id.xy);
+  if (pairFlags[3] != 0u && textureLoad(continuity, p, 0).b >= 0.5) { return; }
   let centre = (vec2f(p) + 0.5) * SCALE - 0.5;
   let t = params.t;
   let f = textureLoad(forward, p, 0);

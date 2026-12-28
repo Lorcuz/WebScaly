@@ -28,7 +28,7 @@ for (const file of [
   "FSRCNNX_x2_16-0-4-1.passes.json",
 ])
   await copyFile(`src/vendor/${file}`, `dist/compliance/fsrcnnx/${file}`);
-for (const file of ["enhancement.ts", "device.ts"])
+for (const file of ["enhancement.ts", "fsrcnnx-fusion.ts", "device.ts"])
   await copyFile(`src/core/${file}`, `dist/compliance/fsrcnnx/${file}`);
 for (const file of ["settings.ts", "settings-core.ts"])
   await copyFile(`src/shared/${file}`, `dist/compliance/fsrcnnx/${file}`);

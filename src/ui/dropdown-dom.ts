@@ -2,7 +2,7 @@
 // toolbar): one trigger button with role="combobox", a listbox in the top layer, the same keys, placement and
 // classes. The trigger is as wide as its longest option (hidden copies of every label size it), so choosing
 // another option never changes the width of the bar around it.
-import { edge, GAP, keyIntent, MARGIN, page, placeMenu, step, typeahead } from "./dropdown-core";
+import { edge, GAP, keyIntent, MARGIN, page, placeMenu, step, triggerMoved, typeahead } from "./dropdown-core";
 
 export interface DomOption {
   value: string;
@@ -136,8 +136,10 @@ export class DomDropdown {
     const outside = (e: PointerEvent) => {
       if (!this.root.contains(e.target as Node)) this.close(false);
     };
+    // Only a scroll that moved the trigger closes: scroll anchoring scrolls the page without moving it (triggerMoved).
+    const placed = this.trigger.getBoundingClientRect();
     const scrolled = (e: Event) => {
-      if (!this.list.contains(e.target as Node)) this.close(false);
+      if (!this.list.contains(e.target as Node) && triggerMoved(placed, this.trigger.getBoundingClientRect())) this.close(false);
     };
     const gone = () => this.close(false);
     document.addEventListener("pointerdown", outside, true);

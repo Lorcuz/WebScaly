@@ -17,11 +17,10 @@ registerCatalog("en", enUi);
 // Each page catalog is its own chunk; only the chosen language is loaded.
 const pageCatalogs = import.meta.glob<Catalog>("../locales/*/ui.json", { import: "default" });
 const loaded = new Set<Locale>(["en"]);
-let withPages = true;
 let preference: Language = "default";
 
 async function load(locale: Locale) {
-  if (!withPages || loaded.has(locale)) return;
+  if (loaded.has(locale)) return;
   const loader = pageCatalogs[`../locales/${locale}/ui.json`];
   if (!loader) return;
   try {
@@ -45,11 +44,10 @@ export async function applyLanguage(language: Language) {
   setLocale(locale);
 }
 /**
- * Resolves the language before the page draws, so it never flashes English first.
- * `pages: false` skips the page catalogs (the in-player toolbar only needs runtime messages).
+ * Resolves the language before the page draws, so it never flashes English first. The in-player toolbar loads
+ * the page catalog too: its confirmation dialog is written there.
  */
-export async function startLanguage(options: { pages?: boolean } = {}) {
-  withPages = options.pages ?? true;
+export async function startLanguage() {
   // Listen before reading: a change saved by another page while this one starts must win over the value read.
   let observed = false;
   if (globalThis.chrome?.storage?.onChanged)

@@ -1,9 +1,53 @@
 # Changelog
 
-## Unreleased
+## 0.8.6 — 28 December 2026
+
+Faster and sharper upscalers, a steadier read of filmed versus drawn video, and refinements to frame generation. No new permissions, no network access, and settings carry over.
+
+### Switching and warnings
+- **Changing upscaler, preset or level is quicker to answer.** The popup follows a change within about a tenth of a second when nothing new has to be compiled (before: about 0.6 s), and a choice made while another is still being built no longer waits for the abandoned one.
+- **A loading state.** While a heavier pipeline is being built, a slim bar and a short line say so in the popup and on the video, without moving anything.
+- **The toolbar's FG button is now a menu.** Off, 2×, 3× and 4× are each one choice away (it cycled before, so declining a heavy step could not be passed to reach Off). Choosing with a heavier result asks first, like everywhere else. The on-video confirmation opens with **Do not activate** focused and without Chrome's "Blocked autofocusing" console error.
+- **A confirmation before heavy choices.** When an upscaler, level, preset, size limit or frame generation step is estimated to be too heavy for your graphics card, WebScaly asks before anything is saved or built: orange for "may have issues", red for "strongly not recommended", with the estimated milliseconds per frame, the bottleneck and a lighter choice. **Do not activate** is the default. **Don't show again** is kept for each upscaler and for frame generation separately, and **Settings → Behavior** resets it. The Alt+Shift shortcut that cycles upscalers passes over one that would need the confirmation and says so. Estimates come from measurements on one card (GeForce RTX 4060 Ti) scaled by the card's class.
+
+### Contact and support
+- The contact address is now lorcuz@webscaly.com.
+- Optional donations moved from a PayPal QR code to [Ko-fi](https://ko-fi.com/lorcuz), a plain link; nothing is loaded from it.
+- The privacy policy now links the policies of Zoho (email) and Ko-fi (donations).
+
+### Upscalers on slower graphics cards
+- **Lower quality no longer wastes clicks.** FSRCNNX has one network at every level, so its next step is now **Switch to Spatial Detail**; Anime4K steps Quality → Balanced → Fast and then switches to Spatial Detail; Spatial Detail keeps Quality → Balanced → Fast and the lower size limits. A step that would leave the work unchanged is never offered.
+- **Battery saver is honest about FSRCNNX.** It cannot get lighter, so on battery WebScaly runs Spatial Detail at Fast instead, with Spatial Detail's own sharpening, denoise and deband; the popup shows the engine that runs. Anime4K keeps its real Fast network.
+- **Spatial Detail is crisper.** It now enlarges with the edge-adaptive EASU upscaler and sharpens with RCAS, both from AMD FidelityFX Super Resolution 1.0 (MIT; see THIRD_PARTY_NOTICES.md). At 1:1 the same RCAS sharpens at the video's own resolution. RCAS fades out where the local range is under about 3 8-bit levels, so grain and compression noise are not amplified, and its lobe is capped, so a hard edge moves by a few levels at most. The whole Sharpen slider now counts (from 0.8 up it used to give the same picture), up to an unsharp gain of 6. The defaults are 30, 40 and 50% for Fast, Balanced and Quality (gains of 1.1, 1.7 and 2.3; about 0.9, 1.9 and 3 before): 90%, a gain of 5.2, looked over-sharpened in playback. A profile that already saved its sharpening keeps it (for example 90%) until Restore defaults or another level is chosen. Block edges inside low-contrast areas of heavily compressed video can show slightly more. Flat-area denoise is lower by default (8 / 12 / 15% for Fast / Balanced / Quality, from 12 / 20 / 25%) so it does not cancel the sharpening; saved settings keep their values. The WebGL 2 fallback uses the same EASU and RCAS in one pass (RCAS reads its neighbours a source texel away); WebGL 1 is unchanged.
+- **FSRCNNX produces the same picture with less work.** Its luma surface is one channel (r16float) where the device offers it, and the final pixel shuffle runs inside the chroma pass, so one pass and one surface of twice the working size are gone. Output is bit-identical (checked byte for byte on six FSRCNNX captures at several sizes and levels, both the network's own output and the final picture). WebScaly also asks for `shader-f16` and `texture-formats-tier1` when the graphics card has them; no shader uses half precision (measured slower on the reference GPU, see below).
+- **FSRCNNX is faster, sharper at 1:1 and cleaner in colour.**
+  - Its last mapping layer runs fused with the residual layer, keeping four half-float surfaces in registers: the network takes 1.51 instead of 1.78 ms at 720p, with a bit-identical picture.
+  - A video that the display does not enlarge (1080p on a 1080p screen, or a smaller player) is no longer reduced to 720p, enlarged by the network and reduced again: FSRCNNX cleans and sharpens it at its own size, without the network. The picture is much closer to the uncompressed frame (on a synthetic 1080p test, 32.1 → 36.8 dB and visibly crisper text), at about a tenth of the GPU time (2.0 → 0.17 ms). Frame generation still caps the working size at 720p. Going fullscreen past the video's size rebuilds the pipeline with the network.
+  - Colour edges follow the network's luma (a joint-bilateral reconstruction of chroma): saturated text and red/cyan edges no longer show dark, desaturated rims (colour error on a 4:2:0 test pattern 26.4 → 33.9 dB).
+  - Reductions to a display between the working size and twice it (720p → 1080p) use an anti-ringed Catmull-Rom filter at Balanced and Quality instead of a four-tap box: about 18% more fine detail, for 0.27 ms more at 1080p. Fast and Anime4K keep the box.
+  - FSRCNNX sharpens with RCAS, which adds detail to texture and less noise to flat or compressed areas; its default Sharpen is 30, 40 and 50% (the same detail as the earlier 35, 50 and 55% did).
+  - The network now runs only where the display enlarges the video by about 1.1× or more, measured against the video itself: 720p fullscreen on a 1366×768 screen (1.07×), where the network looked no better for 15 times the GPU time, is cleaned and sharpened at its own size and enlarged with EASU. Videos larger than 1920×1080 shown at their own size (a 2560×1080 ultrawide video, 4K on a 4K display), and 4K in a 1440p window, also skip the network: they are cleaned at Spatial Detail's working size of about 2.07 megapixels (2217×935 or 1920×1080) and enlarged with EASU, which came closer to the original than the network from 720p (41.6 against 39.9 dB for the ultrawide video at its own size, 40.5 against 37.7 dB for 4K at 1440p, on 16 test frames). Near the threshold a margin keeps resizing a window from rebuilding the picture back and forth. Frame generation still runs the network.
+  - The popup shows a small **Native** badge after "FSRCNNX" while it runs without its network, with a short explanation on hover. FSRCNNX stays selected.
+- FSRCNNX 8-0-4-1, the lighter network from the same 1.1 release, was evaluated and is not included: it was 42 to 53% faster than the bundled 16-0-4-1 but not clearer than EASU at 1.33× to 2× (see docs/PERFORMANCE.md).
+
+### Filmed and drawn video
+- **Held drawings now count.** About once a second WebScaly measures how the picture changes over 0.8 seconds of decoded frames: drawings held on twos or threes mark drawn animation, and smooth motion on every frame marks filmed video. Camera footage with fine dark outlines (a space station against the Earth, branches against the sky) is no longer called animation once a few seconds of continuous motion contradict its line art: in replays of three filmed clips the time misread as animation fell from as much as 82% to at most 2.2%. Drawn video is not called filmed while held drawings keep appearing, so frame generation keeps its held-drawing handling; drawn video animated on every frame stays undecided more often. The measurement restarts after a seek, a new source or a cut, and costs about 0.01 ms of GPU time per measured frame on an RTX 4060 Ti.
+- WebScaly no longer suggests Anime4K. Camera footage with fine dark lines against flat areas still read as animation in real playback with 0.8.5 and drew an Anime4K suggestion. The suggestion to switch from Anime4K to FSRCNNX for camera footage stays.
+
+### Frame generation
+- While WebScaly is still deciding whether a video is filmed or drawn, drawings it has measured as held now bring frame generation's handling of drawings at once (a picture of drawn shapes over a detailed painted background that tears is shown as decoded), instead of waiting for the line-art decision.
+- Frame generation shows faint tears in drawings (small crumbs across a dark or hazy drawing change) as the decoded picture. A change of shot between two flat pictures whose shapes the motion search could match is now recognised as a cut.
+- Motion fields are regularized along edges at full strength on filmed video, while textured areas keep their own motion (0.8.5 used a lighter path on filmed video).
+- On-screen counters and timecodes that change in place keep whole digits in added frames, also when neighbouring digits change together (a timecode rolling over from 09 to 10 seconds), instead of a melt of both frames' digits. Fast-moving thin bars on frame-rate test patterns are followed better at some speeds than others; bars a fraction of a texel off the motion search's steps can still lose light or pulse in width.
+
+### Interface
+- A dropdown menu opened while Settings was still loading could close by itself a moment later. It now closes only when the page behind it is actually scrolled.
+
+### Development
+- The build tool Vite moved from 8.3.4 to 8.4.4 (a development dependency; package-lock.json changes with it).
 
 ### Compatibility records
-- Live websites were re-checked with a 0.8.5 development build on 20 December 2026 and recorded in docs/COMPATIBILITY.md. Enhanced with 2× frame generation: YouTube, Vimeo, Twitch, AnimeUnity / Vixcloud, PeerTube (two servers), Wikimedia Commons, TED, Odysee, Kick and the Mux, hls.js, Shaka, Video.js and Plyr demo players. Not readable (media without CORS): AnimeWorld, Internet Archive, Streamable and the Cloudinary demo. No code changed.
+- Live websites were re-checked on 20 December 2026 with a 0.8.5 development build and on 21 December 2026 with 0.8.6, and recorded in docs/COMPATIBILITY.md. Enhanced with 2× frame generation on 21 December: YouTube, Vimeo, Twitch, Dailymotion, AnimeUnity / Vixcloud, PeerTube (two servers), Odysee, Kick, Mux Player, the Cloudinary demo, JW Player, TED, Wikimedia Commons, the Tears of Steel website, the hls.js demo, Video.js, and the Shaka Player and Plyr libraries. Not readable (media from another host without CORS): AnimeWorld, Internet Archive and Streamable.
 
 ## 0.8.5 — 12 December 2026
 
@@ -20,7 +64,7 @@ The official release of real-time frame generation. It replaces the 0.8.0 pre-re
 ### Frame generation
 - Motion search starts at 1/32 of the working size, so pans are followed up to about 128 pixels per frame (measured at 640×360).
 - Both motion fields are projected forward to the added frame's time (`fg-project.wgsl`).
-- Motion fields are regularized along edges, guided by the structure of the picture (`fg-median.wgsl`), at full strength on filmed video, while textured areas keep their own motion.
+- Motion fields are regularized along edges, guided by the structure of the picture (`fg-median.wgsl`), with a lighter-touch path that preserves texture in filmed video.
 - Added frames blend detail continuously between the two decoded frames, with less flicker and fewer blocks (`fg-synth.wgsl`).
 - Drawn animation: a held drawing (animation on twos or threes) is detected and left as it is once a torn frame confirms it, instead of being morphed into the next pose (`fg-hold.wgsl`).
 - Frames that would come apart, and cuts the first check misses, show the decoded frame instead of a collage (`fg-repair.wgsl`). Filmed video is judged away from the picture edges that a pan brings in.

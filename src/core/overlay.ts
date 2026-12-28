@@ -1,4 +1,5 @@
 import type { Settings } from "../shared/settings-core";
+import { videoFacts } from "../shared/gpu-gate";
 import { ALGORITHM_LABELS, MULTIPLIERS, QUALITY_LABELS } from "../shared/settings-core";
 import { getLocale, resolveParams, subscribeLocale, t as tr, type Key, type Msg } from "../shared/i18n";
 import { setRich } from "../shared/i18n-dom";
@@ -261,8 +262,16 @@ canvas{width:100%;height:100%;pointer-events:none!important;display:none;backgro
   transition:opacity .18s ease,transform .18s ease;pointer-events:none}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 .toast b{color:var(--accent);font-weight:600}
+/* A switch that takes longer than a moment: a quiet pill where the toasts appear. */
+.loading{position:absolute;left:50%;top:14px;transform:translate(-50%,0);display:inline-flex;align-items:center;gap:7px;
+  padding:6px 11px 6px 9px;border-radius:999px;background:var(--panel);border:1px solid var(--line);font-weight:500;
+  white-space:nowrap;opacity:0;visibility:hidden;transition:opacity .18s ease,visibility .18s;pointer-events:none}
+.loading.show{opacity:1;visibility:visible}
+.loading i{width:10px;height:10px;box-sizing:border-box;border-radius:50%;border:2px solid #79dfbd4d;border-top-color:var(--accent)}
+.loading.show i{animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(1turn)}}
 [hidden]{display:none!important}
-@media (prefers-reduced-motion:reduce){.toast,.divider .badge,.divider .grip,.fps{transition:none}}`;
+@media (prefers-reduced-motion:reduce){.toast,.divider .badge,.divider .grip,.fps,.loading{transition:none}.loading.show i{animation:none}}`;
 
 export class PlayerOverlay {
   readonly host = document.createElement("webscaly-player");
@@ -270,6 +279,9 @@ export class PlayerOverlay {
   private hud = document.createElement("output");
   private divider = document.createElement("div");
   private toastNode = document.createElement("div");
+  private loadingNode = document.createElement("div");
+  private loadingText = document.createElement("span");
+  private loadingTimer?: ReturnType<typeof setTimeout>;
   private unsubscribeLocale?: () => void;
   private lastHud?: Diagnostics;
   /** The mini FPS counter (Settings: "Show FPS counter"); text only, never interactive. */
@@ -389,7 +401,9 @@ export class PlayerOverlay {
     this.captions.append(document.createElement("span"));
     this.stage.className = "stage";
     this.stage.append(this.canvas, this.divider, this.captions);
-    shadow.append(style, this.stage, this.hud, this.fpsNode, this.toastNode);
+    this.loadingNode.className = "loading";
+    this.loadingNode.setAttribute("role", "status");
+    shadow.append(style, this.stage, this.hud, this.fpsNode, this.loadingNode, this.toastNode);
     pin(this.host);
     important(this.host, "overflow", "clip");
     important(this.host, "pointer-events", "none");
@@ -693,9 +707,9 @@ export class PlayerOverlay {
         this.actions.change({ comparison: !this.settings.comparison });
       if (m.action === "hud") this.actions.change({ hud: !this.settings.hud });
       if (m.action === "fps") this.actions.change({ fpsCounter: !this.settings.fpsCounter });
-      if (m.action === "framegen") {
-        // Off → 2× → 3× → 4× → Off, confirmed on the video (useful in fullscreen, where the popup is out of reach).
-        const next = MULTIPLIERS[(MULTIPLIERS.indexOf(this.settings.frameGen) + 1) % MULTIPLIERS.length];
+      if (m.action === "framegen" && MULTIPLIERS.includes(m.value)) {
+        // Chosen in the toolbar's menu (useful in fullscreen, where the popup is out of reach).
+        const next = m.value as Settings["frameGen"];
         this.actions.change({ frameGen: next });
         this.toast({ key: "toast_frame_gen", params: { value: next > 1 ? `${next}×` : tr("toolbar_frame_gen_off") } });
       }
@@ -751,6 +765,8 @@ export class PlayerOverlay {
             reason: this.host.dataset.reason ?? "",
             fullscreen: !!document.fullscreenElement,
             loupe: this.loupeZoom,
+            // What a heavier choice is estimated for (ui/load-gate.ts).
+            video: videoFacts(this.lastFps),
             // Room for the controls; a small player gets a more compact toolbar.
             available: Math.max(0, Math.floor((this.visibleBox?.width ?? this.rect?.width ?? 0) - 16)),
           },
@@ -1037,7 +1053,9 @@ export class PlayerOverlay {
     // The badges sit just below the top control band; toasts go below them while the split is shown.
     const badgeTop = band ? band + 8 : 12;
     this.badges.before.style.top = this.badges.after.style.top = `${badgeTop}px`;
-    this.toastNode.style.top = `${this.divider.hidden ? (band ? band + 8 : 14) : badgeTop + 30}px`;
+    const toastTop = this.divider.hidden ? (band ? band + 8 : 14) : badgeTop + 30;
+    this.loadingNode.style.top = `${toastTop}px`;
+    this.toastNode.style.top = `${toastTop + (this.loadingNode.classList.contains("show") ? 34 : 0)}px`;
     this.placeFps();
   }
   update(s: Settings) {
@@ -1067,6 +1085,7 @@ export class PlayerOverlay {
     if (!this.hud.hidden) this.renderHud(d);
     this.lastFps = d;
     this.renderFps();
+    this.showLoading(!!d.switching && d.state === "loading");
     if (changed) this.sendState();
   }
   /**
@@ -1153,6 +1172,26 @@ export class PlayerOverlay {
       if (frame.dataset.titleKey) frame.title = tr(frame.dataset.titleKey as Key);
     if (this.lastHud && !this.hud.hidden) this.renderHud(this.lastHud);
   }
+  /** The loading pill appears only if the switch is still running after a moment, so instant ones never flash. */
+  private showLoading(loading: boolean) {
+    if (loading) {
+      if (this.loadingTimer !== undefined || this.loadingNode.classList.contains("show")) return;
+      this.loadingTimer = setTimeout(() => {
+        this.loadingTimer = undefined;
+        // The text is set as the pill appears, so screen readers hear it.
+        this.loadingText.textContent = tr("popup_loading_engine");
+        this.loadingNode.replaceChildren(document.createElement("i"), this.loadingText);
+        this.loadingNode.classList.add("show");
+        this.layout();
+      }, 120);
+      return;
+    }
+    clearTimeout(this.loadingTimer);
+    this.loadingTimer = undefined;
+    if (!this.loadingNode.classList.contains("show")) return;
+    this.loadingNode.classList.remove("show");
+    this.layout();
+  }
   /** A short confirmation on the video; built from text nodes, never from markup. */
   toast(message: Msg) {
     setRich(this.toastNode, tr(message.key), resolveParams(message.params));
@@ -1228,6 +1267,7 @@ export class PlayerOverlay {
     clearTimeout(this.keyCommit);
     clearTimeout(this.sleepTimer);
     clearTimeout(this.toastTimer);
+    clearTimeout(this.loadingTimer);
     cancelAnimationFrame(this.frame);
     cancelAnimationFrame(this.followFrame);
     cancelAnimationFrame(this.loupeFrame);

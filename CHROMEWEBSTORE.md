@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — WebScaly
 
-Last updated: 2026-12-12. 0.8.5 is prepared and not yet uploaded; the live listing serves 0.7.0 (checked 2026-12-12). Status: published on the Chrome Web Store.
+Last updated: 2026-12-21. 0.8.6 is prepared locally and not yet uploaded (0.8.5 was not uploaded either); the live listing served 0.7.0 when last checked (2026-12-12). Status: published on the Chrome Web Store.
 
 **Live listing:** [WebScaly on the Chrome Web Store](https://chromewebstore.google.com/detail/webscaly/hdcnniaagmhkocoeahemlpgjecgpchfa). This is the recommended installation method. Source and development releases are available on [GitHub](https://github.com/Lorcuz/WebScaly).
 
@@ -20,7 +20,7 @@ Last updated: 2026-12-12. 0.8.5 is prepared and not yet uploaded; the live listi
 | Item support | On / visible. Monitor the support email and GitHub issues. |
 | Distribution visibility | Public |
 | Regions | All available regions, unless you intentionally limit distribution. |
-| Public contact email | notlorcuz@gmail.com |
+| Public contact email | lorcuz@webscaly.com |
 | Publisher/display name | Lorcuz, if available. Use your verified account details where the dashboard requires them. |
 
 The website, webscaly.com, carries the features, help, privacy policy and download links; the same documents stay public on GitHub. Settings → About links to the repository with a GitHub icon. Official URL is separate from Homepage URL: the Homepage URL needs no verification, while the Official URL shows only after Search Console verifies the domain.
@@ -69,7 +69,7 @@ Requires Chrome 121 or newer. Performance and available upscalers depend on your
 WEBSITE AND SUPPORT
 Website: https://webscaly.com
 Help and contact: https://webscaly.com/help/
-Questions or feedback: notlorcuz@gmail.com
+Questions or feedback: lorcuz@webscaly.com
 Bug reports: https://github.com/Lorcuz/WebScaly/issues
 Privacy policy: https://webscaly.com/privacy/
 
@@ -128,7 +128,7 @@ Declares optional shortcuts to switch enhancement, comparison and upscaler, save
 
 **Remote code**
 
-Select **No, I am not using remote code**. JavaScript, styles, fonts, enhancement shaders and weights are bundled with the extension. The extension does not download or execute remote code. Optional GitHub/email/Discord/PayPal destinations are user-initiated external services, not executable-code dependencies.
+Select **No, I am not using remote code**. JavaScript, styles, fonts, enhancement shaders and weights are bundled with the extension. The extension does not download or execute remote code. Optional GitHub/email/Discord/Ko-fi destinations are user-initiated external services, not executable-code dependencies.
 
 ## Privacy practices — disclose local handling
 
@@ -140,7 +140,7 @@ The dashboard answers must match this table. Check them whenever this page or th
 | --- | --- | --- |
 | Personally identifiable information | No | No automatic collection of user identity. Voluntary support messages are covered separately in the policy. |
 | Health information | No | Not accessed for enhancement. |
-| Financial and payment information | No | Donation is handled by PayPal; the extension receives no payment details. |
+| Financial and payment information | No | Donation is handled by Ko-fi; the extension receives no payment details. |
 | Authentication information | No | No accounts, password/cookie collection or sign-in. |
 | Personal communications | No | Not read by the extension. |
 | Location | No | No geolocation collection. |
@@ -172,6 +172,7 @@ Use Chrome 121+ with a supported graphics context. No login is required. The sup
 
 | Version | Release prepared | Changes | Distribution |
 | --- | --- | --- | --- |
+| 0.8.6 | 2026-12-21 | Faster and sharper upscalers (Spatial Detail with EASU and RCAS; FSRCNNX fused, without its network where the display does not enlarge the video, Native badge), held drawings used to tell drawn from filmed video, no Anime4K suggestion, frame generation refinements. No new permissions. See CHANGELOG.md. | Not yet published |
 | 0.8.5 | 2026-12-12 | Steadier overlay positioning, more robust frame generation for drawn and filmed video, graphics card advisor, new dropdowns, Settings and Setup layout. No new permissions. See CHANGELOG.md. | [GitHub release](https://github.com/Lorcuz/WebScaly/releases/tag/v0.8.5); not yet uploaded to the store |
 | 0.8.0 | 2026-12-08 | Real-time frame generation (2×, 3×, 4×; Fast, Balanced, Quality; WebGPU), FPS counter, FG and FPS toolbar buttons, redesigned popup, Settings and Setup, Engine renamed Upscaler, full revocation of all-sites access when switching back to Ask for each website. No new permissions. See CHANGELOG.md. | [GitHub pre-release](https://github.com/Lorcuz/WebScaly/releases/tag/v0.8.0), superseded by 0.8.5 |
 | 0.7.0 | 2026-12-04 | One-click presets (Anime, Live action, Compressed, Custom), Deblock, draggable comparison split with badges and keyboard control, 2×/4× loupe, engine suggestion banner and ON* badge, per-engine settings, a slowdown offer instead of automatic quality drops, remembered embedded players, Copy diagnostics, Polish and Turkish (15 languages). No new permissions. See CHANGELOG.md. | Published on the Chrome Web Store · [GitHub release](https://github.com/Lorcuz/WebScaly/releases/tag/v0.7.0) |

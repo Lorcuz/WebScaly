@@ -83,9 +83,11 @@
   "frame_gen_reason_webgl": "Wymaga WebGPU, które jest tu niedostępne",
   "frame_gen_reason_error": "Nie udało się uruchomić na tej karcie graficznej",
   "toolbar_frame_gen": "Generowanie klatek",
-  "toolbar_frame_gen_help": "Płynniejszy ruch dzięki klatkom pośrednim: wyłączone, 2×, 3× lub 4×.",
+  "toolbar_frame_gen_help": "Płynniejszy ruch dzięki klatkom pośrednim: wybierz wyłączone, 2×, 3× lub 4×.",
   "toolbar_frame_gen_off": "Wył.",
   "toolbar_fps": "Licznik FPS",
   "toolbar_fps_help": "Pokazuj na filmie klatki na sekundę oryginału → wyświetlane.",
-  "toast_frame_gen": "Generowanie klatek · <b>{value}</b>"
+  "toast_frame_gen": "Generowanie klatek · <b>{value}</b>",
+  "toast_engine_skipped": "Włączono <b>{engine}</b>. Aby użyć {skipped}, wybierz go w okienku rozszerzenia.",
+  "toast_engine_confirm": "Aby użyć {skipped}, wybierz go w okienku rozszerzenia."
 }

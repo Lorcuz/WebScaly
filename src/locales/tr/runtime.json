@@ -83,9 +83,11 @@
   "frame_gen_reason_webgl": "WebGPU gerekiyor, burada kullanılamıyor",
   "frame_gen_reason_error": "Bu ekran kartında başlatılamadı",
   "toolbar_frame_gen": "Kare üretimi",
-  "toolbar_frame_gen_help": "Daha akıcı hareket: kapalı, ardından 2×, 3× ve 4× ara kare.",
+  "toolbar_frame_gen_help": "Daha akıcı hareket: kapalı, 2×, 3× veya 4× ara kare seçin.",
   "toolbar_frame_gen_off": "Kapalı",
   "toolbar_fps": "FPS sayacı",
   "toolbar_fps_help": "Videoda orijinal → gösterilen saniyedeki kare sayısını gösterir.",
-  "toast_frame_gen": "Kare üretimi · <b>{value}</b>"
+  "toast_frame_gen": "Kare üretimi · <b>{value}</b>",
+  "toast_engine_skipped": "<b>{engine}</b> açık. {skipped} kullanmak için açılır pencereden seçin.",
+  "toast_engine_confirm": "{skipped} kullanmak için açılır pencereden seçin."
 }

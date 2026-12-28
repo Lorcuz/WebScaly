@@ -83,9 +83,11 @@
   "frame_gen_reason_webgl": "Necesită WebGPU, care nu este disponibil aici",
   "frame_gen_reason_error": "Nu a putut porni pe această placă grafică",
   "toolbar_frame_gen": "Generare de cadre",
-  "toolbar_frame_gen_help": "Mișcare mai fluidă: dezactivată, apoi 2×, 3× și 4× cadre intermediare.",
+  "toolbar_frame_gen_help": "Mișcare mai fluidă: alegeți dezactivată, 2×, 3× sau 4× cadre intermediare.",
   "toolbar_frame_gen_off": "Nu",
   "toolbar_fps": "Contor FPS",
   "toolbar_fps_help": "Afișează pe videoclip cadrele pe secundă originale → afișate.",
-  "toast_frame_gen": "Generare de cadre · <b>{value}</b>"
+  "toast_frame_gen": "Generare de cadre · <b>{value}</b>",
+  "toast_engine_skipped": "<b>{engine}</b> activat. Pentru a folosi {skipped}, alege-l în fereastra extensiei.",
+  "toast_engine_confirm": "Pentru a folosi {skipped}, alege-l în fereastra extensiei."
 }

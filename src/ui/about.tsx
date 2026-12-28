@@ -1,9 +1,8 @@
-import { useState } from "react";
 import {
   IconBrandDiscord,
   IconBrandGithub,
+  IconCoffee,
   IconExternalLink,
-  IconHeart,
   IconLifebuoy,
   IconMail,
   IconNews,
@@ -14,7 +13,7 @@ import {
 import { t, type Key } from "../shared/i18n";
 import { useLocale } from "./i18n";
 import { CopyDiagnostics } from "./copy-diagnostics";
-import { SITE } from "./links";
+import { SITE, SUPPORT_URL } from "./links";
 
 /** webscaly.com pages: what WebScaly does, help, what changed and the privacy policy. */
 const WEB_LINKS: { href: string; icon: typeof IconWorldWww; label: Key }[] = [
@@ -27,7 +26,6 @@ const WEB_LINKS: { href: string; icon: typeof IconWorldWww; label: Key }[] = [
 
 export function About() {
   useLocale();
-  const [supportOpen, setSupportOpen] = useState(false);
   return (
     <div className="about">
       <section className="about-intro">
@@ -100,10 +98,10 @@ export function About() {
               </span>
               <IconExternalLink className="external-mark" size={16} stroke={1.7} aria-hidden="true" />
             </a>
-            <a className="contact-link" href="mailto:notlorcuz@gmail.com">
+            <a className="contact-link" href="mailto:lorcuz@webscaly.com">
               <IconMail size={20} stroke={1.7} aria-hidden="true" />
               <span>
-                <small>{t("about_email")}</small>notlorcuz@gmail.com
+                <small>{t("about_email")}</small>lorcuz@webscaly.com
               </span>
             </a>
             <a
@@ -125,32 +123,17 @@ export function About() {
             <h2>{t("about_support_title")}</h2>
             <p>{t("about_support_text")}</p>
           </header>
-          <button
-            className="btn"
-            aria-expanded={supportOpen}
-            aria-controls="support-qr"
-            onClick={() => setSupportOpen(!supportOpen)}
+          <a
+            className="btn kofi"
+            href={SUPPORT_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`${t("about_support_show")} ${t("link_new_tab")}`}
           >
-            <IconHeart size={18} stroke={1.7} aria-hidden="true" />
-            {supportOpen ? t("about_support_hide") : t("about_support_show")}
-          </button>
-          <div id="support-qr" hidden={!supportOpen}>
-            {supportOpen && (
-              // Show only the QR region of the supplied image, without altering its pixels.
-              <div
-                className="qr-window"
-                role="img"
-                aria-label={t("about_support_qr")}
-              >
-                <img
-                  src="./images/support-paypal.png"
-                  width="815"
-                  height="911"
-                  alt=""
-                />
-              </div>
-            )}
-          </div>
+            <IconCoffee size={18} stroke={1.7} aria-hidden="true" />
+            {t("about_support_show")}
+            <IconExternalLink className="external-mark" size={16} stroke={1.7} aria-hidden="true" />
+          </a>
         </section>
       </div>
       </div>

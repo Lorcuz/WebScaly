@@ -4,8 +4,11 @@ import prefilterWGSL from "./shaders/prefilter.wgsl?raw";
 import scaleWGSL from "./shaders/scale.wgsl?raw";
 import presentWGSL from "./shaders/present.wgsl?raw";
 import hintWGSL from "./shaders/hint.wgsl?raw";
+import cadenceWGSL from "./shaders/cadence.wgsl?raw";
+import { CADENCE_GRID } from "./cadence";
 import fsrcWGSL from "../vendor/FSRCNNX_x2_16-0-4-1.wgsl?raw";
 import fsrcManifest from "../vendor/FSRCNNX_x2_16-0-4-1.passes.json";
+import { fsrcPasses } from "./fsrcnnx-fusion";
 import { CNNx2M } from "../vendor/anime4k/pipelines/upscale/CNNx2M";
 import { CNNx2VL } from "../vendor/anime4k/pipelines/upscale/CNNx2VL";
 import { CNNSoftM } from "../vendor/anime4k/pipelines/restore/CNNSoftM";
@@ -102,15 +105,19 @@ class AnimeEngine implements UpscalingEngine {
 }
 const lumaShader = `
 @group(0) @binding(0) var src: texture_2d<f32>;
-@group(0) @binding(1) var out: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(1) var out: texture_storage_2d<FORMAT, write>;
 @compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) id: vec3u) {
  if(any(id.xy >= textureDimensions(out))) {return;}
  let c=textureLoad(src,vec2i(id.xy),0).rgb;
  textureStore(out,vec2i(id.xy),vec4f(dot(c,vec3f(0.2126,0.7152,0.0722)),0,0,1));
 }`;
+// Chroma recombination with the network's pixel shuffle fused in: the last network pass writes four sub-pixel
+// luma values per texel (a 2× depth-to-space, the manifest's "shuffle" pass), and this pass picks the one that
+// belongs to its output pixel. The value is the same half float the separate shuffle pass copied, so the picture
+// is exactly the same, without a 2×-size luma surface written and read back.
 const chromaShader = `
 @group(0) @binding(0) var src: texture_2d<f32>;
-@group(0) @binding(1) var luma: texture_2d<f32>;
+@group(0) @binding(1) var subpixel: texture_2d<f32>;
 @group(0) @binding(2) var out: texture_storage_2d<FORMAT, write>;
 @group(0) @binding(3) var samp: sampler;
 @compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) id: vec3u) {
@@ -118,9 +125,75 @@ const chromaShader = `
  let uv=(vec2f(id.xy)+0.5)/vec2f(d);
  let c=textureSampleLevel(src,samp,uv,0).rgb;
  let old=dot(c,vec3f(0.2126,0.7152,0.0722));
- let y=textureLoad(luma,vec2i(id.xy),0).r;
+ let v=textureLoad(subpixel,vec2i(id.xy/vec2u(2u)),0);
+ let ch=(id.x%2u)*2u+(id.y%2u);
+ var y=v.x;
+ if(ch==1u) {y=v.y;}
+ if(ch==2u) {y=v.z;}
+ if(ch==3u) {y=v.w;}
  textureStore(out,vec2i(id.xy),vec4f(clamp(c+vec3f(y-old),vec3f(0),vec3f(1)),1));
 }`;
+// Chroma guided by the network's luma (joint bilateral upsampling): the working frame's chroma (RGB minus its luma) is
+// gathered from the 4×4 working texels around the output pixel, weighted by distance and by how close each texel's
+// luma is to the network's luma at this pixel. Across an edge the chroma comes from the side whose brightness the
+// pixel has, so coloured edges follow the sharpened luma instead of smearing over the bilinear footprint.
+const guidedChromaShader = `
+@group(0) @binding(0) var src: texture_2d<f32>;
+@group(0) @binding(1) var subpixel: texture_2d<f32>;
+@group(0) @binding(2) var out: texture_storage_2d<FORMAT, write>;
+const LW = vec3f(0.2126, 0.7152, 0.0722);
+const SIGMA_S = SIGMAS;
+const SIGMA_R = SIGMAR;
+@compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) id: vec3u) {
+ let d=textureDimensions(out); if(any(id.xy>=d)) {return;}
+ let v=textureLoad(subpixel,vec2i(id.xy/vec2u(2u)),0);
+ let ch=(id.x%2u)*2u+(id.y%2u);
+ var y=v.x;
+ if(ch==1u) {y=v.y;}
+ if(ch==2u) {y=v.z;}
+ if(ch==3u) {y=v.w;}
+ let sd=vec2i(textureDimensions(src));
+ let pos=(vec2f(id.xy)+0.5)*vec2f(sd)/vec2f(d)-0.5;
+ let base=vec2i(floor(pos));
+ var sum=vec3f(0); var total=0.0;
+ for(var j=-1;j<=2;j++){ for(var i=-1;i<=2;i++){
+  let q=base+vec2i(i,j);
+  let c=textureLoad(src,clamp(q,vec2i(0),sd-1),0).rgb;
+  let l=dot(c,LW);
+  let o=vec2f(q)-pos;
+  let w=exp(-dot(o,o)/(2.0*SIGMA_S*SIGMA_S))*exp(-(l-y)*(l-y)/(2.0*SIGMA_R*SIGMA_R))+1e-6;
+  sum+=(c-vec3f(l))*w; total+=w;
+ }}
+ textureStore(out,vec2i(id.xy),vec4f(clamp(vec3f(y)+sum/total,vec3f(0),vec3f(1)),1));
+}`;
+/** Guided chroma: spatial sigma in working texels, range sigma in luma (0–1). Mutable for the lab's sweeps. */
+export const CHROMA_SIGMA: [number, number] = [1.2, 0.06];
+interface Program { key: string; code: string; label: string }
+const lumaProgram = (lumaFormat: GPUTextureFormat): Program => ({
+  key: `fsrcnnx:luma:${lumaFormat}`,
+  code: lumaShader.replace("FORMAT", lumaFormat),
+  label: "FSRCNNX RGB to luma",
+});
+const passKey = (fuse: boolean, i: number) => `fsrcnnx:pass:${fuse ? "fused" : "manifest"}:${i}`;
+function chromaProgram(format: string, chroma: EngineVariant["chroma"]): Program {
+  const guided = chroma === "guided";
+  return {
+    key: `fsrcnnx:chroma2:${format}:${guided ? `guided:${CHROMA_SIGMA.join(":")}` : "bilinear"}`,
+    code: guided
+      ? guidedChromaShader.replace("FORMAT", format).replace("SIGMAS", CHROMA_SIGMA[0].toFixed(3)).replace("SIGMAR", CHROMA_SIGMA[1].toFixed(3))
+      : chromaShader.replace("FORMAT", format),
+    label: "FSRCNNX chroma recombination",
+  };
+}
+const fsrcLumaFormat = (device: GPUDevice): GPUTextureFormat => (device.features.has("texture-formats-tier1") ? "r16float" : "rgba16float");
+function compileProgram(device: GPUDevice, p: Program) {
+  return cachedPipeline(
+    device,
+    p.key,
+    () => checkedShader(device, p.code, p.label),
+    (module) => device.createComputePipelineAsync({ label: p.label, layout: "auto", compute: { module, entryPoint: "main" } }),
+  );
+}
 class FsrcEngine implements UpscalingEngine {
   private owned: GPUTexture[] = [];
   private steps: {
@@ -134,6 +207,8 @@ class FsrcEngine implements UpscalingEngine {
     device: GPUDevice,
     input: GPUTexture,
     format: "rgba8unorm" | "rgba16float" = "rgba8unorm",
+    chroma: EngineVariant["chroma"] = "bilinear",
+    fuse = true,
   ): Promise<FsrcEngine> {
     const engine = new FsrcEngine();
     try {
@@ -152,28 +227,35 @@ class FsrcEngine implements UpscalingEngine {
       // and a rebuild for a new source size, a return from the background or an engine switch reuses it.
       const plans: { key: string; code: string; entries: GPUBindGroupEntry[]; width: number; height: number; label: string }[] = [];
       const [, allocated] = scoped(device, "FSRCNNX surfaces", () => {
-        const luma = make(input.width, input.height, "FSRCNNX luma");
+        // Luma only needs one channel (the network reads .r). Where the device offers write access to r16float
+        // storage (the texture-formats-tier1 feature, requested in device.ts when the adapter has it) the surface
+        // is r16float: the same half float as rgba16float at a quarter of the memory traffic, and it reads back as
+        // (y, 0, 0, 1) as before. Elsewhere it stays rgba16float, so the picture is the same on every device.
+        const lumaFormat = fsrcLumaFormat(device);
+        const luma = make(input.width, input.height, "FSRCNNX luma", lumaFormat);
         plans.push({
-          key: "fsrcnnx:luma",
-          code: lumaShader,
+          ...lumaProgram(lumaFormat),
           entries: [
             { binding: 0, resource: input.createView() },
             { binding: 1, resource: luma.createView() },
           ],
           width: input.width,
           height: input.height,
-          label: "FSRCNNX RGB to luma",
         });
-        const sections = fsrcWGSL.split(/\/\/==== ENTRY pass\d+[^\n]*\n/);
-        const header = sections.shift()!;
         const resources = new Map<string, GPUTexture>([["LUMA", luma]]);
-        let final = luma;
-        for (const [i, pass] of fsrcManifest.passes.entries()) {
+        // The manifest ends with the 2× pixel shuffle; the chroma pass below does it (see chromaShader). The last
+        // mapping layer runs fused into the residual layer (src/core/fsrcnnx-fusion.ts), bit-identical to the
+        // manifest's separate passes.
+        let shuffle: { source: GPUTexture; width: number; height: number } | undefined;
+        for (const [i, pass] of fsrcPasses(fsrcWGSL, fsrcManifest.passes, fuse).entries()) {
           const w = input.width * pass.widthMul,
             h = input.height * pass.heightMul;
           const inputs = pass.binds.map((name) => resources.get(name)!);
-          const saves = "saves" in pass ? pass.saves : [pass.save ?? "OUTPUT"];
-          const outputs = saves!.map((name) => {
+          if (pass.kind === "shuffle") {
+            shuffle = { source: inputs[0], width: w, height: h };
+            continue;
+          }
+          const outputs = pass.saves.map((name) => {
             // A name saved again (MODEL1-4, MODEL21-24) reuses its earlier surface: the previous content was
             // consumed by the pass in between, and no pass reads and writes the same surface.
             const old = resources.get(name!);
@@ -182,40 +264,30 @@ class FsrcEngine implements UpscalingEngine {
             return t;
           });
           plans.push({
-            key: `fsrcnnx:pass:${i}`,
-            code: header + sections[i],
+            key: passKey(fuse, i),
+            code: pass.code,
             entries: [...inputs, ...outputs].map((t, binding) => ({ binding, resource: t.createView() })),
             width: w,
             height: h,
-            label: `FSRCNNX pass ${i}`,
+            label: pass.label,
           });
-          final = outputs[0];
         }
-        engine.output = make(final.width, final.height, "FSRCNNX RGB", format);
+        if (!shuffle) throw new Error("FSRCNNX: the pass manifest has no pixel-shuffle pass");
+        engine.output = make(shuffle.width, shuffle.height, "FSRCNNX RGB", format);
+        const guided = chroma === "guided";
         plans.push({
-          key: `fsrcnnx:chroma:${format}`,
-          code: chromaShader.replace("FORMAT", format),
+          ...chromaProgram(format, chroma),
           entries: [
             { binding: 0, resource: input.createView() },
-            { binding: 1, resource: final.createView() },
+            { binding: 1, resource: shuffle.source.createView() },
             { binding: 2, resource: engine.output.createView() },
-            { binding: 3, resource: device.createSampler({ magFilter: "linear", minFilter: "linear" }) },
+            ...(guided ? [] : [{ binding: 3, resource: device.createSampler({ magFilter: "linear", minFilter: "linear" }) }]),
           ],
-          width: final.width,
-          height: final.height,
-          label: "FSRCNNX chroma recombination",
+          width: shuffle.width,
+          height: shuffle.height,
         });
       });
-      const pipelines = await Promise.all(
-        plans.map((p) =>
-          cachedPipeline(
-            device,
-            p.key,
-            () => checkedShader(device, p.code, p.label),
-            (module) => device.createComputePipelineAsync({ label: p.label, layout: "auto", compute: { module, entryPoint: "main" } }),
-          ),
-        ),
-      );
+      const pipelines = await Promise.all(plans.map((p) => compileProgram(device, p)));
       await allocated;
       const [, grouped] = scoped(device, "FSRCNNX bindings", () => {
         for (const [i, p] of plans.entries())
@@ -232,6 +304,16 @@ class FsrcEngine implements UpscalingEngine {
       engine.destroy();
       throw e;
     }
+  }
+  /**
+   * Compiles the network's pipelines into the per-device cache without allocating anything, so a later switch to
+   * enlarging (a video going fullscreen past its own size) only allocates surfaces. Failures are left to create().
+   */
+  static warm(device: GPUDevice, format: "rgba8unorm" | "rgba16float" = "rgba8unorm", chroma: EngineVariant["chroma"] = "bilinear", fuse = true) {
+    const programs: Program[] = [lumaProgram(fsrcLumaFormat(device)), chromaProgram(format, chroma)];
+    for (const [i, pass] of fsrcPasses(fsrcWGSL, fsrcManifest.passes, fuse).entries())
+      if (pass.kind !== "shuffle") programs.push({ key: passKey(fuse, i), code: pass.code, label: pass.label });
+    for (const p of programs) void compileProgram(device, p).catch(() => {});
   }
   encode(encoder: GPUCommandEncoder) {
     for (const step of this.steps) {
@@ -258,6 +340,8 @@ const SCALE_MODES: Record<Settings["quality"], number> = {
   balanced: 1,
   quality: 2,
 };
+/** scale.wgsl mode 3: EASU, the edge-adaptive upscaler Spatial Detail uses at every level. */
+const SPATIAL_SCALE_MODE = 3;
 export const HINT_SIZE = [96, 54] as const;
 const HINT_ROW = 512; // 96 pixels × 4 bytes, padded to the required 256-byte row alignment.
 function dispatch(
@@ -277,13 +361,39 @@ function dispatch(
 /**
  * Variants that change the picture and are not product settings. They exist so QA can measure alternatives
  * side by side in an internal study; production code never passes them, so the defaults below are
- * what users get.
+ * what users get. The defaults were chosen on 2026-12-19 by measurement (docs/PERFORMANCE.md, FSRCNNX).
  */
 export interface EngineVariant {
   /** Precision of FSRCNNX's recombined RGB output (default 8-bit, as shipped since 0.4). */
   fsrcnnxOutput?: "rgba8unorm" | "rgba16float";
-  /** When FSRCNNX would not enlarge (1:1): run the 2× network and reduce ("network", default) or skip it. */
+  /**
+   * When FSRCNNX would not enlarge (output no larger than the working frame): skip the network (default since
+   * 2026-12-19: prefilter and RCAS only, at the source's own size; see workingSize in renderer.ts) or run the 2×
+   * network and reduce its result, as before.
+   */
   fsrcnnxAtNative?: "network" | "skip";
+  /**
+   * Filter for reductions (display smaller than the enhanced picture); scale.wgsl `reduce`. Default: Catmull-Rom,
+   * widened to the reduction and anti-ringed, for FSRCNNX at Balanced and Quality; the four-tap box elsewhere.
+   */
+  reduce?: keyof typeof REDUCE_FILTERS;
+  /** FSRCNNX chroma: joint-bilateral guided by the network's luma (default) or bilinear from the working frame. */
+  chroma?: "bilinear" | "guided";
+  /** Sharpen for the neural engines: RCAS (default for FSRCNNX) or the contrast-adaptive sharpen (default for Anime4K). */
+  sharpen?: "cas" | "rcas";
+  /** FSRCNNX's last mapping layer fused into the residual layer (default, bit-identical) or the manifest's passes. */
+  fsrcnnxFuse?: boolean;
+}
+/** scale.wgsl `reduce` values. */
+export const REDUCE_FILTERS = { box: 0, lanczos: 1, catmull: 2, mitchell: 3 } as const;
+/** The reduction filter an engine and level use unless a variant says otherwise. */
+export function reduceFilter(s: Pick<Settings, "algorithm" | "quality">, variant: EngineVariant = {}): keyof typeof REDUCE_FILTERS {
+  return variant.reduce ?? (s.algorithm === "fsrcnnx" && s.quality !== "fast" ? "catmull" : "box");
+}
+/** Whether presentation sharpens with RCAS (Spatial Detail, FSRCNNX) or the contrast-adaptive sharpen (Anime4K). */
+export function sharpensWithRcas(s: Pick<Settings, "algorithm">, variant: EngineVariant = {}): boolean {
+  if (s.algorithm === "spatial") return true;
+  return (variant.sharpen ?? (s.algorithm === "fsrcnnx" ? "rcas" : "cas")) === "rcas";
 }
 /**
  * Per-frame pipeline: captured frame (work) → prefilter (denoise, deband) →
@@ -318,8 +428,18 @@ export class Enhancement {
     group: GPUBindGroup;
     busy: boolean;
   };
+  /** Block luma for the cadence measure (blockLuma): the pipeline, its output and readback slots. */
+  private cadence?: {
+    pipeline: GPUComputePipeline;
+    blocks: GPUBuffer;
+    group: GPUBindGroup;
+    slots: { buffer: GPUBuffer; busy: boolean }[];
+  };
+  private cadenceBuild?: Promise<void>;
   private destroyed = false;
   private output: readonly [number, number];
+  /** Whether initialize() was told to build FSRCNNX's network (the renderer's gate, fsrcnnxPath in renderer.ts). */
+  private network = false;
   constructor(
     private device: GPUDevice,
     width: number,
@@ -347,7 +467,12 @@ export class Enhancement {
       minFilter: "linear",
     });
   }
-  async initialize(format: GPUTextureFormat, upscale: boolean) {
+  /**
+   * `upscale`: the display enlarges the working frame (Anime4K adds its 2× stage). `network`: FSRCNNX runs its 2×
+   * network; the renderer decides it with a margin (FSRCNNX_GATE), so FSRCNNX may skip it while the display enlarges
+   * a little. Lab callers that pass only `upscale` get the network whenever the display enlarges.
+   */
+  async initialize(format: GPUTextureFormat, upscale: boolean, network = upscale) {
     await this.allocated;
     const device = this.device;
     const compute = (key: string, code: string, label: string) =>
@@ -394,8 +519,13 @@ export class Enhancement {
         throw e;
       });
     }
-    if (this.settings.algorithm === "fsrcnnx" && (upscale || this.variant.fsrcnnxAtNative !== "skip"))
-      this.neural = await FsrcEngine.create(this.device, this.pre, this.variant.fsrcnnxOutput);
+    // FSRCNNX is a 2× network: where it would not enlarge enough to help, it is skipped (the frame is cleaned and
+    // sharpened at its own size and enlarged, if at all, with EASU) unless a variant asks for the network.
+    this.network = network;
+    if (this.settings.algorithm === "fsrcnnx" && (network || this.variant.fsrcnnxAtNative === "network"))
+      this.neural = await FsrcEngine.create(this.device, this.pre, this.variant.fsrcnnxOutput, this.variant.chroma ?? "guided", this.variant.fsrcnnxFuse ?? true);
+    else if (this.settings.algorithm === "fsrcnnx")
+      FsrcEngine.warm(this.device, this.variant.fsrcnnxOutput, this.variant.chroma ?? "guided", this.variant.fsrcnnxFuse ?? true);
     const [, bound] = scoped(this.device, "Presentation bindings", () => this.bindPresentation());
     await bound;
     this.update(this.settings);
@@ -427,6 +557,19 @@ export class Enhancement {
   }
   get outputSize(): readonly [number, number] {
     return this.output;
+  }
+  /**
+   * Whether following a new display size needs a new pipeline rather than resize(): FSRCNNX builds its network only on
+   * the network path (the renderer's gate, fsrcnnxPath), so crossing the gate (windowed ↔ fullscreen) rebuilds.
+   */
+  rebuildsFor(path: "network" | "native"): boolean {
+    if (this.settings.algorithm !== "fsrcnnx" || this.variant.fsrcnnxAtNative === "network") return false;
+    return (path === "network") !== this.network;
+  }
+  /** FSRCNNX's path as built: "network" when its 2× network runs, "native" when it was skipped; undefined otherwise. */
+  get fsrcnnx(): "network" | "native" | undefined {
+    if (this.settings.algorithm !== "fsrcnnx") return undefined;
+    return this.neural ? "network" : "native";
   }
   private bindPresentation() {
     const enhanced = this.neural?.output ?? this.pre;
@@ -466,7 +609,17 @@ export class Enhancement {
     this.settings = s;
     const queue = this.device.queue;
     queue.writeBuffer(this.preParams, 0, new Float32Array([s.denoise, s.deband, s.deblock, 0]));
-    queue.writeBuffer(this.scaleParams, 0, new Uint32Array([SCALE_MODES[s.quality], 0, 0, 0]));
+    // Spatial Detail resamples with EASU and sharpens with RCAS at every level (the level sets how much); the neural
+    // engines keep the level's resampling filter. FSRCNNX sharpens with RCAS too, Anime4K with the contrast-adaptive
+    // sharpen (reduceFilter, sharpensWithRcas).
+    // FSRCNNX without its network enlarges (by at most FSRCNNX_GATE) with EASU, the upscaler its network was measured
+    // against; reductions take the reduction filter either way (scale.wgsl).
+    const easu = s.algorithm === "spatial" || (s.algorithm === "fsrcnnx" && !this.neural);
+    queue.writeBuffer(
+      this.scaleParams,
+      0,
+      new Uint32Array([easu ? SPATIAL_SCALE_MODE : SCALE_MODES[s.quality], REDUCE_FILTERS[reduceFilter(s, this.variant)], 0, 0]),
+    );
     queue.writeBuffer(
       this.presentParams,
       0,
@@ -479,6 +632,7 @@ export class Enhancement {
         s.brightness,
       ]),
     );
+    queue.writeBuffer(this.presentParams, 40, new Float32Array([sharpensWithRcas(s, this.variant) ? 1 : 0]));
   }
   /**
    * The inspection loupe: centre in 0–1 canvas coordinates, radius as a fraction of the canvas height and a
@@ -583,8 +737,75 @@ export class Enhancement {
       hint.busy = false;
     }
   }
+  /**
+   * The current working frame's block-mean luma (CADENCE_GRID, src/core/cadence.ts), read back without blocking
+   * rendering. The work is submitted before this returns, so it reads this frame even if the next one is captured
+   * before the readback resolves. Null while the pipeline is still being built, when every readback slot is busy, or on
+   * failure: the caller treats that frame as unmeasured.
+   */
+  blockLuma(): Promise<Float32Array | null> {
+    if (this.destroyed) return Promise.resolve(null);
+    const c = this.cadence;
+    if (!c) {
+      this.cadenceBuild ??= this.buildCadence().catch(() => {});
+      return Promise.resolve(null);
+    }
+    const slot = c.slots.find((s) => !s.busy);
+    if (!slot) return Promise.resolve(null);
+    slot.busy = true;
+    const encoder = this.device.createCommandEncoder();
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(c.pipeline);
+    pass.setBindGroup(0, c.group);
+    pass.dispatchWorkgroups(Math.ceil(CADENCE_GRID[0] / 8), Math.ceil(CADENCE_GRID[1] / 8));
+    pass.end();
+    encoder.copyBufferToBuffer(c.blocks, 0, slot.buffer, 0, slot.buffer.size);
+    this.device.queue.submit([encoder.finish()]);
+    return slot.buffer
+      .mapAsync(GPUMapMode.READ)
+      .then(() => {
+        const data = new Float32Array(slot.buffer.getMappedRange().slice(0));
+        slot.buffer.unmap();
+        return data;
+      })
+      .catch(() => null)
+      .finally(() => {
+        slot.busy = false;
+      });
+  }
+  private async buildCadence() {
+    const device = this.device;
+    const pipeline = await cachedPipeline(
+      device,
+      "core:cadence",
+      () => checkedShader(device, cadenceWGSL, "Cadence blocks"),
+      (module) => device.createComputePipelineAsync({ label: "Cadence blocks", layout: "auto", compute: { module, entryPoint: "main" } }),
+    );
+    if (this.destroyed) return;
+    const size = CADENCE_GRID[0] * CADENCE_GRID[1] * 4;
+    const blocks = device.createBuffer({ label: "Cadence blocks", size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    this.cadence = {
+      pipeline,
+      blocks,
+      group: device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: this.work.createView() },
+          { binding: 1, resource: { buffer: blocks } },
+        ],
+      }),
+      // Three frames may be in flight while their readbacks resolve.
+      slots: [0, 1, 2].map(() => ({
+        buffer: device.createBuffer({ label: "Cadence readback", size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }),
+        busy: false,
+      })),
+    };
+  }
   destroy() {
     this.destroyed = true;
+    this.cadence?.blocks.destroy();
+    this.cadence?.slots.forEach((s) => s.buffer.destroy());
+    this.cadence = undefined;
     this.neural?.destroy();
     this.work.destroy();
     this.pre.destroy();

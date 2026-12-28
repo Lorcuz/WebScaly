@@ -111,6 +111,8 @@ document.querySelector("#run")!.addEventListener("click", async () => {
         description: adapter.info.description,
         isFallbackAdapter: adapter.info.isFallbackAdapter,
       },
+      // What the device was created with (shader-f16 is requested when the adapter offers it).
+      deviceFeatures: [...device.features],
       conditions:
         "Synthetic texture; sequential queue fences; 5 warmups; no decode or frame generation",
       records,

@@ -319,7 +319,9 @@ describe("scene cuts", () => {
     [{ bad: 0.4, histogram: 0 }, true],
     [{ bad: 0.3, histogram: 0.5 }, true],
     [{ bad: 0.3, histogram: 0.1 }, false],
-    [{ bad: 0.1, histogram: 0.6 }, false],
+    [{ bad: 0.13, histogram: 0.7 }, true],
+    [{ bad: 0.1, histogram: 0.45 }, true],
+    [{ bad: 0.1, histogram: 0.44 }, false],
     [{ bad: 0.05, histogram: 0.9 }, false],
     [{ bad: 0, histogram: 0 }, false],
   ])("%o → %s", (stats, cut) => expect(isSceneCut(stats)).toBe(cut));

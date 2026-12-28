@@ -1,5 +1,33 @@
 # Compatibility validation
 
+## Live websites, 0.8.6 (21 December 2026)
+
+WebScaly 0.8.6 was loaded into installed Chrome 159 on Windows 11 with an NVIDIA GeForce RTX 4060 Ti, in one signed-out test profile, with test-only website grants, Spatial Detail and 2× frame generation. **Passed** means the WebGPU renderer stayed active over seven samples in about 12 seconds of playback at the video's own frame rate, stayed active after a 20-second seek (not tried on live streams), showed an interpolated rate with 2× frame generation and was removed when access was revoked while the video kept playing. **Blocked** means WebScaly reported that it cannot read the video. No DRM, sign-in, age gate or bot check was bypassed; consent banners were declined where a decline button was offered. Fullscreen, subtitles, comparison dragging and the compatibility player were not exercised. Where a public demo page no longer offers its player, the same library was checked on a local test page, as noted.
+
+| Website | Direct enhancement | Player | Evidence and limits |
+| --- | --- | --- | --- |
+| YouTube | Passed | Video element | One public video, 720p60, signed out; 2× reached 120 fps. |
+| Vimeo | Passed | Video element | 720p24. |
+| Twitch | Passed | Video element, live | 720p60 live channel; 2× reached about 117 to 120 fps. Seek not tested on the live stream. |
+| Dailymotion | Passed | Cross-origin frame (geo.dailymotion.com) | 480p30; 2× reached about 60 fps. Page and player websites both allowed. |
+| AnimeUnity / Vixcloud | Passed | Cross-origin frame (vixcloud.cc) | 480p24. Page and player websites both allowed. |
+| AnimeWorld | Blocked | Video in a frame of the same website | Media comes from another host without CORS, so the browser doesn't let it be read. It plays normally; the compatibility player wasn't tried. |
+| PeerTube (video.blender.org, framatube.org) | Passed | Video element | 2578×1080 24p and 720p24. |
+| Odysee | Passed | Video element | 720p60. |
+| Kick | Passed | Video element, live | 720p60 live channel; 2× reached 120 fps. |
+| Mux Player | Passed | Video in shadow DOM | 720p30. |
+| Cloudinary Video Player demo | Passed | Video element | 720p30 stream on a page with five players; one was enhanced. Tested 21 December on a different Cloudinary demo page from the 20 December check, so the two results are not a before and after. |
+| JW Player (jwx.com) | Passed | Video element | 1080p24 player on JW Player's own website, enhanced once scrolled into view. The former demo page no longer loads. |
+| Internet Archive | Blocked | Video in shadow DOM | Media comes from another host and the page doesn't ask for CORS, so the browser doesn't let it be read. It plays normally; the compatibility player wasn't tried. |
+| TED | Passed | Video element | 480p30. |
+| Wikimedia Commons | Passed | Video element | 1080p60 (Big Buck Bunny). |
+| Blender Foundation, Tears of Steel website | Passed | YouTube embed (cross-origin frame) | 360p24. Page and youtube.com both allowed. |
+| Streamable | Blocked | Video element | Media comes from another host and the page doesn't ask for CORS, so the browser doesn't let it be read. It plays normally; the compatibility player wasn't tried. |
+| hls.js demo | Passed | Video element | 1080p60 after the stream stepped up from 720p. |
+| Shaka Player | Passed | Video element | Unencrypted DASH sample, 576p25, played by the Shaka Player library on a local test page. |
+| Video.js (videojs.org) | Passed | Video element | 720p24. |
+| Plyr | Passed | Video element | 720p24 MP4 played by the Plyr library on a local test page. plyr.io now shows a Video.js player, which also passed (540p24). |
+
 ## Live websites, 0.8.5 (20 December 2026)
 
 A WebScaly 0.8.5 development build (newer than the published 0.8.5, with changes not yet released) was loaded into installed Chrome 159 on Windows 11 with an NVIDIA GeForce RTX 4060 Ti, in a fresh signed-out profile per website, with test-only website grants. **Passed** means the WebGPU renderer stayed active over seven samples in about 12 seconds of playback at the video's own frame rate, stayed active after pause and seek (not tried on live streams), showed an interpolated rate with 2× frame generation and was removed when access was revoked. **Blocked** means WebScaly reported that it cannot read the video. No DRM, sign-in, age gate or bot check was bypassed; consent banners were declined where a decline button was offered. Fullscreen, subtitles, comparison dragging and the compatibility player were not exercised.

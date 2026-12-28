@@ -83,9 +83,11 @@
   "frame_gen_reason_webgl": "Nécessite WebGPU, indisponible ici",
   "frame_gen_reason_error": "Démarrage impossible sur cette carte graphique",
   "toolbar_frame_gen": "Génération d'images",
-  "toolbar_frame_gen_help": "Mouvement plus fluide : désactivée, puis 2×, 3× et 4× images intermédiaires.",
+  "toolbar_frame_gen_help": "Mouvement plus fluide : choisissez désactivée, 2×, 3× ou 4× images intermédiaires.",
   "toolbar_frame_gen_off": "Non",
   "toolbar_fps": "Compteur FPS",
   "toolbar_fps_help": "Afficher sur la vidéo les images par seconde d'origine → affichées.",
-  "toast_frame_gen": "Génération d'images · <b>{value}</b>"
+  "toast_frame_gen": "Génération d'images · <b>{value}</b>",
+  "toast_engine_skipped": "<b>{engine}</b> activé. Pour utiliser {skipped}, choisissez-le dans la fenêtre de l’extension.",
+  "toast_engine_confirm": "Pour utiliser {skipped}, choisissez-le dans la fenêtre de l’extension."
 }

@@ -5,7 +5,7 @@
 // <select> (base-select) nor CSS anchor positioning can do this yet.
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { IconCheck, IconChevronDown } from "@tabler/icons-react";
-import { edge, keyIntent, page, placeMenu, step, typeahead } from "./dropdown-core";
+import { edge, keyIntent, page, placeMenu, step, triggerMoved, typeahead } from "./dropdown-core";
 
 export interface DropdownOption<T extends string | number> {
   value: T;
@@ -94,15 +94,18 @@ export function Dropdown<T extends string | number>({
     else if (option.offsetTop + option.offsetHeight > el.scrollTop + el.clientHeight)
       el.scrollTop = option.offsetTop + option.offsetHeight - el.clientHeight;
   }, [open, active]);
-  // While open: a press elsewhere, a scroll of anything behind the menu, a resize or leaving the window closes it.
+  // While open: a press elsewhere, a scroll behind the menu that moves its trigger, a resize or leaving the window closes it.
   useEffect(() => {
     if (!open) return;
     const outside = (e: PointerEvent) => {
       const target = e.target as Node;
       if (!trigger.current?.contains(target) && !list.current?.contains(target)) close(false);
     };
+    // Only a scroll that moved the trigger closes: scroll anchoring scrolls the page without moving it (triggerMoved).
+    const placed = trigger.current?.getBoundingClientRect();
     const scrolled = (e: Event) => {
-      if (!list.current?.contains(e.target as Node)) close(false);
+      const now = trigger.current?.getBoundingClientRect();
+      if (!list.current?.contains(e.target as Node) && (!placed || !now || triggerMoved(placed, now))) close(false);
     };
     const gone = () => close(false);
     document.addEventListener("pointerdown", outside, true);

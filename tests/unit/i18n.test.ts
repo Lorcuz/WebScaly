@@ -202,7 +202,9 @@ const TIGHT: Record<string, number> = {
   // One-click preset pills: four share one row of the 360 px popup.
   popup_pill_anime: 11, popup_pill_live: 11, popup_pill_stream: 11, popup_pill_custom: 11, toolbar_loupe: 12,
   // Popup buttons: Reload page sits alone in the no-video card; the slowdown pair wraps; Switch shares a line with the banner text.
-  popup_reload: 24, popup_slowdown_lower: 20, popup_slowdown_never: 22, popup_recommend_switch: 10,
+  // The live card's FSRCNNX "Native" badge shares the first line with the engine name and the Hold and Snapshot buttons.
+  popup_fsrcnnx_native: 10,
+  popup_reload: 24, popup_slowdown_lower: 20, popup_slowdown_switch: 28, popup_slowdown_never: 22, popup_recommend_switch: 10,
   // Frame generation in the popup's main stack: a short label beside Engine and Quality (at most 96 px), a four-way
   // selector, and the live card's badge, which shares a line with the frame rate.
   popup_frame_gen: 24, popup_frame_gen_quality: 14, frame_gen_off: 8, popup_fps_counter: 16, popup_frame_gen_short: 10,
@@ -256,7 +258,7 @@ describe.each(LOCALES.filter((l) => l !== "en"))("%s catalogs", (locale: Locale)
         const words = english
           ?.replace(/\{\w+\}|<\/?b>/g, " ")
           .split(/\s+/)
-          .filter((w) => /[a-z]{2,}/i.test(w) && !/^(WebScaly|Anime4K|FSRCNNX|WebGPU|WebGL|GPU|HUD|fps|ms|px|Chrome|DRM|JSON|PayPal|GitHub|Discord)\W*$/i.test(w));
+          .filter((w) => /[a-z]{2,}/i.test(w) && !/^(WebScaly|Anime4K|FSRCNNX|WebGPU|WebGL|GPU|HUD|fps|ms|px|Chrome|DRM|JSON|Ko-fi|GitHub|Discord)\W*$/i.test(w));
         if (english && words!.length >= 3)
           expect(value, `${key} is still English`).not.toBe(english);
         if (TIGHT[key]) expect([...value].length, `${key}: "${value}"`).toBeLessThanOrEqual(TIGHT[key]);

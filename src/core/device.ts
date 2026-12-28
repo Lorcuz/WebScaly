@@ -48,7 +48,11 @@ export function gpuDevice(): Promise<DeviceContext> {
         new Error("No compatible WebGPU adapter. Native playback remains available."),
         { key: "error_no_adapter" },
       );
-    const features: GPUFeatureName[] = ["timestamp-query"].filter((f) =>
+    // timestamp-query feeds the GPU-time readout. shader-f16 is requested whenever the adapter has it so that
+    // half-precision shaders can be added for lighter tiers; no shader uses it yet (the 16-0-4-1 network and
+    // every other pass compute in f32), so nothing changes on screen. texture-formats-tier1 allows writing
+    // r16float storage textures, which FSRCNNX's luma surface uses when present.
+    const features: GPUFeatureName[] = ["timestamp-query", "shader-f16", "texture-formats-tier1"].filter((f) =>
       adapter.features.has(f as GPUFeatureName),
     ) as GPUFeatureName[];
     const device = await adapter.requestDevice({

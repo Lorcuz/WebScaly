@@ -445,11 +445,39 @@ test("with no video found, the popup offers to reload this tab only", async () =
   }
 });
 
-test("an upscaler suggestion switches the upscaler in one click, and × hides it for this video", async () => {
+test("FSRCNNX running without its network says so beside the engine name, and only then", async () => {
+  await profile({ algorithm: "fsrcnnx" });
+  // The renderer reports what it built (Diagnostics.fsrcnnx); the selected upscaler stays FSRCNNX either way.
+  let popup = await fixedPopup(enhancing({ algorithm: "fsrcnnx", fsrcnnx: "native", resolution: "1280×720 → 1365×768" }));
+  const line = popup.getByRole("region", { name: "Live enhancement" }).locator(".label.engine");
+  await expect(line).toHaveText(/^WebGPU · FSRCNNX Quality\s*Native$/);
+  const badge = line.locator(".path-badge");
+  await expect(badge).toHaveAttribute("data-help", /without its network/);
+  await expect(popup.getByRole("radio", { name: "FSRCNNX" })).toBeChecked();
+  await popup.close();
+  popup = await fixedPopup(enhancing({ algorithm: "fsrcnnx", fsrcnnx: "network", resolution: "1280×720 → 1440×810" }));
+  await expect(popup.getByRole("region", { name: "Live enhancement" }).locator(".label.engine")).toHaveText("WebGPU · FSRCNNX Quality");
+  await expect(popup.locator(".path-badge")).toHaveCount(0);
+  await popup.close();
+  // Another engine never shows it, whatever the field says.
+  popup = await fixedPopup(enhancing({ algorithm: "spatial", fsrcnnx: "native" }));
+  await expect(popup.locator(".path-badge")).toHaveCount(0);
+  await popup.close();
+});
+
+test("camera footage on Anime4K suggests FSRCNNX in one click, × hides it for this video, and Anime4K is never suggested", async () => {
+  // Animation is never answered with a suggestion, whatever the status carries (content-hint.ts recommendEngine):
+  // camera footage was read as drawn in real playback, so pushing Anime4K was wrong too often.
   await profile({ algorithm: "spatial", strength: 0.42 });
-  const popup = await fixedPopup(enhancing({ hint: "animation", recommend: "anime4k" }));
+  let popup = await fixedPopup(enhancing({ hint: "animation", recommend: "anime4k" }));
+  await expect(popup.getByRole("region", { name: "Live enhancement" })).toBeVisible();
+  await expect(popup.getByRole("status", { name: "Upscaler suggestion" })).toHaveCount(0);
+  await expect(popup.getByText(/Anime4K is recommended/)).toHaveCount(0);
+  await popup.close();
+  await profile({ algorithm: "anime4k", strength: 0.42 });
+  popup = await fixedPopup(enhancing({ algorithm: "anime4k", hint: "live", recommend: "fsrcnnx" }));
   const banner = popup.getByRole("status", { name: "Upscaler suggestion" });
-  await expect(banner).toHaveText(/Anime detected: Anime4K is recommended\./);
+  await expect(banner).toHaveText(/Camera footage detected: FSRCNNX is recommended\./);
   // Above the Engine selector.
   const bannerBox = (await banner.boundingBox())!,
     engineBox = (await popup.getByRole("radiogroup", { name: "Upscaler" }).boundingBox())!;
@@ -459,21 +487,16 @@ test("an upscaler suggestion switches the upscaler in one click, and × hides it
     .poll(() => popup.evaluate(() => (window as any).tabMessages))
     .toEqual([[4242, { type: "webscaly:action", action: "dismiss-suggestion" }]]);
   await banner.getByRole("button", { name: "Switch" }).click();
-  await expect.poll(async () => (await stored()).sites[0].settings.algorithm).toBe("anime4k");
-  expect((await stored()).sites[0].settings.engines.spatial.strength).toBe(0.42);
+  await expect.poll(async () => (await stored()).sites[0].settings.algorithm).toBe("fsrcnnx");
+  expect((await stored()).sites[0].settings.engines.anime4k.strength).toBe(0.42);
   await expect(banner).toHaveCount(0);
-  await expect(popup.getByRole("radio", { name: "Anime4K" })).toBeChecked();
+  await expect(popup.getByRole("radio", { name: "FSRCNNX" })).toBeChecked();
   await popup.close();
-  // Camera footage on Anime4K suggests FSRCNNX.
-  await profile({ algorithm: "anime4k" });
-  const live = await fixedPopup(enhancing({ algorithm: "anime4k", hint: "live", recommend: "fsrcnnx" }));
-  await expect(live.getByRole("status", { name: "Upscaler suggestion" })).toHaveText(/Camera footage detected: FSRCNNX is recommended\./);
-  await live.close();
 });
 
 test("a slowdown is offered, never applied: Lower quality and Don't show again", async () => {
   await profile({ algorithm: "spatial", quality: "quality" });
-  let popup = await fixedPopup(enhancing({ slowdown: true, hint: "animation", recommend: "anime4k" }));
+  let popup = await fixedPopup(enhancing({ slowdown: true, hint: "live", recommend: "fsrcnnx" }));
   const offer = popup.getByRole("group", { name: "Slowdown" });
   await expect(popup.getByRole("region", { name: "Live enhancement" })).toContainText("Slowing down: the GPU can't keep up.");
   await expect(offer).toHaveAccessibleDescription("Slowing down: the GPU can't keep up.");
@@ -500,6 +523,16 @@ test("a slowdown is offered, never applied: Lower quality and Don't show again",
   popup = await fixedPopup(enhancing({ quality: "fast", slowdown: true }));
   await expect(popup.getByRole("region", { name: "Live enhancement" })).toBeVisible();
   await expect(popup.getByRole("group", { name: "Slowdown" })).toHaveCount(0);
+  await popup.close();
+});
+
+test("a slowdown on FSRCNNX offers a switch to Spatial Detail, not a level that changes nothing", async () => {
+  await profile({ algorithm: "fsrcnnx", ...TUNING.fsrcnnx.quality, quality: "quality" });
+  const popup = await fixedPopup(enhancing({ algorithm: "fsrcnnx", slowdown: true }));
+  const offer = popup.getByRole("group", { name: "Slowdown" });
+  await expect(offer.getByRole("button", { name: "Lower quality" })).toHaveCount(0);
+  await offer.getByRole("button", { name: "Switch to Spatial Detail" }).click();
+  await expect.poll(async () => (await stored()).sites[0].settings).toMatchObject({ algorithm: "spatial", ...TUNING.spatial.quality });
   await popup.close();
 });
 
@@ -554,6 +587,11 @@ test("each upscaler keeps its own settings, and Settings restores one upscaler's
 });
 
 /** The stored settings of the loopback test website. */
+/** Opens the toolbar's Frame Generation menu inside its frame and picks a multiplier (1 is Off). */
+const frameGen = async (toolbar: import("@playwright/test").FrameLocator, value: 1 | 2 | 3 | 4) => {
+  await toolbar.locator("#framegen").getByRole("combobox").click();
+  await toolbar.locator(`#framegen [role="option"][data-value="${value}"]`).click();
+};
 const siteSettings = async () =>
   ((await worker.evaluate(async () => (await chrome.storage.local.get("webscalyConfig")).webscalyConfig)) as { sites: { settings: Settings }[] })
     .sites[0].settings;
@@ -640,7 +678,7 @@ test("frame generation has its own box beside the upscaler's, shows its mode but
   await video.close();
 });
 
-test("the on-player toolbar cycles frame generation and toggles the FPS counter, with a confirmation on the video", async () => {
+test("the on-player toolbar picks frame generation directly and toggles the FPS counter, with a confirmation on the video", async () => {
   await worker.evaluate(
     async (c) => chrome.storage.local.set({ webscalyConfig: c }),
     { ...EMPTY, preferences: { ...EMPTY.preferences, welcomed: true }, sites: [{ origin, subdomains: false, settings: { ...DEFAULTS, controls: true } }] },
@@ -651,16 +689,28 @@ test("the on-player toolbar cycles frame generation and toggles the FPS counter,
   const player = video.locator("webscaly-player");
   await expect(player).toHaveAttribute("data-state", "active");
   const toolbar = video.frameLocator('iframe[src*="role=toolbar"]');
-  const fg = toolbar.locator("#framegen");
-  await expect(fg).toHaveAttribute("aria-label", "FG Off · Frame generation");
-  await expect(fg).toHaveText("FGOff");
-  for (const value of ["2×", "3×", "4×", "Off"]) {
-    await fg.click();
-    await expect(fg).toHaveAttribute("aria-label", `FG ${value} · Frame generation`);
-    await expect(player.locator(".toast")).toHaveText(`Frame generation · ${value}`);
+  const fg = toolbar.locator("#framegen").getByRole("combobox", { name: "Frame generation" });
+  const shown = toolbar.locator("#framegen .current");
+  await expect(shown).toHaveText("Off");
+  // Every multiplier is one choice away, in both directions; nothing is passed through on the way.
+  for (const [value, label] of [[4, "4×"], [1, "Off"], [2, "2×"], [3, "3×"], [1, "Off"]] as const) {
+    await frameGen(toolbar, value);
+    await expect(shown).toHaveText(label);
+    await expect(player.locator(".toast")).toHaveText(`Frame generation · ${label}`);
+    await expect.poll(async () => (await siteSettings()).frameGen).toBe(value);
   }
+  // Keyboard: Enter opens, arrows move, Escape closes without a change and keeps the focus on the button.
+  await fg.focus();
+  await fg.press("Enter");
+  await expect(fg).toHaveAttribute("aria-expanded", "true");
+  await fg.press("ArrowDown");
+  await fg.press("Escape");
+  await expect(fg).toHaveAttribute("aria-expanded", "false");
+  await expect(fg).toBeFocused();
   expect((await siteSettings()).frameGen).toBe(1);
-  await fg.click();
+  await fg.press("Enter");
+  await fg.press("ArrowDown");
+  await fg.press("Enter");
   await expect.poll(async () => (await siteSettings()).frameGen).toBe(2);
   const fps = toolbar.getByRole("button", { name: "FPS counter", exact: true });
   await expect(fps).toHaveAttribute("aria-pressed", "false");
@@ -669,4 +719,271 @@ test("the on-player toolbar cycles frame generation and toggles the FPS counter,
   await expect.poll(async () => (await siteSettings()).fpsCounter).toBe(true);
   await expect(player).toHaveAttribute("data-fps", /fps$/, { timeout: 10000 });
   await video.close();
+});
+
+test("a heavy choice the graphics card may not manage is confirmed before anything is saved", async () => {
+  // A test card profile in the session cache; detection itself is not replaced.
+  const card = (profile: object) => worker.evaluate(async (p) => chrome.storage.session.set({ webscalyGpu: p }), profile);
+  const weak = { kind: "known", name: "Test card", score: 12, vendor: "Intel", integrated: true };
+  const config = (patch: Partial<Settings>, language = "default") =>
+    worker.evaluate(async (c) => chrome.storage.local.set({ webscalyConfig: c }), {
+      ...EMPTY,
+      preferences: { ...EMPTY.preferences, welcomed: true, language },
+      sites: [{ origin, subdomains: false, settings: { ...DEFAULTS, adaptive: false, algorithm: "spatial", ...patch } }],
+    });
+  const saved = () =>
+    worker.evaluate(async () => ((await chrome.storage.local.get("webscalyConfig")).webscalyConfig as { sites: { settings: Settings }[] }).sites[0].settings);
+  const muted = () => worker.evaluate(async () => (await chrome.storage.local.get("webscalyLoadMuted")).webscalyLoadMuted ?? []);
+  await worker.evaluate(async () => chrome.storage.local.remove("webscalyLoadMuted"));
+  await config({});
+  await card(weak);
+  const video = await context.newPage();
+  await video.goto(url);
+  await video.evaluate(() => window.fixture.create(30, 1280));
+  const player = video.locator("webscaly-player");
+  await expect(player).toHaveAttribute("data-state", "active");
+  const tabId = await worker.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url === u)?.id, url);
+  const popup = await context.newPage();
+  await popup.setViewportSize({ width: 360, height: 600 });
+  await popup.goto(`chrome-extension://${id}/popup.html?tab=${tabId}`);
+  await expect(popup.locator(".stage .engine")).toContainText("Spatial");
+  const dialog = popup.getByRole("alertdialog");
+  const upscaler = popup.getByRole("radiogroup", { name: "Upscaler", exact: true });
+  const anime = upscaler.getByRole("radio", { name: /^Anime4K/ });
+
+  // Asked first: nothing is saved, loaded or swapped while the question is open, and Escape leaves it so.
+  await anime.click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("on Test card");
+  await expect(dialog).toContainText("Bottleneck: Upscaler");
+  await expect(dialog.getByRole("button", { name: "Do not activate" })).toBeFocused();
+  await popup.waitForTimeout(600);
+  expect((await saved()).algorithm).toBe("spatial");
+  await expect(popup.locator(".stage .engine")).toContainText("Spatial");
+  await expect(popup.locator(".switch-bar.on")).toHaveCount(0);
+  await popup.screenshot({ path: "test-results/popup-gate-anime4k.png" });
+  await popup.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(anime).not.toBeChecked();
+  expect((await saved()).algorithm).toBe("spatial");
+
+  // "Do not activate" with the box ticked still mutes that upscaler only.
+  await anime.click();
+  await dialog.getByRole("button", { name: "Activate anyway" }).click();
+  await expect.poll(async () => (await saved()).algorithm).toBe("anime4k");
+  await expect(popup.locator(".stage .engine")).toContainText("Anime4K");
+  expect(await muted()).toEqual([]);
+
+  // Lighter moves are never asked about.
+  await upscaler.getByRole("radio", { name: /^Spatial/ }).click();
+  await expect.poll(async () => (await saved()).algorithm).toBe("spatial");
+  await expect(dialog).toHaveCount(0);
+
+  // "Don't show again" is kept per upscaler.
+  await anime.click();
+  await dialog.getByRole("checkbox", { name: "Don't show again for Anime4K" }).check();
+  await dialog.getByRole("button", { name: "Activate anyway" }).click();
+  await expect.poll(muted).toEqual(["anime4k"]);
+  await upscaler.getByRole("radio", { name: /^Spatial/ }).click();
+  await anime.click();
+  await expect.poll(async () => (await saved()).algorithm).toBe("anime4k");
+  await expect(dialog).toHaveCount(0);
+  await upscaler.getByRole("radio", { name: /^Spatial/ }).click();
+  // Frame generation has its own key: muting an upscaler does not mute it.
+  await popup.getByRole("radiogroup", { name: "Frame generation" }).getByRole("radio", { name: "4×" }).click();
+  await expect(dialog.getByRole("checkbox", { name: "Don't show again for Frame Generation" })).toBeVisible();
+  await popup.keyboard.press("Escape");
+  expect((await saved()).frameGen).toBe(1);
+
+  // The reset control in Settings brings the muted question back.
+  const settings = await context.newPage();
+  await settings.goto(`chrome-extension://${id}/options.html?section=Behavior`);
+  await settings.getByRole("button", { name: "Reset warning confirmations" }).click();
+  await expect.poll(muted).toEqual([]);
+  await settings.screenshot({ path: "test-results/settings-behavior-reset.png" });
+  await settings.close();
+  await popup.bringToFront();
+  await anime.click();
+  await expect(dialog).toBeVisible();
+  await popup.keyboard.press("Escape");
+
+  // The on-video toolbar asks too, in its own frame.
+  await config({ controls: true });
+  const toolbar = video.frameLocator('iframe[title="WebScaly video controls"]');
+  await video.bringToFront();
+  await video.locator("webscaly-player").hover({ force: true }).catch(() => {});
+  await frameGen(toolbar, 4);
+  await expect(toolbar.getByRole("alertdialog")).toContainText("Frame Generation");
+  // While it is asked, the button still shows what runs.
+  await expect(toolbar.locator("#framegen .current")).toHaveText("Off");
+  await video.screenshot({ path: "test-results/toolbar-gate-framegen.png" });
+  await toolbar.getByRole("button", { name: "Do not activate" }).click();
+  await expect(toolbar.locator("#framegen .current")).toHaveText("Off");
+  expect((await saved()).frameGen).toBe(1);
+
+  // While 2× runs: a declined 3× or 4× keeps it and mutes nothing, and Off is one choice with no question.
+  await config({ controls: true, frameGen: 2 });
+  const running = toolbar.locator("#framegen .current");
+  await expect(running).toHaveText("2×");
+  for (const value of [3, 4, 3] as const) {
+    await video.locator("webscaly-player").hover({ force: true }).catch(() => {});
+    await frameGen(toolbar, value);
+    await toolbar.getByRole("button", { name: "Do not activate" }).click();
+    await expect(toolbar.getByRole("alertdialog")).toHaveCount(0);
+    await video.waitForTimeout(400);
+    await expect(running).toHaveText("2×");
+    expect((await saved()).frameGen).toBe(2);
+  }
+  expect(await muted()).toEqual([]);
+  await video.locator("webscaly-player").hover({ force: true }).catch(() => {});
+  await frameGen(toolbar, 1);
+  await expect.poll(async () => (await saved()).frameGen).toBe(1);
+  await expect(toolbar.getByRole("alertdialog")).toHaveCount(0);
+
+  for (const language of ["de", "ru", "pl", "pt-BR", "ja"]) {
+    await config({}, language);
+    await popup.bringToFront();
+    await popup.reload();
+    await expect(popup.locator("html")).toHaveAttribute("lang", language);
+    await popup.getByRole("radio", { name: /^Anime4K/ }).click();
+    await expect(dialog).toBeVisible();
+    const box = (await dialog.boundingBox())!;
+    expect(box.width, language).toBeLessThanOrEqual(360);
+    expect(box.height, language).toBeLessThanOrEqual(600);
+    expect(await popup.evaluate(() => document.documentElement.scrollWidth), language).toBeLessThanOrEqual(360);
+    await popup.screenshot({ path: `test-results/popup-gate-${language}.png` });
+    await popup.keyboard.press("Escape");
+  }
+
+  // A click made while the card is still being read waits for the answer; it does not skip the question.
+  await config({});
+  const early = await context.newPage();
+  await early.addInitScript(() => {
+    const session = chrome.storage.session,
+      get = session.get.bind(session);
+    (session as any).get = async (key: any) => {
+      if (key === "webscalyGpu") await new Promise((done) => setTimeout(done, 2500));
+      return get(key);
+    };
+  });
+  await early.goto(`chrome-extension://${id}/popup.html?tab=${tabId}`);
+  await early.getByRole("radio", { name: /^Anime4K/ }).click();
+  await early.waitForTimeout(600);
+  await expect(early.getByRole("alertdialog")).toHaveCount(0);
+  expect((await saved()).algorithm).toBe("spatial");
+  await expect(early.getByRole("alertdialog")).toBeVisible();
+  expect((await saved()).algorithm).toBe("spatial");
+  await early.keyboard.press("Escape");
+  await early.close();
+
+  // An unrecognised card is never asked about; a software renderer is, in red.
+  await card({ kind: "unknown" });
+  await config({});
+  await popup.reload();
+  await anime.click();
+  await expect.poll(async () => (await saved()).algorithm).toBe("anime4k");
+  await expect(dialog).toHaveCount(0);
+  await card({ kind: "software" });
+  await config({});
+  await popup.reload();
+  await expect(anime).not.toBeChecked();
+  await anime.click();
+  await expect(dialog).toHaveAttribute("data-level", "danger");
+  await popup.screenshot({ path: "test-results/popup-gate-software.png" });
+  await popup.keyboard.press("Escape");
+  await worker.evaluate(async () => chrome.storage.session.remove("webscalyGpu"));
+  await popup.close();
+  await video.close();
+});
+
+test("the RTX 4060 Ti is asked about 4× on the video, and again in the popup after declining", async () => {
+  const card = { kind: "known", name: "NVIDIA GeForce RTX 4060 Ti", score: 100, vendor: "NVIDIA" };
+  await worker.evaluate(async () => chrome.storage.local.remove("webscalyLoadMuted"));
+  await worker.evaluate(async (p) => chrome.storage.session.set({ webscalyGpu: p }), card);
+  await worker.evaluate(
+    async (c) => chrome.storage.local.set({ webscalyConfig: c }),
+    { ...EMPTY, preferences: { ...EMPTY.preferences, welcomed: true }, sites: [{ origin, subdomains: false, settings: { ...DEFAULTS, adaptive: false, algorithm: "anime4k" as const, quality: "quality" as const, controls: true } }] },
+  );
+  const video = await context.newPage();
+  await video.goto(url);
+  // 60 fps: over the budget by a wide margin, so the capture's frame-rate jitter cannot change the answer.
+  await video.evaluate(() => window.fixture.create(60, 1280));
+  const player = video.locator("webscaly-player");
+  await expect(player).toHaveAttribute("data-state", "active");
+  const toolbar = video.frameLocator('iframe[src*="role=toolbar"]');
+  await video.waitForTimeout(1500);
+  await frameGen(toolbar, 4);
+  const dialog = toolbar.getByRole("alertdialog");
+  await expect(dialog).toContainText("RTX 4060 Ti");
+  // Wholly visible on the page: the toolbar's frame grew to hold it.
+  await expect(dialog).toBeInViewport({ ratio: 1 });
+  expect((await siteSettings()).frameGen).toBe(1);
+  await dialog.getByRole("button", { name: "Do not activate" }).click();
+  expect((await siteSettings()).frameGen).toBe(1);
+  expect(await worker.evaluate(async () => (await chrome.storage.local.get("webscalyLoadMuted")).webscalyLoadMuted ?? [])).toEqual([]);
+  const tabId = await worker.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url === u)?.id, url);
+  const popup = await context.newPage();
+  await popup.setViewportSize({ width: 360, height: 600 });
+  await popup.goto(`chrome-extension://${id}/popup.html?tab=${tabId}`);
+  const fg = popup.getByRole("radiogroup", { name: "Frame generation" });
+  await fg.getByRole("radio", { name: /^Off/ }).click();
+  await fg.getByRole("radio", { name: "4×" }).click();
+  await expect(popup.getByRole("alertdialog")).toContainText("RTX 4060 Ti");
+  expect((await siteSettings()).frameGen).toBe(1);
+  await popup.keyboard.press("Escape");
+  await popup.close();
+  await video.close();
+  await worker.evaluate(async () => chrome.storage.session.remove("webscalyGpu"));
+});
+
+test("a click made before the video's status arrives is judged by that video, not by the reference", async () => {
+  // FSRCNNX 4× is fine for the reference (720p at 30 fps) and too much at 60 fps.
+  await worker.evaluate(async () => chrome.storage.session.set({ webscalyGpu: { kind: "known", name: "NVIDIA GeForce RTX 4060 Ti", score: 100, vendor: "NVIDIA" } }));
+  await worker.evaluate(
+    async (c) => chrome.storage.local.set({ webscalyConfig: c }),
+    { ...EMPTY, preferences: { ...EMPTY.preferences, welcomed: true }, sites: [{ origin, subdomains: false, settings: { ...DEFAULTS, adaptive: false, algorithm: "fsrcnnx" as const } }] },
+  );
+  const video = await context.newPage();
+  await video.goto(url);
+  await video.evaluate(() => window.fixture.create(60, 1280));
+  await expect(video.locator("webscaly-player")).toHaveAttribute("data-state", "active");
+  await video.waitForTimeout(2000);
+  const tabId = await worker.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url === u)?.id, url);
+  const popup = await context.newPage();
+  await popup.addInitScript(() => {
+    const send = chrome.runtime.sendMessage.bind(chrome.runtime) as (m: any) => Promise<unknown>;
+    (chrome.runtime as any).sendMessage = async (m: any) => {
+      if (m?.type === "webscaly:tab-status") await new Promise((done) => setTimeout(done, 2500));
+      return send(m);
+    };
+  });
+  await popup.goto(`chrome-extension://${id}/popup.html?tab=${tabId}`);
+  await popup.getByRole("radiogroup", { name: "Frame generation" }).getByRole("radio", { name: "4×" }).click();
+  await expect(popup.getByRole("alertdialog")).toBeVisible();
+  expect((await siteSettings()).frameGen).toBe(1);
+  await popup.keyboard.press("Escape");
+  await popup.close();
+  await video.close();
+  await worker.evaluate(async () => chrome.storage.session.remove("webscalyGpu"));
+});
+
+test("the confirmation on the video is written in the interface language", async () => {
+  await worker.evaluate(async () => chrome.storage.session.set({ webscalyGpu: { kind: "known", name: "Test card", score: 12, vendor: "Intel", integrated: true } }));
+  await worker.evaluate(
+    async (c) => chrome.storage.local.set({ webscalyConfig: c }),
+    { ...EMPTY, preferences: { ...EMPTY.preferences, welcomed: true, language: "it" as const }, sites: [{ origin, subdomains: false, settings: { ...DEFAULTS, adaptive: false, controls: true } }] },
+  );
+  const video = await context.newPage();
+  await video.goto(url);
+  await video.evaluate(() => window.fixture.create(30, 1280));
+  await expect(video.locator("webscaly-player")).toHaveAttribute("data-state", "active");
+  const toolbar = video.frameLocator('iframe[src*="role=toolbar"]');
+  await frameGen(toolbar, 4);
+  const dialog = toolbar.getByRole("alertdialog");
+  await expect(dialog).toContainText("questa scheda grafica");
+  await expect(dialog.getByRole("button", { name: "Non attivare" })).toBeVisible();
+  await video.screenshot({ path: "test-results/toolbar-gate-it.png" });
+  await dialog.locator(".load-gate-cancel").click();
+  await video.close();
+  await worker.evaluate(async () => chrome.storage.session.remove("webscalyGpu"));
 });

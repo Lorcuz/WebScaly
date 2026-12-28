@@ -229,13 +229,27 @@ describe("0.6 picture levels", () => {
       }
       // Stronger than the 0.5 default (0.35) everywhere; FSRCNNX is capped lower by its edge ringing (gpu-quality.ts).
       expect(quality.strength, engine).toBeGreaterThan(0.35);
-      if (engine !== "fsrcnnx") expect(quality.strength, engine).toBeGreaterThanOrEqual(0.75);
+      if (engine === "anime4k") expect(quality.strength, engine).toBeGreaterThanOrEqual(0.75);
     }
   });
-  it("default to the Quality level and a much stronger picture than 0.5", () => {
+  it("default to the Quality level; Spatial Detail's RCAS gains 1.11 / 1.66 / 2.27 (Sharpen 0.3 / 0.4 / 0.5)", () => {
     expect(DEFAULTS).toMatchObject(tuned("spatial", "quality"));
-    expect(DEFAULTS.strength).toBeGreaterThanOrEqual(0.85);
+    // RCAS gain k = 6 · s^1.4 (present.wgsl, webgl.ts). 0.9 (gain 5.2) was over-sharpened in live playback.
+    const gain = (s: number) => Math.round(6 * s ** 1.4 * 100) / 100;
+    expect(QUALITIES.map((q) => TUNING.spatial[q].strength)).toEqual([0.3, 0.4, 0.5]);
+    expect(QUALITIES.map((q) => gain(TUNING.spatial[q].strength))).toEqual([1.11, 1.66, 2.27]);
+    expect(DEFAULTS.strength).toBe(0.5);
     expect(PREFERENCES.levels).toEqual({ spatial: "quality", anime4k: "quality", fsrcnnx: "quality" });
+  });
+  it("keep a saved Spatial Detail sharpening (for example the old default 0.9) until the profile is reset", () => {
+    // Saved profiles store their strength explicitly; normalization keeps it, so only new profiles, Restore defaults
+    // and a level chosen again get the new default.
+    const saved = normalizeSettings({ ...DEFAULTS, strength: 0.9 });
+    expect(saved.strength).toBe(0.9);
+    const config = normalizeConfiguration({ version: 2, defaults: { ...DEFAULTS, strength: 0.9 }, sites: [] });
+    expect(config.defaults.strength).toBe(0.9);
+    expect(expandPicture(saved, { quality: "quality" })).toEqual({ quality: "quality" });
+    expect(expandPicture({ ...saved, quality: "balanced" }, { quality: "quality" })).toMatchObject({ strength: 0.5 });
   });
   it("apply an engine's level when the engine or quality changes, but never over explicit detail values", () => {
     const levels = { spatial: "quality", anime4k: "balanced", fsrcnnx: "fast" } as const;
@@ -328,11 +342,50 @@ describe("lower quality after a slowdown", () => {
     expect(lowerQuality({ ...DEFAULTS, quality: "fast", maxHeight: 360 })).toBeNull();
     expect(lowerQuality({ ...DEFAULTS, quality: "fast", maxHeight: 240 })).toBeNull();
   });
-  it("keeps Deblock and the remembered engines", () => {
+  it("keeps Deblock and the remembered engines when only a level changes", () => {
     const s = normalizeSettings({ ...expandPicture(DEFAULTS, { algorithm: "anime4k" }), ...DEFAULTS, algorithm: "anime4k", deblock: 0.4 });
     const lower = lowerQuality(s)!;
     expect(lower).not.toHaveProperty("deblock");
     expect(lower).not.toHaveProperty("engines");
+  });
+  it("Anime4K: Quality, Balanced, Fast, then Spatial Detail with its own remembered values", () => {
+    const anime = (quality: "fast" | "balanced" | "quality") => ({ ...DEFAULTS, ...expandPicture(DEFAULTS, { algorithm: "anime4k", quality }) });
+    expect(lowerQuality(anime("quality"))).toMatchObject({ quality: "balanced", ...TUNING.anime4k.balanced });
+    expect(lowerQuality(anime("balanced"))).toMatchObject({ quality: "fast", ...TUNING.anime4k.fast });
+    expect(lowerQuality(anime("fast"))).toMatchObject({ algorithm: "spatial", quality: "quality", ...TUNING.spatial.quality });
+    // The engine being left is remembered, so choosing it again brings its values back.
+    expect(lowerQuality({ ...anime("fast"), strength: 0.42 })!.engines).toMatchObject({ anime4k: { quality: "fast", strength: 0.42 } });
+  });
+  it("FSRCNNX goes straight to Spatial Detail: its network is the same at every level and its size is capped at 720p", () => {
+    const fsrcnnx = { ...DEFAULTS, ...expandPicture(DEFAULTS, { algorithm: "fsrcnnx" }) };
+    for (const quality of ["quality", "balanced", "fast"] as const)
+      for (const maxHeight of [2160, 1440, 1080, 720]) {
+        const lower = lowerQuality({ ...fsrcnnx, quality, maxHeight })!;
+        expect(lower).toMatchObject({ algorithm: "spatial" });
+        expect(lower).not.toHaveProperty("maxHeight");
+      }
+    // After the switch, Spatial Detail follows its own ladder: levels, then size limits, then nothing.
+    const after = { ...fsrcnnx, ...lowerQuality(fsrcnnx)! };
+    expect(after.algorithm).toBe("spatial");
+    expect(lowerQuality(after)).toMatchObject({ quality: "balanced" });
+    expect(lowerQuality({ ...after, quality: "fast", maxHeight: 360 })).toBeNull();
+  });
+  it("never offers a step that leaves the work unchanged", () => {
+    for (const algorithm of ["spatial", "anime4k", "fsrcnnx"] as const) {
+      let s: Settings = { ...DEFAULTS, ...expandPicture(DEFAULTS, { algorithm }), maxHeight: 2160 };
+      const seen: string[] = [];
+      for (let i = 0; i < 20; i++) {
+        const next = lowerQuality(s, false);
+        if (!next) break;
+        seen.push(JSON.stringify([next.algorithm ?? s.algorithm, next.quality ?? s.quality, next.maxHeight ?? s.maxHeight]));
+        // A size limit above 720p only matters to Spatial Detail (neural engines work at 720p at most).
+        if (next.maxHeight !== undefined) expect(s.algorithm).toBe("spatial");
+        s = { ...s, ...next };
+      }
+      expect(new Set(seen).size).toBe(seen.length);
+      expect(s.algorithm).toBe("spatial");
+      expect(s).toMatchObject({ quality: "fast", maxHeight: 360 });
+    }
   });
 });
 describe("frame generation settings", () => {

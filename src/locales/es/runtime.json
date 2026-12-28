@@ -83,9 +83,11 @@
   "frame_gen_reason_webgl": "Requiere WebGPU, que no está disponible aquí",
   "frame_gen_reason_error": "No se pudo iniciar en esta tarjeta gráfica",
   "toolbar_frame_gen": "Generación de fotogramas",
-  "toolbar_frame_gen_help": "Movimiento más fluido: desactivado y luego 2×, 3× y 4× fotogramas intermedios.",
+  "toolbar_frame_gen_help": "Movimiento más fluido: elija desactivado, 2×, 3× o 4× fotogramas intermedios.",
   "toolbar_frame_gen_off": "No",
   "toolbar_fps": "Contador de FPS",
   "toolbar_fps_help": "Muestra en el vídeo los fotogramas por segundo originales → mostrados.",
-  "toast_frame_gen": "Generación de fotogramas · <b>{value}</b>"
+  "toast_frame_gen": "Generación de fotogramas · <b>{value}</b>",
+  "toast_engine_skipped": "<b>{engine}</b> activado. Para usar {skipped}, elígelo en la ventana emergente.",
+  "toast_engine_confirm": "Para usar {skipped}, elígelo en la ventana emergente."
 }

@@ -261,7 +261,8 @@ export class WebGLSpatial {
         ["denoise", s.denoise],
         ["split", s.split],
         ["compare", compare ? 1 : 0],
-        ["bicubic", upscaling && s.quality !== "fast" ? 1 : 0],
+        // WebGL2 enlarges with EASU at every level; WebGL1 keeps Catmull-Rom from Balanced up.
+        ["bicubic", upscaling && (this.backend === "WebGL2" || s.quality !== "fast") ? 1 : 0],
         ["vibrance", s.vibrance],
         ["contrast", s.contrast],
         ["brightness", s.brightness],
@@ -389,7 +390,14 @@ function prefilterShader(precision: string) {
         c+=vec3(noise*deband*1.5/255.);}
       color=vec4(clamp(c,0.,1.),1.);}`;
 }
-/** WebGL2 pass 2: Catmull-Rom scaling, contrast-adaptive sharpening, colour, split and loupe. */
+/**
+ * WebGL2 pass 2 (Spatial Detail v2): EASU enlargement when enlarging (`bicubic` is the enlarging flag here), RCAS
+ * sharpening, colour, split and loupe. EASU and RCAS are AMD FidelityFX Super Resolution 1.0 (GPUOpen-Effects/
+ * FidelityFX-FSR, Copyright (c) 2021 Advanced Micro Devices, Inc., MIT License; see THIRD_PARTY_NOTICES.md), the
+ * same ports as scale.wgsl and present.wgsl. WebGL has no intermediate display-size surface here (that would be a
+ * third pass), so RCAS reads its four neighbours from the prefiltered picture one source texel away instead of one
+ * output pixel away, as the contrast-adaptive sharpen this replaces did.
+ */
 function presentShader(precision: string) {
   return `#version 300 es
     precision ${precision} float;
@@ -398,22 +406,56 @@ function presentShader(precision: string) {
     uniform float strength,denoise,split,compare,bicubic,vibrance,contrast,brightness;
     vec3 raw(vec2 at){vec2 p=region.xy+at*region.zw;return texture(image,clamp(p,texel*.5,vec2(1.)-texel*.5)).rgb;}
     vec3 pre(vec2 p){return texture(prefiltered,clamp(p,preTexel*.5,vec2(1.)-preTexel*.5)).rgb;}
+    vec3 ld(ivec2 p){return texelFetch(prefiltered,clamp(p,ivec2(0),textureSize(prefiltered,0)-1),0).rgb;}
+    float lum(vec3 c){return c.b*.5+(c.r*.5+c.g);}
     ${GRADE}
-    vec3 cubic(vec2 p){
-      vec2 pos=p/preTexel-.5,base=floor(pos),f=pos-base;vec3 sum=vec3(0.);float total=0.;
-      for(int j=-1;j<=2;j++){float wy=cr(float(j)-f.y);
-        for(int i=-1;i<=2;i++){float w=cr(float(i)-f.x)*wy;
-          sum+=pre((base+vec2(float(i),float(j))+.5)*preTexel)*w;total+=w;}}
-      return clamp(sum/total,0.,1.);}
+    vec3 easuSet(float w,float lA,float lB,float lC,float lD,float lE){
+      float dirX=lD-lB,lenX=clamp(abs(dirX)/max(max(abs(lD-lC),abs(lC-lB)),1e-9),0.,1.);lenX*=lenX;
+      float dirY=lE-lA,lenY=clamp(abs(dirY)/max(max(abs(lE-lC),abs(lC-lA)),1e-9),0.,1.);lenY*=lenY;
+      return vec3(dirX*w,dirY*w,(lenX+lenY)*w);}
+    vec4 easuTap(vec2 off,vec2 dir,vec2 len,float lob,float clp,vec3 c){
+      vec2 v=vec2(off.x*dir.x+off.y*dir.y,off.x*-dir.y+off.y*dir.x)*len;
+      float d2=min(dot(v,v),clp),wB=.4*d2-1.,wA=lob*d2-1.;wB*=wB;wA*=wA;wB=1.5625*wB-.5625;
+      float w=wB*wA;return vec4(c*w,w);}
+    vec3 easu(vec2 at){
+      vec2 pos=at/preTexel-.5,fp=floor(pos),pp=pos-fp;ivec2 o=ivec2(fp);
+      vec3 b=ld(o+ivec2(0,-1)),c=ld(o+ivec2(1,-1)),e=ld(o+ivec2(-1,0)),f=ld(o),g=ld(o+ivec2(1,0)),h=ld(o+ivec2(2,0));
+      vec3 i=ld(o+ivec2(-1,1)),j=ld(o+ivec2(0,1)),k=ld(o+ivec2(1,1)),l=ld(o+ivec2(2,1)),n=ld(o+ivec2(0,2)),q=ld(o+ivec2(1,2));
+      float bL=lum(b),cL=lum(c),eL=lum(e),fL=lum(f),gL=lum(g),hL=lum(h),iL=lum(i),jL=lum(j),kL=lum(k),lL=lum(l),nL=lum(n),qL=lum(q);
+      vec3 acc=easuSet((1.-pp.x)*(1.-pp.y),bL,eL,fL,gL,jL);
+      acc+=easuSet(pp.x*(1.-pp.y),cL,fL,gL,hL,kL);
+      acc+=easuSet((1.-pp.x)*pp.y,fL,iL,jL,kL,nL);
+      acc+=easuSet(pp.x*pp.y,gL,jL,kL,lL,qL);
+      vec2 dir=acc.xy;float len=acc.z,dirSq=dot(dir,dir),rsq=inversesqrt(max(dirSq,1e-12));
+      if(dirSq<1./32768.){rsq=1.;dir.x=1.;}
+      dir*=rsq;len*=.5;len*=len;
+      float stretch=dot(dir,dir)/max(abs(dir.x),abs(dir.y));
+      vec2 len2=vec2(1.+(stretch-1.)*len,1.-.5*len);
+      float lob=.5+((.25-.04)-.5)*len,clp=1./lob;
+      vec3 lo=min(min(f,g),min(j,k)),hi=max(max(f,g),max(j,k));
+      vec4 sum=easuTap(vec2(0.,-1.)-pp,dir,len2,lob,clp,b);
+      sum+=easuTap(vec2(1.,-1.)-pp,dir,len2,lob,clp,c);sum+=easuTap(vec2(-1.,1.)-pp,dir,len2,lob,clp,i);
+      sum+=easuTap(vec2(0.,1.)-pp,dir,len2,lob,clp,j);sum+=easuTap(vec2(0.,0.)-pp,dir,len2,lob,clp,f);
+      sum+=easuTap(vec2(-1.,0.)-pp,dir,len2,lob,clp,e);sum+=easuTap(vec2(1.,1.)-pp,dir,len2,lob,clp,k);
+      sum+=easuTap(vec2(2.,1.)-pp,dir,len2,lob,clp,l);sum+=easuTap(vec2(2.,0.)-pp,dir,len2,lob,clp,h);
+      sum+=easuTap(vec2(1.,0.)-pp,dir,len2,lob,clp,g);sum+=easuTap(vec2(1.,2.)-pp,dir,len2,lob,clp,q);
+      sum+=easuTap(vec2(0.,2.)-pp,dir,len2,lob,clp,n);
+      return min(hi,max(lo,sum.rgb/sum.w));}
     vec3 shade(vec2 at){
       if(compare>.5&&at.x<split)return raw(at);
-      vec3 c=bicubic>.5?cubic(at):pre(at);
-      if(strength<=0.)return grade(c);
-      vec3 n=pre(at-vec2(0.,preTexel.y)),s=pre(at+vec2(0.,preTexel.y)),e=pre(at+vec2(preTexel.x,0.)),w=pre(at-vec2(preTexel.x,0.));
-      vec3 lo=min(c,min(min(n,s),min(e,w))),hi=max(c,max(max(n,s),max(e,w)));
-      // Contrast-adaptive sharpening as in present.wgsl: less where local contrast is already high.
-      vec3 amount=sqrt(clamp(min(lo,1.-hi)/max(hi,vec3(1e-4)),0.,1.));
-      vec3 k=-amount*(strength*.2);
-      return grade(clamp((c+(n+s+e+w)*k)/(1.+4.*k),0.,1.));}
+      vec3 e=bicubic>.5?easu(at):pre(at);
+      if(strength<=0.)return grade(e);
+      // RCAS with its noise removal and the noise floor, as in present.wgsl.
+      vec3 b=pre(at-vec2(0.,preTexel.y)),h=pre(at+vec2(0.,preTexel.y)),f=pre(at+vec2(preTexel.x,0.)),d=pre(at-vec2(preTexel.x,0.));
+      vec3 mn4=min(min(b,d),min(f,h)),mx4=max(max(b,d),max(f,h));
+      vec3 hitMin=min(mn4,e)/(4.*max(mx4,vec3(1e-4))),hitMax=(1.-max(mx4,e))/min(4.*mn4-4.,vec3(-1e-4)),lobes=max(-hitMin,hitMax);
+      // Gain k = 6·s^1.4, lobe cap 6/28 = 0.2142857 (see present.wgsl).
+      float k=6.*pow(clamp(strength,1e-4,1.),1.4),amount=k/(1.+k)*(7./6.);
+      float lobe=max(-.2142857,min(max(lobes.r,max(lobes.g,lobes.b)),0.))*amount;
+      float bL=lum(b),dL=lum(d),eL=lum(e),fL=lum(f),hL=lum(h);
+      float nz=.25*(bL+dL+fL+hL)-eL,range=max(max(max(bL,dL),max(eL,fL)),hL)-min(min(min(bL,dL),min(eL,fL)),hL);
+      nz=clamp(abs(nz)/max(range,1e-4),0.,1.);
+      lobe*=(1.-.5*nz)*smoothstep(.011,.04,range);
+      return grade(clamp((lobe*(b+d+f+h)+e)/(4.*lobe+1.),0.,1.));}
     ${LOUPE_MAIN("color")}`;
 }

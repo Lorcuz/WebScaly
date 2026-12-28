@@ -102,6 +102,34 @@ test("near the bottom of a short window the menu opens above its trigger and sta
   await page.keyboard.press("Escape");
 });
 
+test("content growing above an open menu (scroll anchoring) leaves it open; scrolling the page closes it", async ({ page }) => {
+  // Stacked layout: the preview sits above the settings. Its caption gains a line when the preview reports its
+  // graphics backend (late on a slow first load), Chrome's scroll anchoring scrolls the page to keep the controls
+  // still, and that scroll event used to close a menu opened a moment before (dropdown.spec.ts:84 failed so).
+  await open(page, 1100, 620);
+  const box = page.getByRole("combobox", { name: "Output height limit", exact: true });
+  await box.scrollIntoViewIfNeeded();
+  await box.click();
+  const list = await listboxOf(box);
+  await expect(list).toBeVisible();
+  const before = await page.evaluate(() => scrollY);
+  const triggerBefore = (await box.boundingBox())!;
+  await page.evaluate(async () => {
+    const caption = document.querySelector<HTMLElement>(".screen .caption")!;
+    caption.append(document.createElement("br"), "One more line");
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  });
+  // The page scrolled by itself (anchoring) and the trigger stayed where it was: the menu stays open.
+  expect(await page.evaluate(() => scrollY)).toBeGreaterThan(before);
+  expect(Math.abs((await box.boundingBox())!.y - triggerBefore.y)).toBeLessThanOrEqual(1);
+  await page.waitForTimeout(100);
+  await expect(list).toBeVisible();
+  await expect(box).toHaveAttribute("aria-expanded", "true");
+  // A scroll that moves the trigger still closes it.
+  await page.mouse.wheel(0, 120);
+  await expect(list).toBeHidden();
+});
+
 test("frame generation shows the graphics card advice, and the hardware notice while it is on", async ({ page }) => {
   await open(page);
   const card = page.locator("section", { has: page.locator("#fg-title") });

@@ -83,9 +83,11 @@
   "frame_gen_reason_webgl": "Needs WebGPU, which is not available here",
   "frame_gen_reason_error": "Could not start on this graphics card",
   "toolbar_frame_gen": "Frame generation",
-  "toolbar_frame_gen_help": "Smoother motion: Off, then 2×, 3× and 4× in-between frames.",
+  "toolbar_frame_gen_help": "Smoother motion: choose Off, 2×, 3× or 4× in-between frames.",
   "toolbar_frame_gen_off": "Off",
   "toolbar_fps": "FPS counter",
   "toolbar_fps_help": "Show original → shown frames per second on the video.",
-  "toast_frame_gen": "Frame generation · <b>{value}</b>"
+  "toast_frame_gen": "Frame generation · <b>{value}</b>",
+  "toast_engine_skipped": "<b>{engine}</b> on. To use {skipped}, choose it in the popup.",
+  "toast_engine_confirm": "To use {skipped}, choose it in the popup."
 }

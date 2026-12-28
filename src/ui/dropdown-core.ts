@@ -22,6 +22,16 @@ export interface Placement {
   /** Whether the menu opens above the trigger (not enough room below and more above). */
   up: boolean;
 }
+/**
+ * Whether the trigger moved on screen since the menu was placed (more than `tolerance` px on either axis). An open
+ * menu closes when the page behind it is scrolled, but not every scroll event is the reader's: Chrome's scroll
+ * anchoring scrolls the page by itself to keep what is on screen still when content above it changes size (Settings'
+ * preview caption gains a line when the preview reports its graphics backend, 18 px in the stacked layout), and then
+ * the trigger has not moved at all. Closing on that event closed menus right after they opened.
+ */
+export function triggerMoved(before: Pick<Box, "top" | "left">, after: Pick<Box, "top" | "left">, tolerance = 1): boolean {
+  return Math.abs(after.top - before.top) > tolerance || Math.abs(after.left - before.left) > tolerance;
+}
 /** Space kept between the trigger and the menu, and between the menu and the viewport's edges. */
 export const GAP = 4;
 export const MARGIN = 8;

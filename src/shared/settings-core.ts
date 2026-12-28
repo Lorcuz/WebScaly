@@ -111,13 +111,19 @@ export interface Tuning {
 // Chosen on real 360p footage at 1080p output: crisper edges without halos, flat areas cleaned before
 // sharpening so noise is not amplified, and gradients debanded. Anime4K already draws hard lines, so it
 // sharpens less and cleans flat colour more; FSRCNNX keeps more of the camera's own texture. FSRCNNX's network
-// already overshoots hard edges, so its sharpening is capped where the GPU matrix keeps ringing ≤ 30 levels with
-// margin (src/lab/gpu-quality.ts; Quality 0.6 already measured 29.5 on the reference GPU).
+// already overshoots hard edges, so its sharpening stays where the GPU matrix keeps ringing ≤ 30 levels with margin
+// (src/lab/gpu-quality.ts; with the old contrast-adaptive sharpen Quality 0.6 measured 29.5 on the reference GPU; with
+// RCAS since 2026-12-19 the Quality default 0.5 measures 24.7).
 export const TUNING: Record<Algorithm, Record<Quality, Tuning>> = {
   spatial: {
-    fast: { strength: 0.5, denoise: 0.12, deband: 0.1 },
-    balanced: { strength: 0.7, denoise: 0.2, deband: 0.2 },
-    quality: { strength: 0.9, denoise: 0.25, deband: 0.3 },
+    // Spatial Detail v2 (EASU + RCAS, src/core/shaders): the sharpen is stronger than the old CAS at the same
+    // slider value, so the flat-area denoise is lower; it only softens low-contrast texture, which is what the
+    // sharpen is there to bring out, and RCAS removes isolated noise itself. RCAS's gain is k = 6 · s^1.4
+    // (present.wgsl, webgl.ts): 1.11 / 1.66 / 2.27 at these defaults. The earlier 0.5 / 0.7 / 0.9 (gains 2.3 / 3.6 /
+    // 5.2) looked over-sharpened in live playback; 0.5 (2.27) was the visual sweet spot, so it is now Quality's.
+    fast: { strength: 0.3, denoise: 0.08, deband: 0.1 },
+    balanced: { strength: 0.4, denoise: 0.12, deband: 0.2 },
+    quality: { strength: 0.5, denoise: 0.15, deband: 0.3 },
   },
   anime4k: {
     fast: { strength: 0.4, denoise: 0.2, deband: 0.2 },
@@ -125,9 +131,12 @@ export const TUNING: Record<Algorithm, Record<Quality, Tuning>> = {
     quality: { strength: 0.75, denoise: 0.3, deband: 0.45 },
   },
   fsrcnnx: {
-    fast: { strength: 0.35, denoise: 0.1, deband: 0.1 },
-    balanced: { strength: 0.5, denoise: 0.15, deband: 0.2 },
-    quality: { strength: 0.55, denoise: 0.2, deband: 0.3 },
+    // Since 2026-12-19 FSRCNNX sharpens with RCAS (present.wgsl) instead of the contrast-adaptive sharpen. 0.3 / 0.4 /
+    // 0.5 give the same fine detail as the earlier 0.35 / 0.5 / 0.55 with CAS (within 3% on synthetic film at
+    // 720p → 1440p) while flat and compressed areas gain about 12% less noise; RCAS never overshoots the cross's range.
+    fast: { strength: 0.3, denoise: 0.1, deband: 0.1 },
+    balanced: { strength: 0.4, denoise: 0.15, deband: 0.2 },
+    quality: { strength: 0.5, denoise: 0.2, deband: 0.3 },
   },
 };
 export const LEVELS: EngineLevels = { spatial: "quality", anime4k: "quality", fsrcnnx: "quality" };
@@ -181,9 +190,13 @@ export function expandPicture(current: Settings, patch: Partial<Settings>, level
  * Fast; at 3× and 4× it goes straight to Fast, because Balanced costs more GPU time than Quality there
  * (docs/PERFORMANCE.md). With Anime4K or FSRCNNX the multiplier goes
  * first: every generated frame runs the network again (2–3 ms at 720p on a mid-range card), so one frame
- * fewer per video frame saves far more than a lighter interpolation mode (0.1–0.5 ms). Then the next lighter
- * quality level (with its detail settings), then the next lower size limit. Null when nothing lighter is
- * left (Fast at 360p).
+ * fewer per video frame saves far more than a lighter interpolation mode (0.1–0.5 ms). Then the picture, and
+ * every step must make the work lighter:
+ *  - Anime4K: Quality → Balanced → Fast (each level is a lighter network), then Spatial Detail.
+ *  - FSRCNNX: straight to Spatial Detail. Its network is the same at every level, and its working size is
+ *    capped at 720p whatever the size limit, so a lower level or a limit above 720p would save nothing.
+ *  - Spatial Detail: Quality → Balanced → Fast, then the next lower size limit.
+ * Null when nothing lighter is left (Spatial Detail at Fast and 360p).
  */
 export function lowerQuality(s: Settings, interpolating = s.frameGen > 1): Partial<Settings> | null {
   if (interpolating && s.frameGen > 1) {
@@ -191,7 +204,9 @@ export function lowerQuality(s: Settings, interpolating = s.frameGen > 1): Parti
     if (s.frameGenQuality !== "fast") return { frameGenQuality: s.frameGenQuality === "quality" && s.frameGen === 2 ? "balanced" : "fast" };
     if (s.frameGen > 2) return { frameGen: (s.frameGen - 1) as FrameMultiplier };
   }
+  if (s.algorithm === "fsrcnnx") return expandPicture(s, { algorithm: "spatial" });
   if (s.quality !== "fast") return expandPicture(s, { quality: s.quality === "quality" ? "balanced" : "fast" });
+  if (s.algorithm === "anime4k") return expandPicture(s, { algorithm: "spatial" });
   const height = HEIGHT_STEPS.find((h) => h < s.maxHeight);
   return height ? { maxHeight: height } : null;
 }
@@ -297,6 +312,12 @@ export function pictureOf(settings: Partial<Settings>): Partial<Picture> {
       (picture as Record<string, unknown>)[key] = settings[key];
   return picture;
 }
+/**
+ * The settings a player may need a moment to apply: engine, level, sizes and frame generation. Two equal keys mean
+ * a running player already shows the choice; sliders are not part of it (they apply at once).
+ */
+export const switchKey = (s: Pick<Settings, "algorithm" | "quality" | "maxHeight" | "scale" | "frameGen" | "frameGenQuality">) =>
+  [s.algorithm, s.quality, s.maxHeight, s.scale, s.frameGen, s.frameGen > 1 ? s.frameGenQuality : ""].join("|");
 export const BUILTIN_PRESETS: readonly {
   id: string;
   name: string;

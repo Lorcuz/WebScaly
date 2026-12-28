@@ -1,6 +1,6 @@
 # WebScaly Privacy Policy
 
-Last updated: 4 December 2026. Applies to WebScaly 0.4.1 and later versions, including 0.7.0. This update describes the remembered embedded players and Copy diagnostics added in 0.7.0; nothing else changed in how data is handled.
+Last updated: 28 December 2026. Applies to WebScaly 0.4.1 and later versions, including 0.7.0. This update describes the remembered embedded players and Copy diagnostics added in 0.7.0; nothing else changed in how data is handled.
 
 WebScaly enhances video on your device, on websites you approve. It does not send your videos or browsing activity to the developer, run analytics, sell data or use cloud processing. You do not need an account.
 
@@ -11,6 +11,7 @@ WebScaly enhances video on your device, on websites you approve. It does not sen
 - **Snapshots.** When you choose Snapshot, the current enhanced frame is saved as a PNG through Chrome's normal download, on your device only. WebScaly never takes snapshots on its own.
 - **Settings.** Enhancement preferences (including each engine's own picture settings), the interface language, approved sites and presets are saved in the extension's local browser storage. They are not synced to a WebScaly account or a remote server.
 - **Remembered embedded players.** When you allow a page and then its embedded player, WebScaly stores the two website origins as a pair (at most 100 pairs) in local extension storage, so the popup can show the player's step on your next visit. A pair is forgotten when either website is removed or its access is revoked. Pairs are not included in configuration exports.
+- **Graphics card.** To warn about choices that are likely too heavy, and for the advice in Setup and Settings, WebScaly reads the graphics card name your browser reports. It is matched on your device; the result is kept in session storage until the browser closes, and which warnings you asked not to see again are kept in local extension storage. Neither is sent anywhere.
 - **Diagnostics.** Current player state, processing timings, errors and browser/GPU capabilities can be displayed locally to help troubleshoot. Copy diagnostics places a short plain-text summary on your clipboard only when you ask; it leaves out website addresses, tab titles, browsing history and file paths. WebScaly does not send diagnostic reports automatically.
 - **Battery state.** If you turn on Battery saver, WebScaly checks whether the device is charging so it can use lighter processing while unplugged. The charging state is not stored.
 - **Interface language.** WebScaly reads Chrome's display language to show its interface in the same language, unless you choose another one in Settings. It is used only on your device.
@@ -34,9 +35,9 @@ You can edit settings and remove website access in the interface. A configuratio
 
 ## Optional contact and donation services
 
-GitHub, email and Discord links open only when you choose them. The PayPal QR is bundled locally and appears only when you choose Support WebScaly. Scanning it opens PayPal through your chosen app. WebScaly does not receive or store your payment information.
+GitHub, email, Discord and Ko-fi links open only when you choose them. **Support WebScaly on Ko-fi** opens ko-fi.com in a new tab; nothing is loaded from Ko-fi before that, and any payment is handled by Ko-fi and its payment providers under their own policies. WebScaly does not receive or store your payment information.
 
-If you contact the maintainer, the email address or Discord identity, message and attachments you voluntarily send are received through that service and used to answer your request. Share only the details needed to resolve the issue. Public GitHub issue content is visible to others. The provider's privacy policy applies: [Google](https://policies.google.com/privacy), [Discord](https://discord.com/privacy), [PayPal](https://www.paypal.com/webapps/mpp/ua/privacy-full), and [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement). WebScaly does not contact these services automatically for video enhancement.
+If you contact the maintainer, the email address or Discord identity, message and attachments you voluntarily send are received through that service and used to answer your request. Share only the details needed to resolve the issue. Public GitHub issue content is visible to others. The provider's privacy policy applies: [Zoho](https://www.zoho.com/privacy.html), [Discord](https://discord.com/privacy), [Ko-fi](https://more.ko-fi.com/privacy), and [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement). WebScaly does not contact these services automatically for video enhancement.
 
 ## Limited use
 
@@ -44,4 +45,4 @@ WebScaly's use of information received through browser permissions is limited to
 
 ## Changes and contact
 
-This policy will be updated here if data handling changes. Privacy questions or requests relating to information you voluntarily sent for support can be emailed to **notlorcuz@gmail.com**. The maintainer is **Lorenzo Gresio (Lorcuz)**.
+This policy will be updated here if data handling changes. Privacy questions or requests relating to information you voluntarily sent for support can be emailed to **lorcuz@webscaly.com**. The maintainer is **Lorenzo Gresio (Lorcuz)**.

@@ -66,6 +66,12 @@ struct Stats {
 // This pair's forward field and the pair before's backward field (finest level).
 @group(0) @binding(10) var forwardNow: texture_2d<f32>;
 @group(0) @binding(11) var backwardBefore: texture_2d<f32>;
+// This pair's backward field (finest level).
+@group(0) @binding(13) var backwardNow: texture_2d<f32>;
+// Per finest texel, for synthesis (fg-synth.wgsl): whether its forward (r) and backward (g) vectors continue the pair
+// before's motion (see CONTINUES) and whether it changes in place (b, see IN_PLACE). Valid for the pair once decide has
+// set repaired[3].
+@group(0) @binding(12) var continuesOut: texture_storage_2d<rgba8unorm, write>;
 
 // The same drawing from P to A: the patch's mean channel step below STILL and its largest below STILL_PEAK (lossy
 // video and grain change a held picture by a few levels, every pixel independently).
@@ -93,6 +99,75 @@ const WEIGHT = 64.0;
 const SURE = 0.03;
 const BROKEN = 0.75;
 const SURE_SHARE = 0.002;
+// CONTINUES: whether a texel's vector continues the motion that brought its content from P (the pair before's backward
+// vector there, reversed for the forward field) to within 2 field texels or 30% of its length, as BROKEN tests. What moves
+// keeps its motion from one pair to the next; a vector that a repeated pattern lends to static content does not: the
+// digits of a counter or a timecode that change in place, matched a whole character away where the same glyph stands,
+// jump from no motion in one pair to that character's distance in the next. Synthesis lets a sure vector draw moving
+// content over flat static pixels only where it continues (fg-synth.wgsl, STATIC_FROM).
+fn breaks(f: vec2f, g: vec2f) -> bool { return length(f + g) > max(2.0 * SCALE, 0.3 * length(f)); }
+// Whether texel q's forward (x) and backward (y) vectors continue the pair before's motion.
+fn continuesAt(q: vec2i) -> vec2f {
+  let before = textureLoad(backwardBefore, q, 0).xy;
+  return vec2f(select(0.0, 1.0, !breaks(textureLoad(forwardNow, q, 0).xy, before)), select(0.0, 1.0, !breaks(-textureLoad(backwardNow, q, 0).xy, before)));
+}
+// IN_PLACE: content that changes where it stands (a counter's or timecode's digits, a subtitle replaced by the next): block
+// matching lends it a repeated glyph's alias (+24 / −72 px on the 24p test pattern, src/lab/gpu-kodi.ts) that does not
+// continue the pair before's motion. A texel whose vectors do not continue (either way) is marked in place where the
+// reliable motion around it is none: of 24 texels 8, 16 and 24 px away whose vectors continue both ways, at least
+// STILL_AROUND and more than those that move have no motion (static overlay content). Thin bars over black, whose noisy
+// vectors may not continue, are surrounded by reliable moving texels and stay unmarked. Synthesis shows the nearer frame
+// as it is where a marked texel's pixel changes (fg-synth.wgsl).
+const STILL_AROUND = 3.0;
+fn stillAround(p: vec2i, last: vec2i) -> bool {
+  var still = 0.0;
+  var moving = 0.0;
+  for (var k = 0; k < 24; k++) {
+    let angle = f32(k & 7) * 0.7853982 + f32(k / 8) * 0.2617994;
+    let radius = 8.0 * f32(k / 8 + 1) / SCALE;
+    let q = clamp(p + vec2i(round(radius * vec2f(cos(angle), sin(angle)))), vec2i(0), last);
+    let c = continuesAt(q);
+    if (min(c.x, c.y) < 0.5) { continue; }
+    if (length(textureLoad(forwardNow, q, 0).xy) < 0.5) { still += 1.0; } else { moving += 1.0; }
+  }
+  return still >= STILL_AROUND && still > moving;
+}
+// QUIET_AROUND: the same ring read in pixels. When several neighbouring digits change at once (a timecode rolling over
+// from 09 to 10), the ring lands in the other changing digits and in black that block matching gave the same alias, so
+// no texel around continues and the test above fails. A texel is also in place when all of these hold: its own content
+// did not change from P to A (it was still and changes now); the picture around it was still from P to A too, in its
+// pixels and in the pair before's motion (at least STILL_BEFORE of the ring's points; bars or a camera that move every
+// frame carry motion there, even in black between bars); at least QUIET_AROUND of the
+// ring's points show the same pixels in P, A and B; and block matching gave it a vector of at least ALIAS field texels
+// (a glyph's alias, a character away: small real motion after a hold, bending fingers or drifting caustics, keeps its
+// interpolation). Texels whose ring would reach past the picture's edge are left out: there the ring reads clamped
+// pixels, and content leaving the picture looked still around.
+const QUIET_AROUND = 12.0;
+const STILL_BEFORE = 20.0;
+const ALIAS = 4.0;
+fn quietAround(p: vec2i, dims: vec2f) -> bool {
+  let centre = (vec2f(p) + 0.5) * SCALE;
+  if (any(centre < vec2f(25.0)) || any(centre > dims - 25.0)) { return false; }
+  var quiet = 0.0;
+  var before = 0.0;
+  for (var k = 0; k < 24; k++) {
+    let angle = f32(k & 7) * 0.7853982 + f32(k / 8) * 0.2617994;
+    let radius = 8.0 * f32(k / 8 + 1);
+    let uv = ((vec2f(p) + 0.5) * SCALE + radius * vec2f(cos(angle), sin(angle))) / dims;
+    let a = textureSampleLevel(imageA, linearSampler, uv, 0.0).rgb;
+    let then = peak(abs(textureSampleLevel(imageP, linearSampler, uv, 0.0).rgb - a));
+    // Still before in pixels and in motion: black between moving bars keeps its pixels but carries the row's motion.
+    let q = clamp(vec2i(floor(uv * dims / SCALE)), vec2i(0), vec2i(ceil(dims / SCALE)) - 1);
+    if (then <= CHANGE && length(textureLoad(backwardBefore, q, 0).xy) < 0.5) {
+      before += 1.0;
+      if (peak(abs(textureSampleLevel(imageB, linearSampler, uv, 0.0).rgb - a)) <= CHANGE) { quiet += 1.0; }
+    }
+  }
+  return quiet >= QUIET_AROUND && before >= STILL_BEFORE;
+}
+fn aliased(p: vec2i) -> bool {
+  return max(length(textureLoad(forwardNow, p, 0).xy), length(textureLoad(backwardNow, p, 0).xy)) >= ALIAS * SCALE;
+}
 
 fn peak(c: vec3f) -> f32 { return max(c.r, max(c.g, c.b)); }
 
@@ -136,6 +211,9 @@ fn mark(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
       then = max(then, peak(abs(textureSampleLevel(imageP, linearSampler, uv, 0.0).rgb - a[i])));
     }
     if (then > CHANGE) { atomicAdd(&beforeWeight, u32(round(then * WEIGHT))); }
+    let on = continuesAt(vec2i(id.xy));
+    let inPlace = min(on.x, on.y) < 0.5 && (stillAround(vec2i(id.xy), vec2i(size) - 1) || (then <= CHANGE && now > CHANGE && aliased(vec2i(id.xy)) && quietAround(vec2i(id.xy), dims)));
+    textureStore(continuesOut, vec2i(id.xy), vec4f(on, select(0.0, 1.0, inPlace), 1.0));
     if (now > CHANGE) {
       // With no dominant motion there is no camera move to test.
       let moving = length(m) >= 0.5;
@@ -161,7 +239,7 @@ fn mark(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
       let g = textureLoad(backwardBefore, vec2i(id.xy), 0);
       if (f.w >= SURE && g.w >= SURE) {
         atomicAdd(&sure, 1u);
-        if (length(f.xy + g.xy) > max(2.0 * SCALE, 0.3 * length(f.xy))) { atomicAdd(&broken, 1u); }
+        if (breaks(f.xy, g.xy)) { atomicAdd(&broken, 1u); }
       }
     }
   }
@@ -189,4 +267,6 @@ fn decide() {
   let size = ceil(vec2f(textureDimensions(imageA)) / SCALE);
   let sure = f32(atomicLoad(&counts[6]));
   if (sure >= SURE_SHARE * size.x * size.y && f32(atomicLoad(&counts[7])) >= BROKEN * sure) { atomicStore(&repaired[1], 1u); }
+  // The continuity map is written for this pair (fg-synth.wgsl reads it only then).
+  atomicStore(&repaired[3], 1u);
 }

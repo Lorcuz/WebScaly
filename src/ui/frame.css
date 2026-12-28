@@ -79,12 +79,12 @@ button.loupe .zoom {
   color: var(--accent);
 }
 /* Frame generation: "FG" and the multiplier; the multiplier takes the accent while one is on. */
-button.fg {
+.dropdown.fg .dropdown-trigger {
   gap: 4px;
   padding: 0 8px;
   font-variant-numeric: tabular-nums;
 }
-button.fg .tag {
+.fg .tag {
   padding: 1px 4px;
   border: 1px solid var(--line);
   border-radius: 4px;
@@ -92,15 +92,14 @@ button.fg .tag {
   letter-spacing: 0.4px;
   line-height: 1.2;
 }
-button.fg .value {
-  min-width: 2.1em;
+.fg .dropdown-value {
   font-weight: 600;
-  text-align: left;
+  font-variant-numeric: tabular-nums;
 }
-button.fg.on {
+.fg.on .dropdown-trigger {
   color: var(--accent);
 }
-button.fg.on .tag {
+.fg.on .tag {
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
 }
 button.power {
@@ -248,11 +247,11 @@ main[data-narrow="1"] .comparison span {
    stay in the popup. */
 main:is([data-compact="1"], [data-compact="2"], [data-compact="3"], [data-compact="4"]) :is(.power span, .sep),
 main:is([data-compact="2"], [data-compact="3"], [data-compact="4"]) :is(#quality, #fps),
-main:is([data-compact="3"], [data-compact="4"]) :is(#engine, .fg .value),
+main:is([data-compact="3"], [data-compact="4"]) :is(#engine, .fg .dropdown-value, .fg .dropdown-chevron),
 main[data-compact="4"] #framegen {
   display: none;
 }
-main:is([data-compact="3"], [data-compact="4"]) button.fg {
+main:is([data-compact="3"], [data-compact="4"]) .dropdown.fg .dropdown-trigger {
   padding: 0 6px;
 }
 .comparison .after {
@@ -306,3 +305,8 @@ main:is([data-compact="3"], [data-compact="4"]) button.fg {
 :root:lang(zh-TW) body { font-family: Inter, "Microsoft JhengHei UI", "Microsoft JhengHei", "PingFang TC", system-ui, sans-serif; }
 :root:lang(ko) body { word-break: keep-all; }
 :root:lang(ja) body { word-break: auto-phrase; line-break: strict; }
+
+/* The toolbar frame reaches over the video only to hold the dialog: no dimming rectangle there. */
+body dialog.load-gate::backdrop {
+  background: transparent;
+}

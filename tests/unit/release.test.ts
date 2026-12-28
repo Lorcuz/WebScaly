@@ -25,7 +25,7 @@ it("the store description matches its copy, names every interface language and s
   for (const language of ["English", "German", "Spanish", "French", "Italian", "Japanese", "Korean", "Polish", "Portuguese",
     "Romanian", "Russian", "Turkish", "Chinese"])
     expect(description, language).toContain(language);
-  // No blanket "open source" claim: WebScaly's own code is MIT, the FSRCNNX material LGPL-3.0-or-later.
+  // No blanket licensing label for the whole package: WebScaly's own code is MIT, the FSRCNNX material LGPL-3.0-or-later.
   expect(description).not.toMatch(/open[- ]source/i);
   for (const text of [description, readme]) {
     expect(text).toContain("MIT License");

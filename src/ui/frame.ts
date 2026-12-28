@@ -9,6 +9,10 @@ import { subscribeLocale, t } from "../shared/i18n";
 import { localizeTree } from "../shared/i18n-dom";
 import { startLanguage } from "./i18n-page";
 import { DomDropdown } from "./dropdown-dom";
+import { confirmLoad, gpuProfile } from "./load-gate";
+import { readConfiguration } from "../shared/storage";
+import type { VideoFacts } from "../shared/gpu-gate";
+import { expandPicture, type Settings } from "../shared/settings";
 const params = new URLSearchParams(location.hash.slice(1)),
   token = params.get("token"),
   role = params.get("role"),
@@ -17,19 +21,8 @@ const root = document.querySelector<HTMLElement>("#controls")!;
 /** The toolbar's menus, and the room (px) the open one needs below the bar (0 while none is open). */
 const dropdowns = new Map<string, DomDropdown>();
 let menuRoom = 0;
-/**
- * Frame generation cycles Off → 2× → 3× → 4×. The button reads "FG 2×"; its name starts with that text and
- * adds what it is, so speech input and screen readers agree with what is shown.
- */
-let multiplier = 1;
-const labelFrameGen = () => {
-  const button = document.getElementById("framegen");
-  if (!button) return;
-  const value = multiplier > 1 ? `${multiplier}×` : t("toolbar_frame_gen_off");
-  button.querySelector(".value")!.textContent = value;
-  button.setAttribute("aria-label", `FG ${value} · ${t("toolbar_frame_gen")}`);
-  button.classList.toggle("on", multiplier > 1);
-};
+/** The settings and video of the last state message, for the confirmation before a heavier choice. */
+let current: Settings | undefined, video: VideoFacts | undefined;
 const icon = (path: string) =>
   `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`;
 const ICONS = {
@@ -58,7 +51,7 @@ if (
     root.innerHTML = `<button id="toggle" class="power" data-t-aria-label="toolbar_enhance" data-t-title="toolbar_enhance_help">${ICONS.power}<span>WebScaly</span></button>
       <span class="sep" aria-hidden="true"></span>
       <span id="engine"></span><span id="quality"></span>
-      <button id="framegen" class="text fg" data-t-title="toolbar_frame_gen_help"><span class="tag" aria-hidden="true">FG</span><b class="value"></b></button>
+      <span id="framegen"></span>
       <button id="fps" class="text" aria-pressed="false" data-t-aria-label="toolbar_fps" data-t-title="toolbar_fps_help">FPS</button>
       <span class="sep" aria-hidden="true"></span>
       <button id="compare" class="icon" data-t-aria-label="toolbar_compare" data-t-title="toolbar_compare_help">${ICONS.compare}</button>
@@ -67,10 +60,25 @@ if (
       <button id="loupe" class="icon loupe" aria-pressed="false" data-t-aria-label="toolbar_loupe" data-t-title="toolbar_loupe_help">${ICONS.loupe}<b class="zoom" aria-hidden="true"></b></button>
       <button id="snapshot" class="icon" data-t-aria-label="toolbar_snapshot" data-t-title="toolbar_snapshot_help">${ICONS.snapshot}</button>
       <button id="fullscreen" class="icon" data-t-aria-label="toolbar_fullscreen" data-t-title="toolbar_fullscreen_help">${ICONS.fullscreen}</button>`;
-    for (const action of ["toggle", "compare", "hud", "snapshot", "fullscreen", "loupe", "framegen", "fps"])
+    for (const action of ["toggle", "compare", "hud", "snapshot", "fullscreen", "loupe", "fps"])
       document
         .getElementById(action)!
         .addEventListener("click", () => send(action));
+    /** Whether a choice may be sent: a heavier one the graphics card may not manage is confirmed here first. */
+    const allowed = async (patch: Partial<Settings>) => {
+      const before = current;
+      // Nothing is sent before the page has said what runs: it could not be checked.
+      if (!before) return false;
+      const levels = await readConfiguration().then((c) => c.preferences.levels).catch(() => undefined);
+      return confirmLoad(before, { ...before, ...expandPicture(before, patch, levels) }, {
+        video,
+        // The frame is only as tall as the bar: it makes room for the dialog, and stays visible meanwhile.
+        reserve: (height) => {
+          if (height) send("focus", true);
+          return reserve(height);
+        },
+      });
+    };
     const original = document.getElementById("original")!;
     const hold = (on: boolean) => {
       original.setAttribute("aria-pressed", String(on));
@@ -103,9 +111,17 @@ if (
         const wait = () => (innerHeight >= need || performance.now() - since > 400 ? done() : requestAnimationFrame(wait));
         requestAnimationFrame(wait);
       });
+    // The menu keeps showing what runs until the choice is allowed; the page's next state shows the new one.
+    const choose = async (action: "engine" | "quality" | "framegen", key: "algorithm" | "quality" | "frameGen", value: string) => {
+      const picked = key === "frameGen" ? (Number(value) as Settings["frameGen"]) : value;
+      if (current) dropdowns.get(action)!.value = String(current[key]);
+      if (await allowed({ [key]: picked })) send(action, picked);
+    };
     const menus: [string, DomDropdown][] = [
-      ["engine", new DomDropdown([{ value: "spatial", key: "engine_spatial_short" }, { value: "anime4k", text: "Anime4K" }, { value: "fsrcnnx", text: "FSRCNNX" }], "toolbar_engine", (v) => send("engine", v), { reserve })],
-      ["quality", new DomDropdown([{ value: "fast", key: "quality_fast" }, { value: "balanced", key: "quality_balanced" }, { value: "quality", key: "quality_quality" }], "toolbar_quality", (v) => send("quality", v), { reserve })],
+      ["engine", new DomDropdown([{ value: "spatial", key: "engine_spatial_short" }, { value: "anime4k", text: "Anime4K" }, { value: "fsrcnnx", text: "FSRCNNX" }], "toolbar_engine", (v) => void choose("engine", "algorithm", v), { reserve })],
+      ["quality", new DomDropdown([{ value: "fast", key: "quality_fast" }, { value: "balanced", key: "quality_balanced" }, { value: "quality", key: "quality_quality" }], "toolbar_quality", (v) => void choose("quality", "quality", v), { reserve })],
+      // Every multiplier and Off are one choice away. The sizes read the same in every language.
+      ["framegen", new DomDropdown([{ value: "1", key: "toolbar_frame_gen_off" }, { value: "2", text: "2×" }, { value: "3", text: "3×" }, { value: "4", text: "4×" }], "toolbar_frame_gen", (v) => void choose("framegen", "frameGen", v), { reserve })],
     ];
     for (const [id, menu] of menus) {
       menu.root.id = id;
@@ -113,6 +129,10 @@ if (
       document.getElementById(id)!.replaceWith(menu.root);
       dropdowns.set(id, menu);
     }
+    const fg = dropdowns.get("framegen")!.root;
+    fg.classList.add("fg");
+    fg.querySelector("button")!.insertAdjacentHTML("afterbegin", '<span class="tag" aria-hidden="true">FG</span>');
+    fg.querySelector("button")!.dataset.tTitle = "toolbar_frame_gen_help";
   } else {
     root.className = "compare";
     root.innerHTML =
@@ -164,6 +184,8 @@ if (
       return;
     const s = e.data.settings;
     if (!s || typeof s.enabled !== "boolean") return;
+    current = s as Settings;
+    video = e.data.video as VideoFacts | undefined;
     const available = Number(e.data.available);
     if (available > 0 && available !== lastAvailable) {
       lastAvailable = available;
@@ -181,8 +203,11 @@ if (
       ["fps", "fpsCounter"],
     ])
       document.getElementById(id)?.setAttribute("aria-pressed", String(s[key]));
-    multiplier = [1, 2, 3, 4].includes(s.frameGen) ? s.frameGen : 1;
-    labelFrameGen();
+    const generation = dropdowns.get("framegen");
+    if (generation) {
+      generation.value = String([1, 2, 3, 4].includes(s.frameGen) ? s.frameGen : 1);
+      generation.root.classList.toggle("on", s.frameGen > 1);
+    }
     root.dataset.state = typeof e.data.state === "string" ? e.data.state : "";
     root.dataset.reason = typeof e.data.reason === "string" ? e.data.reason : "";
     for (const [id, key] of [
@@ -209,16 +234,15 @@ if (
   const relabel = () => {
     localizeTree(root);
     for (const menu of dropdowns.values()) menu.paint();
-    labelFrameGen();
     document.title = t("toolbar_title");
     if (lastAvailable) fitTo(lastAvailable);
   };
   localizeTree(root);
   for (const menu of dropdowns.values()) menu.paint();
-  labelFrameGen();
-  void startLanguage({ pages: false }).catch(() => {}).then(() => {
+  void startLanguage().catch(() => {}).then(() => {
     relabel();
     subscribeLocale(relabel);
     send("ready");
+    if (role === "toolbar") void gpuProfile();
   });
 }

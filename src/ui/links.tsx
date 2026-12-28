@@ -5,6 +5,8 @@ import { IconExternalLink } from "@tabler/icons-react";
 import { t } from "../shared/i18n";
 
 export const WEBSITE = "https://webscaly.com";
+/** Optional donations: a plain link, nothing is loaded from there. */
+export const SUPPORT_URL = "https://ko-fi.com/lorcuz";
 export const SITE = {
   home: `${WEBSITE}/`,
   features: `${WEBSITE}/features/`,

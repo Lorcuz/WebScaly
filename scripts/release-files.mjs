@@ -84,7 +84,7 @@ export function runtimeAllowed(name) {
   return runtimeNames.has(name) ||
     /^assets\/[\w.-]+\.(?:js|css|woff2?)$/.test(name) ||
     /^icons\/(?:16|32|48|128)\.png$/.test(name) ||
-    /^(?:images\/italy\.svg|images\/support-paypal\.png)$/.test(name) ||
+    /^(?:images\/italy\.svg)$/.test(name) ||
     /^licenses\/[\w.-]+\.(?:txt|md)$/.test(name) ||
     /^compliance\/(?:fsrcnnx\/[\w./-]+|webscaly-[\d.]+-source\.zip)$/.test(name);
 }
@@ -92,7 +92,7 @@ export function validateRuntime(runtime) {
   audit(runtime);
   for (const name of Object.keys(runtime)) if (!runtimeAllowed(name)) throw Error(`Unexpected runtime file: ${name}`);
   for (const name of [...runtimeNames,`compliance/${sourceName}`,"licenses/LGPL-3.0.txt","licenses/GPL-3.0.txt",
-    "licenses/Tabler-MIT.txt","licenses/Country-Flags-NOTICE.txt","images/italy.svg","images/support-paypal.png",
+    "licenses/Tabler-MIT.txt","licenses/Country-Flags-NOTICE.txt","images/italy.svg",
     ...[16,32,48,128].map(n=>`icons/${n}.png`)])
     if (!runtime[name]) throw Error(`Missing runtime asset: ${name}`);
   const manifest = JSON.parse(decoder.decode(runtime["manifest.json"]));

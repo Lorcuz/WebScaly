@@ -83,9 +83,11 @@
   "frame_gen_reason_webgl": "Нужен WebGPU, а здесь он недоступен",
   "frame_gen_reason_error": "Не удалось запустить на этой видеокарте",
   "toolbar_frame_gen": "Генерация кадров",
-  "toolbar_frame_gen_help": "Более плавное движение за счёт промежуточных кадров: выкл., 2×, 3× или 4×.",
+  "toolbar_frame_gen_help": "Более плавное движение за счёт промежуточных кадров: выберите выкл., 2×, 3× или 4×.",
   "toolbar_frame_gen_off": "Выкл.",
   "toolbar_fps": "Счётчик FPS",
   "toolbar_fps_help": "Показывать на видео исходные → показанные кадры в секунду.",
-  "toast_frame_gen": "Генерация кадров · <b>{value}</b>"
+  "toast_frame_gen": "Генерация кадров · <b>{value}</b>",
+  "toast_engine_skipped": "Включён <b>{engine}</b>. Чтобы использовать {skipped}, выберите его во всплывающем окне.",
+  "toast_engine_confirm": "Чтобы использовать {skipped}, выберите его во всплывающем окне."
 }

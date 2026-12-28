@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   IconActivity,
   IconAlertTriangle,
@@ -21,6 +21,7 @@ import {
   BUILTIN_PRESETS,
   PICTURE_KEYS,
   expandPicture,
+  switchKey,
   hostLabel,
   hostPattern,
   lowerQuality,
@@ -38,7 +39,7 @@ import { formatNumber, plural, t, type Key } from "../shared/i18n";
 import { engineName, qualityName, rich, useLocale } from "./i18n";
 import { adaptiveText, frameGenText, statusText } from "../shared/status-text";
 import type { Diagnostics, FrameGenStatus, PlayerStatus } from "../shared/player-status";
-import { useStore } from "./state";
+import { useStore, type Store } from "./state";
 import {
   Feedback,
   Segmented,
@@ -89,6 +90,88 @@ function firstSentence(text: string) {
   return sentence.length > 150 ? sentence.slice(0, 147) + "…" : sentence;
 }
 
+/** A switch quicker than this shows no indicator at all, so cached switches never flicker. */
+const LOADING_DELAY_MS = 120;
+/** After this long the indicator gives way to the player's own status, so it never spins forever. */
+const SWITCH_TIMEOUT_MS = 15_000;
+/**
+ * Follows a change of engine, level, size or frame generation until the video's player runs it: the status is
+ * asked for every 100 ms meanwhile (instead of every second), the card keeps the last running player's numbers,
+ * and an indicator appears if it takes longer than a moment.
+ */
+function useSwitching(store: Store) {
+  const { config, tab, status, refreshStatus } = store;
+  const paused = !!config?.preferences.paused;
+  const playing = status?.frames.find((f) => f.videos > 0 && f.origin)?.origin;
+  const site = tab?.url && config ? profileFor(tab.url, config) : undefined;
+  const selected = (playing && config && profileFor(playing, config)) || site;
+  const settings = selected?.settings ?? config?.defaults;
+  const key = settings ? switchKey(settings) : "";
+  const renderer = status?.renderers.find((r) => r.state === "active") ?? status?.renderers[0];
+  const last = useRef<Diagnostics>(undefined);
+  const before = useRef<{ key: string; settings: Settings; origin?: string }>(undefined);
+  const [want, setWant] = useState<{ key: string; label: Key }>();
+  const [visible, setVisible] = useState(false);
+  const [slow, setSlow] = useState(false);
+  if (renderer?.state === "active") last.current = renderer;
+  useEffect(() => {
+    if (!settings) return;
+    const previous = before.current;
+    before.current = { key, settings, origin: selected?.origin };
+    // Only a change made to a running player: not the first load, and not another website's profile appearing.
+    if (!previous || previous.key === key || previous.origin !== selected?.origin || !last.current) return;
+    setSlow(false);
+    setWant({
+      key,
+      label:
+        previous.settings.algorithm !== settings.algorithm
+          ? "popup_loading_engine"
+          : previous.settings.frameGen !== settings.frameGen || previous.settings.frameGenQuality !== settings.frameGenQuality
+            ? "popup_loading_frame_gen"
+            : "popup_switching_preset",
+    });
+  }, [key]);
+  const settled =
+    !!want &&
+    (!settings?.enabled ||
+      paused ||
+      (!!status && !status.renderers.length) ||
+      (!!renderer && ["unavailable", "skipped", "disabled"].includes(renderer.state)) ||
+      (renderer?.state === "active" && renderer.applied === want.key && !renderer.fgLoading));
+  useEffect(() => {
+    if (settled) setWant(undefined);
+  }, [settled]);
+  // A switch made on the video itself is shown too.
+  const switching = (!!want && !settled) || (renderer?.state === "loading" && !!renderer.switching && !slow);
+  useEffect(() => {
+    if (!switching) {
+      setVisible(false);
+      return;
+    }
+    const show = setTimeout(() => setVisible(true), LOADING_DELAY_MS);
+    const poll = setInterval(refreshStatus, 100);
+    const give = setTimeout(() => {
+      setWant(undefined);
+      setSlow(true);
+    }, SWITCH_TIMEOUT_MS);
+    return () => {
+      clearTimeout(show);
+      clearInterval(poll);
+      clearTimeout(give);
+    };
+  }, [switching]);
+  useEffect(() => {
+    if (renderer?.state === "active") setSlow(false);
+  }, [renderer?.state]);
+  const held = switching && renderer && ["loading", "waiting", "idle"].includes(renderer.state) ? last.current : undefined;
+  return {
+    switching,
+    card: held,
+    label: switching && visible ? (want?.label ?? ("popup_loading_engine" as Key)) : undefined,
+    slow,
+  };
+}
+
 /** How long the frame generation hardware notice stays after a multiplier is turned on. */
 const FG_NOTICE_MS = 6000;
 export function Popup() {
@@ -111,6 +194,8 @@ export function Popup() {
   useEffect(() => {
     void shortcuts().then(setKeys);
   }, []);
+  // The player this popup shows, and what a switch of its settings looks like meanwhile (useSwitching).
+  const swap = useSwitching(store);
   const light = lightOf(status, !!config?.preferences.paused);
   if (!config || !tab)
     return (
@@ -169,14 +254,21 @@ export function Popup() {
   // and the saved quality is left alone.
   const runs =
     running?.adaptiveSteps?.length && running.picture
-      ? { ...settings, quality: running.picture.quality, maxHeight: running.picture.maxHeight }
+      ? {
+          ...settings,
+          algorithm: running.picture.algorithm ?? settings.algorithm,
+          quality: running.picture.quality,
+          maxHeight: running.picture.maxHeight,
+        }
       : settings;
   // While frames are interpolated, the interpolation is lightened first (Quality → Balanced → Fast → fewer frames).
   const lighter = lowerQuality(runs, running?.frameGen?.state === "interpolating");
   const slowdown = editable && !!running?.slowdown && config.preferences.slowdownPrompt && !!lighter;
   // One banner at a time keeps the popup within Chrome's 600 px: a slowdown comes before an engine suggestion.
   // Hidden at once after "Switch", before the next status report clears it.
-  const recommend = editable && !slowdown && running?.recommend !== settings.algorithm ? running?.recommend : undefined;
+  // Only camera footage on Anime4K is answered with a suggestion (FSRCNNX); Anime4K is never pushed (recommendEngine).
+  const recommend =
+    editable && !slowdown && running?.hint === "live" && running.recommend !== settings.algorithm ? running.recommend : undefined;
   // Allowed, on and not paused, yet no player is attached: a reload lets WebScaly find a video that was
   // already playing (an embedded player that still needs access is explained by its own card instead).
   const reloadable = editable && settings.enabled && !paused && !!status && !status.renderers.length;
@@ -321,9 +413,13 @@ export function Popup() {
       {stageShown && (
         <Stage
           status={status}
-          renderer={renderer}
+          renderer={swap.card ?? renderer}
+          switching={swap.switching}
+          loading={swap.label}
+          slow={swap.slow}
           enabled={settings.enabled}
           slowdown={slowdown}
+          switchTo={lighter?.algorithm && lighter.algorithm !== runs.algorithm ? lighter.algorithm : undefined}
           lower={() => lighter && set(lighter)}
           never={() => void store.preferences({ slowdownPrompt: false })}
           reload={reloadable && tab.id !== undefined ? () => void chrome.tabs.reload(tab.id!) : undefined}
@@ -367,6 +463,8 @@ export function Popup() {
         />
       )}
 
+      {/* A slowdown that is being measured says more than the estimate. */}
+
       {!allowed && checked && (
         <ul className="explain" aria-label={t("popup_explain_region")}>
           <li>
@@ -388,7 +486,7 @@ export function Popup() {
         <div className="recommend" role="status" aria-label={t("popup_recommend_region")}>
           <IconSparkles size={16} stroke={1.8} aria-hidden="true" />
           <span>
-            {rich(running?.hint === "live" ? "popup_recommend_live" : "popup_recommend_animation", {
+            {rich("popup_recommend_live", {
               engine: <strong>{engineName(recommend)}</strong>,
             })}
           </span>
@@ -599,7 +697,7 @@ export function Popup() {
 
       </>)}
       <Feedback error={store.error} notice={store.notice} compact />
-      {fgNotice && (
+      {fgNotice && settings.frameGen > 1 && (
         <p className="fg-toast" role="status" onClick={() => setFgNotice(false)}>
           <IconAlertTriangle size={14} stroke={1.8} aria-hidden="true" />
           <span>{t("popup_fg_notice")}</span>
@@ -757,17 +855,29 @@ function Stage({
   renderer,
   enabled,
   slowdown,
+  switchTo,
   lower,
   never,
   reload,
   openViewer,
   actions,
+  switching,
+  loading,
+  slow,
 }: {
+  /** A choice is being applied (the card keeps the last picture's numbers meanwhile). */
+  switching?: boolean;
+  /** The loading indicator's text, once the switch has taken long enough to show one. */
+  loading?: Key;
+  /** The switch is taking much longer than it should. */
+  slow?: boolean;
   status: PlayerStatus | null | undefined;
   renderer?: Diagnostics;
   enabled: boolean;
   /** Offer "Lower quality" / "Don't show again" (a sustained slowdown on the profile shown). */
   slowdown: boolean;
+  /** The next step changes the upscaler (to Spatial Detail) rather than a level: the button names it. */
+  switchTo?: Algorithm;
   lower: () => void;
   never: () => void;
   /** Present when no player is attached: reloading the page lets WebScaly find a video already playing. */
@@ -791,9 +901,20 @@ function Stage({
     // and the size moves to the first line; the engine and quality are in the selectors below.
     const fg = renderer.frameGen && renderer.frameGen.requested > 1 ? renderer.frameGen : undefined;
     return (
-      <section className={`stage${interpolated ? " interpolating" : ""}`} aria-label={t("popup_live_region")}>
+      <section
+        className={`stage${interpolated ? " interpolating" : ""}`}
+        aria-label={t("popup_live_region")}
+        data-switching={switching || undefined}
+      >
+        {/* Over the top edge and in place of the head line's text: the card keeps its size. */}
+        <i className={`switch-bar${loading ? " on" : ""}`} aria-hidden="true" />
         <div className="stat head">
-          {slowdown ? (
+          {loading ? (
+            <span className="label loading" role="status">
+              <i className="spinner" aria-hidden="true" />
+              <span>{t(loading)}</span>
+            </span>
+          ) : slowdown ? (
             // The slowdown takes the engine line (the selectors below show the engine), so the offer adds only
             // its buttons and the popup stays within Chrome's 600 px.
             <span className="label note" id="slowdown-text">
@@ -805,6 +926,12 @@ function Stage({
             <span className="label engine">
               {renderer.backend} · {engine}
               {renderer.quality ? ` ${qualityName(renderer.quality)}` : ""}
+              {/* FSRCNNX kept the user's choice but skipped its network (the renderer reports what it built). */}
+              {renderer.algorithm === "fsrcnnx" && renderer.fsrcnnx === "native" && (
+                <span className="path-badge" tabIndex={0} data-help={t("popup_fsrcnnx_native_help")}>
+                  {t("popup_fsrcnnx_native")}
+                </span>
+              )}
             </span>
           )}
           {actions}
@@ -843,7 +970,7 @@ function Stage({
           // In place of the battery note, so the card grows as little as possible.
           <div className="slowdown" role="group" aria-label={t("popup_slowdown_region")} aria-describedby="slowdown-text">
             <button className="btn small primary" onClick={lower}>
-              {t("popup_slowdown_lower")}
+              {switchTo ? t("popup_slowdown_switch", { engine: engineName(switchTo) }) : t("popup_slowdown_lower")}
             </button>
             <button className="btn quiet small" onClick={never}>
               {t("popup_slowdown_never")}
@@ -899,9 +1026,10 @@ function Stage({
   // found player is starting.
   const offerReload = !!reload && enabled && !renderer && !status?.videos && !status?.previews;
   return (
-    <section className="stage dark" aria-label={t("popup_status_region")}>
+    <section className="stage dark" aria-label={t("popup_status_region")} data-switching={switching || undefined}>
+      <i className={`switch-bar${loading ? " on" : ""}`} aria-hidden="true" />
       <span className="label">{title}</span>
-      <p>{text}</p>
+      <p>{slow ? t("popup_switch_slow") : text}</p>
       {offerReload && (
         <div className="reload">
           <p>{t("popup_reload_hint")}</p>

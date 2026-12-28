@@ -333,6 +333,10 @@ export const CUT_THRESHOLDS = {
   /** …or this share together with a luma histogram distance of at least `histogram`. */
   bad: 0.25,
   histogram: 0.3,
+  /** …or a histogram distance this large with only `apartBad` of the texels bad (fg-stats.wgsl's APART and
+   * APART_BAD × bad; not part of the uniform). */
+  apart: 0.45,
+  apartBad: 0.1,
 } as const;
 export interface CutStats {
   /** Share of coarse texels that motion compensation could not match (0–1). */
@@ -342,5 +346,5 @@ export interface CutStats {
 }
 /** The scene-cut decision the GPU makes per frame pair (mirrored here for tests and diagnostics). */
 export function isSceneCut(s: CutStats, t = CUT_THRESHOLDS): boolean {
-  return s.bad >= t.certain || (s.bad >= t.bad && s.histogram >= t.histogram);
+  return s.bad >= t.certain || (s.bad >= t.bad && s.histogram >= t.histogram) || (s.bad >= t.apartBad && s.histogram >= t.apart);
 }

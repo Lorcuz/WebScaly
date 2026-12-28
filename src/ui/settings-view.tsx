@@ -67,6 +67,7 @@ import { FrameGenNotice, GpuAdvisor } from "./gpu-advisor";
 import { VideoRenderer } from "../core/renderer";
 import { fixtureStream } from "../shared/fixture";
 import { SITE, SiteLink, WEBSITE } from "./links";
+import { resetWarnings } from "./load-gate";
 
 // Section ids are stable (links use them); titles and descriptions are message keys.
 const SECTIONS: { id: string; icon: Icon; title: Key; description: Key }[] = [
@@ -1314,6 +1315,16 @@ function Behavior({ store }: { store: Store }) {
               onChange={(slowdownPrompt) => void store.preferences({ slowdownPrompt })}
             />
           </div>
+          <Row title={t("gate_reset")} note={t("gate_reset_help")}>
+            <button
+              className="btn small"
+              aria-label={t("gate_reset")}
+              disabled={!isExtension}
+              onClick={() => void resetWarnings().then(() => store.setNotice(t("gate_reset_done")))}
+            >
+              {t("gate_reset_button")}
+            </button>
+          </Row>
         </div>
       </Group>
       </div>

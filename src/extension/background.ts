@@ -1,5 +1,6 @@
 import {
   ALGORITHMS,
+  ALGORITHM_LABELS,
   carriesDefaults,
   expandPicture,
   QUALITIES,
@@ -27,6 +28,8 @@ import {
 } from "../shared/storage";
 import type { PlayerStatus } from "../shared/player-status";
 import { keyed, keyOf } from "../shared/keyed-error";
+import { gateFor, GPU_PROFILE_KEY, MUTED_KEY } from "../shared/gpu-gate";
+import type { GpuProfile } from "../shared/gpu-load";
 
 /** A failed reply: English text for logs, plus the key the interface translates. */
 function failure(e: unknown) {
@@ -484,6 +487,16 @@ async function sendTab(tabId: number, message: object, frames?: number[]) {
       );
     } catch {}
 }
+/** Which upscalers a page would ask about before turning them on (the graphics card as a page last read it). */
+async function gated(current: Settings, levels: Configuration["preferences"]["levels"]) {
+  const gpu =
+    ((await chrome.storage.session?.get(GPU_PROFILE_KEY).catch(() => undefined))?.[GPU_PROFILE_KEY] as GpuProfile | undefined) ??
+    ({ kind: "unknown" } as const);
+  const stored = (await chrome.storage.local?.get(MUTED_KEY).catch(() => undefined))?.[MUTED_KEY];
+  const muted = Array.isArray(stored) ? (stored as string[]) : [];
+  return (algorithm: Algorithm) =>
+    !!gateFor(current, { ...current, ...expandPicture(current, { algorithm }, levels) }, gpu, undefined, muted);
+}
 async function runCommand(command: string, tabId?: number) {
   if (!COMMANDS.has(command)) throw keyed("error_unknown_command", "Unknown command.");
   if (tabId === undefined)
@@ -529,10 +542,20 @@ async function runCommand(command: string, tabId?: number) {
     patch = { comparison: !first.comparison };
     message = { key: patch.comparison ? "toast_compare_on" : "toast_compare_off" };
   } else if (command === "cycle-engine") {
-    const algorithm =
-      ALGORITHMS[(ALGORITHMS.indexOf(first.algorithm) + 1) % ALGORITHMS.length];
+    // A shortcut cannot ask: it passes over an upscaler that needs a confirmation, and says so.
+    const at = ALGORITHMS.indexOf(first.algorithm);
+    const order = ALGORITHMS.map((_, i) => ALGORITHMS[(at + 1 + i) % ALGORITHMS.length]).slice(0, -1);
+    const needsConfirmation = await gated(first, config.preferences.levels);
+    const algorithm = order.find((a) => !needsConfirmation(a));
+    const skipped = algorithm === order[0] ? undefined : ALGORITHM_LABELS[order[0]];
+    if (!algorithm) {
+      await toast({ key: "toast_engine_confirm", params: { skipped: skipped! } }, frames.length ? frames : undefined);
+      return config;
+    }
     patch = { algorithm, enabled: true };
-    message = { key: "toast_engine", params: { engine: algorithm } };
+    message = skipped
+      ? { key: "toast_engine_skipped", params: { engine: algorithm, skipped } }
+      : { key: "toast_engine", params: { engine: algorithm } };
   } else {
     const enabled = config.preferences.paused || !first.enabled;
     patch = { enabled };

@@ -20,6 +20,7 @@ import { statusText } from "../shared/status-text";
 import { errorText } from "../ui/i18n";
 import { DomDropdown } from "../ui/dropdown-dom";
 import { startLanguage } from "../ui/i18n-page";
+import { confirmLoad } from "../ui/load-gate";
 import type { Diagnostics } from "../shared/player-status";
 
 // The language is resolved before anything is drawn, so the page never flashes English.
@@ -55,8 +56,12 @@ const algorithm = new DomDropdown(
   [{ value: "spatial", key: "engine_spatial" }, { value: "anime4k", text: "Anime4K" }, { value: "fsrcnnx", text: "FSRCNNX" }],
   "viewer_algorithm",
   (value) => {
-    settings = { ...settings, ...expandPicture(settings, { algorithm: value as Settings["algorithm"] }, levels) };
-    void enable();
+    const next = { ...settings, ...expandPicture(settings, { algorithm: value as Settings["algorithm"] }, levels) };
+    void confirmLoad(settings, next).then((ok) => {
+      if (!ok) return void (algorithm.value = settings.algorithm);
+      settings = next;
+      void enable();
+    });
   },
 );
 algorithm.root.querySelector("button")!.dataset.tDataHelp = "viewer_help_algorithm";

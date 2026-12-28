@@ -309,6 +309,8 @@ const STATES: Record<string, object> = {
   "frame generation at the display limit with an embedded player, suggestion": { settings: FG_ON, videos: 1, renderers: [bypassed("display", { hint: "live", recommend: "fsrcnnx" })], embeds: EMBEDS, frames: [{ frameId: 0, origin, videos: 1 }] },
   "frame generation needs WebGPU": { settings: FG_ON, videos: 1, renderers: [bypassed("webgl", { backend: "WebGL 2" })], embeds: [], frames: [{ frameId: 0, origin, videos: 1 }] },
   "fine-tuning, frame generation": { settings: FG_ON, videos: 1, renderers: [interpolating()], embeds: [], frames: [{ frameId: 0, origin, videos: 1 }] },
+  // FSRCNNX without its network (720p on a 1366×768 screen): the "Native" badge after the engine name, on its line.
+  "fsrcnnx native": { videos: 1, renderers: [diagnostics("active", { algorithm: "fsrcnnx", fsrcnnx: "native", resolution: "1280×720 → 1365×768" })], embeds: [], frames: [{ frameId: 0, origin, videos: 1 }] },
   "no video": { videos: 0, renderers: [], embeds: [], frames: [] },
   "enhancing with an embedded player": { videos: 1, renderers: [diagnostics("active")], embeds: [{ origin: "https://player.long-video-platform-example.com", approved: false }, { origin: "https://cdn.second-embedded-player.example.net", approved: false }], frames: [{ frameId: 0, origin, videos: 1 }] },
   // Access to all websites (Setup): the card says "Not turned on" and offers "Turn on".
@@ -388,6 +390,16 @@ test.describe("layout in long and CJK languages", () => {
           if (name.endsWith("slowdown")) await expect(popup.locator(".stage .slowdown")).toBeVisible();
           if (name.endsWith("suggestion")) await expect(popup.locator(".recommend")).toBeVisible();
           if (name === "no video") await expect(popup.locator(".stage .reload .btn")).toBeVisible();
+          if (name === "fsrcnnx native") {
+            await expect(popup.locator(".stage .path-badge")).toHaveText((await catalog(locale)).popup_fsrcnnx_native);
+            // The engine line, its badge and the Hold and Snapshot buttons stay on one line.
+            const engineLine = await popup.locator(".stage .label.engine").evaluate((el) => {
+              const line = parseFloat(getComputedStyle(el).lineHeight) || parseFloat(getComputedStyle(el).fontSize) * 1.4;
+              const badge = el.querySelector(".path-badge")!;
+              return { tall: el.getBoundingClientRect().height > line * 1.5, split: badge.getClientRects().length > 1 };
+            });
+            if (engineLine.tall || engineLine.split) findings.push(`${locale} popup ${name} ${width}px: the engine line with its Native badge wraps`);
+          }
           if (name.startsWith("interpolating")) {
             await expect(popup.locator(".stage")).toContainText("30 → 60 fps");
             await expect(popup.locator(".stage .fg-badge.on")).toContainText("2× · ");
@@ -432,7 +444,9 @@ test.describe("layout in long and CJK languages", () => {
           // popup's bottom edge (fixed, out of the layout): the popup is no taller with it, and it fits the window.
           if (name === "enhancing") {
             const c = await catalog(locale);
-            await popup.getByRole("radiogroup", { name: c.popup_frame_gen, exact: true }).getByRole("radio", { name: "2×", exact: true }).check({ force: true });
+            await popup.getByRole("radiogroup", { name: c.popup_frame_gen, exact: true }).getByRole("radio", { name: "2×", exact: true }).click({ force: true });
+            // Applied at once, or a moment later while the graphics card is still being read (ui/load-gate.ts).
+            await expect(popup.getByRole("radiogroup", { name: c.popup_frame_gen, exact: true }).getByRole("radio", { name: "2×", exact: true })).toBeChecked();
             const toast = popup.locator(".fg-toast");
             await expect(toast).toBeVisible();
             await expect(toast).toHaveText(c.popup_fg_notice);

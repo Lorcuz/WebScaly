@@ -10,6 +10,9 @@ import {
   recommendEngine,
 } from "../../src/core/content-hint";
 import { DONGHUA, DONGHUA_2, DRAWN_FILM, DRAWN_FILM_2, FILMED_MOVIE_2, FILMED_MOVIE_3 } from "./fixtures/content-hint-recordings";
+import * as WORKING from "./fixtures/content-hint-working";
+import * as CADENCED from "./fixtures/content-hint-cadence";
+import type { Cadence } from "../../src/core/cadence";
 
 const W = 96,
   H = 54;
@@ -165,10 +168,9 @@ describe("content hint", () => {
     expect(hint.value).toBe("");
     expect(hint.decided).toBe(false);
   });
-  it("suggests a better engine only on WebGPU and only when the engine in use does not suit the video", () => {
-    expect(recommendEngine("animation", "spatial", "WebGPU")).toBe("anime4k");
-    expect(recommendEngine("animation", "fsrcnnx", "WebGPU")).toBe("anime4k");
-    expect(recommendEngine("animation", "anime4k", "WebGPU")).toBeUndefined();
+  it("suggests FSRCNNX for camera footage on Anime4K, only on WebGPU, and never suggests Anime4K", () => {
+    // "animation" is not certain enough to push Anime4K (camera footage read as drawn: see the working-frame replay).
+    for (const current of ["spatial", "fsrcnnx", "anime4k"] as const) expect(recommendEngine("animation", current, "WebGPU")).toBeUndefined();
     expect(recommendEngine("live", "anime4k", "WebGPU")).toBe("fsrcnnx");
     expect(recommendEngine("live", "spatial", "WebGPU")).toBeUndefined();
     expect(recommendEngine("live", "fsrcnnx", "WebGPU")).toBeUndefined();
@@ -239,5 +241,222 @@ describe("content hint on the later 2026-12-11 recordings", () => {
         expect(hint.value, `${name}: start ${start} s`).toBe("animation");
       }
     }
+  });
+});
+
+/**
+ * Clips replayed through the real renderer on its working frames (tests/unit/fixtures/content-hint-working.ts), at the
+ * full working size and at the 720-line bound. Camera footage with thin dark structures against flat areas (station
+ * trusses against the Earth, branches against the sky) passes LINE_DRAWN more often than an outlined drawn series, so
+ * the hint calls it animation from many starts; that answer must never become an Anime4K suggestion.
+ */
+describe("content hint on working frames (2026-12-19)", () => {
+  const STEP: Record<string, number> = { PAINTED_CARTOON_FULL: 2, PAINTED_CARTOON_BOUNDED: 2 };
+  const series = WORKING as unknown as Record<string, [number, number][]>;
+  // Every starting sample, sampled as the renderer does (every second until a decision, then every three seconds).
+  const each = (name: string, visit: (value: ContentHint["value"], start: number, t: number) => void) => {
+    const data = series[name],
+      step = STEP[name] ?? 1;
+    for (let start = 0; start < data.length; start++) {
+      const hint = new ContentHint();
+      for (let t = start; t < data.length; t += Math.max(1, Math.round((hint.decided ? 3 : 1) / step))) {
+        const [score, line] = data[t];
+        visit(hint.observe(score < 0 ? NO_EVIDENCE : { score, line }), start, t);
+      }
+    }
+  };
+  const camera = ["NATURE_FILM", "SPACE_FOOTAGE", "SHORT_FILM"].flatMap((n) => [`${n}_FULL`, `${n}_BOUNDED`]);
+  it("never suggests Anime4K on camera footage, from any starting second, with any engine in use", () => {
+    let animation = 0;
+    for (const name of camera)
+      each(name, (value, start, t) => {
+        if (value === "animation") animation++;
+        for (const current of ["spatial", "fsrcnnx"] as const)
+          expect(recommendEngine(value, current, "WebGPU"), `${name}: start ${start}, at ${t}`).toBeUndefined();
+      });
+    // The hint does take this footage for animation (what made the old suggestion appear); only the suggestion is gone.
+    expect(animation).toBeGreaterThan(0);
+  });
+  it("suggests FSRCNNX for camera footage on Anime4K, and never for drawn clips at the size Anime4K works at", () => {
+    let offered = 0;
+    each("SHORT_FILM_BOUNDED", (value) => {
+      if (recommendEngine(value, "anime4k", "WebGPU") === "fsrcnnx") offered++;
+    });
+    expect(offered).toBeGreaterThan(0);
+    // Anime4K works at the 720-line bound: there no drawn clip is ever called live.
+    for (const name of ["PAINTED_CARTOON_BOUNDED", "OUTLINED_SERIES_BOUNDED"])
+      each(name, (value, start, t) => {
+        expect(value, `${name}: start ${start}, at ${t}`).not.toBe("live");
+        expect(recommendEngine(value, "anime4k", "WebGPU")).toBeUndefined();
+      });
+  });
+});
+
+describe("content hint with cadence bursts", () => {
+  const drawnSample = { score: 0.9, line: 0.2 },
+    filmSample = { score: 0.8, line: 0.001 };
+  it("tells frame generation drawn content while undecided once held drawings were seen recently", () => {
+    const hint = new ContentHint();
+    // No evidence yet, or only continuous and static bursts: nothing.
+    expect(hint.frameGenContent).toBe("");
+    hint.observeCadence("continuous");
+    hint.observeCadence("static");
+    expect(hint.frameGenContent).toBe("");
+    // A held burst: drawn for frame generation, while the hint itself (suggestions, diagnostics) stays undecided.
+    expect(hint.observeCadence("held")).toBe("");
+    expect(hint.value).toBe("");
+    expect(hint.frameGenContent).toBe("animation");
+    // Until HELD_MEMORY bursts have passed without another held one.
+    for (let i = 0; i < 119; i++) hint.observeCadence("continuous");
+    expect(hint.frameGenContent).toBe("animation");
+    hint.observeCadence("continuous");
+    expect(hint.frameGenContent).toBe("");
+    // A decision always wins: live after film evidence once the held burst is no longer recent.
+    for (let i = 0; i < 12; i++) hint.observe(filmSample);
+    expect(hint.value).toBe("live");
+    expect(hint.frameGenContent).toBe("live");
+    // Continuous motion that disproves drawn content (no held burst since the start) keeps it undecided.
+    const camera = new ContentHint();
+    for (let i = 0; i < 8; i++) camera.observeCadence("continuous");
+    expect(camera.frameGenContent).toBe("");
+  });
+  it("ends a live decision at the first held burst and keeps live away while held drawings were seen recently", () => {
+    const hint = new ContentHint();
+    for (let i = 0; i < 12; i++) hint.observe(filmSample);
+    expect(hint.value).toBe("live");
+    expect(hint.observeCadence("held")).toBe("");
+    // The same film evidence does not decide live again while the held burst is recent (HELD_MEMORY bursts).
+    for (let i = 0; i < 30; i++) {
+      hint.observe(filmSample);
+      hint.observeCadence("continuous");
+    }
+    expect(hint.value).toBe("");
+    for (let i = 0; i < 120; i++) hint.observeCadence("static");
+    hint.observe(filmSample);
+    expect(hint.value).toBe("live");
+  });
+  it("does not decide animation from line art alone when every frame changes and no drawing was ever held", () => {
+    const hint = new ContentHint();
+    for (let i = 0; i < 4; i++) hint.observeCadence("continuous");
+    for (let i = 0; i < 12; i++) hint.observe(drawnSample);
+    expect(hint.value).toBe("");
+    // The evidence still counts as a decision for the sampling pace (LINE_MEMORY spans the same time).
+    expect(hint.decided).toBe(true);
+    // One held burst lifts the veto for the rest of the source.
+    hint.observeCadence("held");
+    expect(hint.observe(drawnSample)).toBe("animation");
+    for (let i = 0; i < 300; i++) hint.observeCadence("continuous");
+    expect(hint.observe(drawnSample)).toBe("animation");
+  });
+  it("withdraws a line-art animation once continuous motion disproves it, and keeps its decided pace", () => {
+    const hint = new ContentHint();
+    for (let i = 0; i < 6; i++) hint.observe(drawnSample);
+    expect(hint.value).toBe("animation");
+    for (let i = 0; i < 3; i++) expect(hint.observeCadence("continuous")).toBe("animation");
+    expect(hint.observeCadence("continuous")).toBe("");
+    expect(hint.decided).toBe(true);
+    // Static and unclear bursts prove nothing either way.
+    const still = new ContentHint();
+    for (let i = 0; i < 20; i++) still.observeCadence(i % 2 ? "static" : "unclear");
+    for (let i = 0; i < 6; i++) still.observe(drawnSample);
+    expect(still.value).toBe("animation");
+  });
+  it("turns a live decision that line art contradicts into undecided even while the cadence vetoes animation", () => {
+    const hint = new ContentHint();
+    for (let i = 0; i < 12; i++) {
+      hint.observe(filmSample);
+      hint.observeCadence("continuous");
+    }
+    expect(hint.value).toBe("live");
+    for (let i = 0; i < 8; i++) hint.observe(drawnSample);
+    expect(hint.value).toBe("");
+  });
+  it("forgets cadence evidence on reset (a new source)", () => {
+    const hint = new ContentHint();
+    hint.observeCadence("held");
+    for (let i = 0; i < 4; i++) hint.observeCadence("continuous");
+    hint.reset();
+    for (let i = 0; i < 4; i++) hint.observeCadence("continuous");
+    for (let i = 0; i < 6; i++) hint.observe(drawnSample);
+    expect(hint.value).toBe("");
+    expect(hint.decided).toBe(true);
+    hint.reset();
+    expect(hint.decided).toBe(false);
+  });
+});
+
+describe("content hint on cadence replays (2026-12-21, release workbench clips through the real renderer)", () => {
+  const CODE: Record<string, Cadence> = { h: "held", c: "continuous", s: "static", u: "unclear" };
+  /**
+   * Replays a recording from `start`: a sample every second until a decision, then every three (as the renderer),
+   * and the cadence burst of every second (the renderer starts one a second).
+   */
+  function replay(r: CADENCED.CadenceRecording, start: number, cadence: boolean) {
+    const hint = new ContentHint(),
+      timeline: string[] = [];
+    let next = start,
+      value: ContentHint["value"] = "";
+    for (let t = start; t < r.evidence.length; t++) {
+      if (t === next) {
+        const [score, line] = r.evidence[t];
+        value = hint.observe(score < 0 ? NO_EVIDENCE : { score, line });
+        next = t + (hint.decided ? 3 : 1);
+      }
+      if (cadence && CODE[r.cadence[t]]) value = hint.observeCadence(CODE[r.cadence[t]]);
+      timeline.push(value);
+    }
+    return timeline;
+  }
+  /** From every starting second: starts that ever reach `value`, and the share of all replayed seconds spent in it. */
+  function measure(r: CADENCED.CadenceRecording, value: string, cadence: boolean) {
+    let starts = 0,
+      time = 0,
+      total = 0;
+    for (let s = 0; s < r.evidence.length; s++) {
+      const tl = replay(r, s, cadence);
+      if (tl.includes(value)) starts++;
+      time += tl.filter((v) => v === value).length;
+      total += tl.length;
+    }
+    return { starts, share: time / total };
+  }
+  const sizes = ["FULL", "BOUNDED"] as const;
+  it("measures no held burst on camera footage and some on every drawn clip", () => {
+    for (const size of sizes) {
+      for (const name of ["SPACE_FOOTAGE", "NATURE_FILM", "SHORT_FILM"])
+        expect((CADENCED as Record<string, CADENCED.CadenceRecording>)[`${name}_${size}`].cadence, name).not.toContain("h");
+      for (const name of ["PAINTED_CARTOON", "OUTLINED_SERIES_A", "OUTLINED_SERIES_B"])
+        expect([...(CADENCED as Record<string, CADENCED.CadenceRecording>)[`${name}_${size}`].cadence].filter((c) => c === "h").length, name).toBeGreaterThanOrEqual(10);
+    }
+  });
+  it("takes camera footage for animation far less often than line art alone did", () => {
+    for (const size of sizes)
+      for (const name of ["SPACE_FOOTAGE", "NATURE_FILM", "SHORT_FILM"]) {
+        const r = (CADENCED as Record<string, CADENCED.CadenceRecording>)[`${name}_${size}`];
+        const before = measure(r, "animation", false),
+          after = measure(r, "animation", true);
+        // Measured: 0–2.2% of the time after, 0.9–81.5% before (line art alone).
+        expect(after.share, `${name} ${size}`).toBeLessThanOrEqual(0.025);
+        expect(after.starts, `${name} ${size}`).toBeLessThanOrEqual(before.starts);
+        if (before.share > 0.2) expect(after.share, `${name} ${size}`).toBeLessThan(before.share / 10);
+      }
+  });
+  it("never takes a drawn clip for film more often or for longer than line art alone did", () => {
+    for (const size of sizes)
+      for (const name of ["PAINTED_CARTOON", "OUTLINED_SERIES_A", "OUTLINED_SERIES_B"]) {
+        const r = (CADENCED as Record<string, CADENCED.CadenceRecording>)[`${name}_${size}`];
+        const before = measure(r, "live", false),
+          after = measure(r, "live", true);
+        expect(after.starts, `${name} ${size}`).toBeLessThanOrEqual(before.starts);
+        expect(after.share, `${name} ${size}`).toBeLessThanOrEqual(before.share);
+      }
+    // The painted cartoon at its full working size, taken for film most of the time by line art alone (93.6%), is now
+    // released from it by its held bursts (24.1%).
+    const painted = measure(CADENCED.PAINTED_CARTOON_FULL, "live", true);
+    expect(painted.share).toBeLessThan(0.3);
+  });
+  it("still recognises the outlined drawn series as animation most of the time at the 720-line bound", () => {
+    for (const name of ["OUTLINED_SERIES_A_BOUNDED", "OUTLINED_SERIES_B_BOUNDED"] as const)
+      expect(measure(CADENCED[name], "animation", true).share, name).toBeGreaterThan(0.8);
   });
 });

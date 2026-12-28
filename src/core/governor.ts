@@ -1,4 +1,4 @@
-import type { Settings } from "../shared/settings-core";
+import { engineDefaults, type Settings } from "../shared/settings-core";
 import { english, msg, type Msg } from "../shared/i18n";
 
 /** Effective processing for one renderer after runtime constraints. */
@@ -12,14 +12,19 @@ export interface Plan {
   steps: Msg[];
 }
 /**
- * The saved settings, lightened only by battery saver (Fast quality, Fast interpolation and at most 1080p
- * while unplugged).
+ * The saved settings, lightened only by battery saver while unplugged: Fast interpolation and at most 1080p,
+ * and Fast quality, which is a lighter network for Anime4K and a lighter filter for Spatial Detail. FSRCNNX has
+ * one network at every level (and works at 720p at most), so for it a lighter level or size limit would only
+ * pretend: battery saver runs Spatial Detail at Fast instead, with that engine's own saved detail settings.
  * Slowdowns never change the plan: the popup offers "Lower quality" and the user decides.
  */
 export function plan(saved: Settings, battery = false): Plan {
   const settings = { ...saved };
   const steps: Msg[] = [];
   if (battery) {
+    if (settings.algorithm === "fsrcnnx") {
+      Object.assign(settings, saved.engines?.spatial ?? engineDefaults("spatial"), { algorithm: "spatial" });
+    }
     settings.quality = "fast";
     settings.frameGenQuality = "fast";
     settings.maxHeight = Math.min(settings.maxHeight, 1080);

@@ -9,6 +9,8 @@ import {
 } from "../shared/settings";
 import { readConfiguration, STORAGE_KEY } from "../shared/storage";
 import type { PlayerStatus } from "../shared/player-status";
+import { GATED_KEYS, videoFacts } from "../shared/gpu-gate";
+import { confirmLoad, mayAsk, prepareGate } from "./load-gate";
 import { ALL_SITES } from "../shared/permissions";
 import {
   approveSite,
@@ -92,6 +94,13 @@ export function useStore(poll: number): Store {
   const [writing, setWriting] = useState(0);
   const configRef = useRef(config);
   configRef.current = config;
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  // The tab whose video is judged, while this page polls its status.
+  const polledTab = useRef<number | undefined>(undefined);
+  polledTab.current = poll ? tab?.id : undefined;
+  // Read once while the page opens, so that a later choice is answered without waiting.
+  useEffect(() => prepareGate(), []);
   // While edits are in flight, storage echoes of older states are ignored.
   const pending = useRef(0);
   const queued = useRef(
@@ -209,7 +218,7 @@ export function useStore(poll: number): Store {
     });
   }, []);
   /** Optimistic edit; sliders pass a delay so a drag becomes one write. */
-  const patch = useCallback(
+  const write = useCallback(
     (target: Target, change: Partial<Settings>, delay = 0) => {
       const current = configRef.current;
       if (!current) return;
@@ -258,6 +267,26 @@ export function useStore(poll: number): Store {
       });
     },
     [reportError, settle],
+  );
+  /** A heavier choice the graphics card may not manage waits for a confirmation: nothing is saved until then. */
+  const patch = useCallback(
+    (target: Target, change: Partial<Settings>, delay = 0) => {
+      const current = configRef.current;
+      if (!current) return;
+      const before = settingsFor(current, target),
+        after = { ...before, ...change };
+      const judge = (seen: PlayerStatus | null | undefined) => {
+        const video = videoFacts(seen?.renderers.find((r) => r.state === "active"));
+        if (!mayAsk(before, after, video)) return write(target, change, delay);
+        void confirmLoad(before, after, { video }).then((ok) => ok && write(target, change, delay));
+      };
+      // A click made before the first status reply waits for it: the video, not a guess, is what is judged.
+      const id = polledTab.current;
+      if (statusRef.current !== undefined || id === undefined || !GATED_KEYS.some((k) => before[k] !== after[k]))
+        return judge(statusRef.current);
+      void tabDiagnostics(id).then(judge);
+    },
+    [write],
   );
   const run = useCallback(
     async (task: () => Promise<Configuration | void>, success = "") => {

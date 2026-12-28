@@ -83,9 +83,11 @@
   "frame_gen_reason_webgl": "需要 WebGPU，但此处不可用",
   "frame_gen_reason_error": "无法在此显卡上启动",
   "toolbar_frame_gen": "帧生成",
-  "toolbar_frame_gen_help": "更流畅的运动：依次为关、2×、3× 和 4× 中间帧。",
+  "toolbar_frame_gen_help": "更流畅的运动：选择关、2×、3× 或 4× 中间帧。",
   "toolbar_frame_gen_off": "关",
   "toolbar_fps": "FPS 计数器",
   "toolbar_fps_help": "在视频上显示原始 → 显示的每秒帧数。",
-  "toast_frame_gen": "帧生成 · <b>{value}</b>"
+  "toast_frame_gen": "帧生成 · <b>{value}</b>",
+  "toast_engine_skipped": "已启用 <b>{engine}</b>。要使用 {skipped}，请在弹出窗口中选择。",
+  "toast_engine_confirm": "要使用 {skipped}，请在弹出窗口中选择。"
 }

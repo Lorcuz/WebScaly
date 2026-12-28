@@ -49,6 +49,46 @@ async function skipFrames(page: Page, ms: number, options: { gpuMs: number | nul
   );
 }
 
+test("measures cadence bursts for the content hint: held drawings on twos, continuous motion, nothing across a seek", async ({ page }) => {
+  const errors = await open(page);
+  // A 24 fps source whose square moves every other frame (drawings on twos: 12 steps a second).
+  await page.evaluate(() => window.harness.stream(1280, 24, 720, 2, 160));
+  await page.evaluate(() => window.harness.start({ algorithm: "spatial", quality: "quality" }));
+  await active(page);
+  const watch = () =>
+    page.evaluate(() => {
+      const r = window.harness.renderer as any,
+        labels: string[] = ((window as any).cadenceLabels = []);
+      const observe = r.hint.observeCadence.bind(r.hint);
+      r.hint.observeCadence = (c: string) => {
+        labels.push(c);
+        return observe(c);
+      };
+    });
+  const labels = () => page.evaluate(() => [...(window as any).cadenceLabels] as string[]);
+  await watch();
+  // About one burst a second.
+  await expect.poll(async () => (await labels()).filter((l) => l === "held").length, { timeout: 20000 }).toBeGreaterThanOrEqual(3);
+  const drawn = await labels();
+  expect(drawn.filter((l) => l === "continuous")).toEqual([]);
+  // The same square moving every frame: continuous, never held.
+  await page.evaluate(() => window.harness.stream(1280, 24, 720, 1, 160));
+  await page.evaluate(() => ((window as any).cadenceLabels.length = 0));
+  await expect.poll(async () => (await labels()).filter((l) => l === "continuous").length, { timeout: 20000 }).toBeGreaterThanOrEqual(3);
+  expect((await labels()).filter((l) => l === "held")).toEqual([]);
+  // A seek (or any reset) aborts the burst in progress; the next one starts after it.
+  const aborted = await page.evaluate(() => {
+    const r = window.harness.renderer as any;
+    r.cadence.begin();
+    r.reset();
+    return r.cadence.active;
+  });
+  expect(aborted).toBe(false);
+  const hint = await page.evaluate(() => (window.harness.renderer as any).diagnostics.hint);
+  expect(["", "live", "animation"]).toContain(hint);
+  expect(errors).toEqual([]);
+});
+
 test("a sustained slowdown is reported once and never lowers quality by itself", async ({ page }) => {
   const errors = await open(page);
   await page.evaluate(() => window.harness.stream(1280, 30));
@@ -412,8 +452,8 @@ test("a short tab switch keeps the pipeline", async ({ page }) => {
 });
 
 /** Counts pipeline compilations on the shared device from now on (a parked renderer keeps the device). */
-async function countCompiles(page: Page) {
-  await page.evaluate(() => {
+async function countCompiles(page: Page, ignore: string[] = []) {
+  await page.evaluate((ignore) => {
     const d = (window.harness.renderer as any).device;
     (window as any).compiles = 0;
     if (d.__counting) return;
@@ -421,11 +461,11 @@ async function countCompiles(page: Page) {
     for (const m of ["createComputePipelineAsync", "createComputePipeline", "createRenderPipelineAsync", "createRenderPipeline"]) {
       const f = d[m].bind(d);
       d[m] = (...a: unknown[]) => {
-        (window as any).compiles++;
+        if (!ignore.includes((a[0] as { label?: string } | undefined)?.label ?? "")) (window as any).compiles++;
         return f(...a);
       };
     }
-  });
+  }, ignore);
 }
 const parkedState = (page: Page) =>
   page.evaluate(() => {
@@ -445,7 +485,9 @@ test("a video paused for long releases its surfaces, keeps pipelines warm and co
   await page.evaluate(() => window.harness.start({ algorithm: "spatial" }));
   await active(page);
   await page.evaluate(() => (((window.harness.renderer as any).constructor as { pausedReleaseMs: number }).pausedReleaseMs = 400));
-  await countCompiles(page);
+  // The content and cadence classifiers build lazily at the first sample, which a pause can beat: their
+  // first build after resume is not a rebuild of the upscaler.
+  await countCompiles(page, ["Content hint", "Cadence blocks"]);
   await page.evaluate(() => ((window as any).parkedDevice = (window.harness.renderer as any).device));
   await page.evaluate(() => window.harness.video.pause());
   // A short pause keeps everything.

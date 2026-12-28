@@ -651,62 +651,31 @@ test("About keeps donations opt-in and contacts local until followed", async () 
   await page.getByRole("button", { name: "About", exact: true }).click();
   await expect(page.getByLabel("Editing profile")).toHaveCount(0);
   await expect(
-    page.getByRole("link", { name: /notlorcuz@gmail.com/ }),
-  ).toHaveAttribute("href", "mailto:notlorcuz@gmail.com");
+    page.getByRole("link", { name: /lorcuz@webscaly.com/ }),
+  ).toHaveAttribute("href", "mailto:lorcuz@webscaly.com");
   await expect(page.getByRole("link", { name: /Discord/ })).toHaveAttribute(
     "href",
     "https://discord.com/users/754255237195235369",
   );
-  await expect(
-    page.getByRole("img", { name: "PayPal donation QR code" }),
-  ).toHaveCount(0);
-  await page.screenshot({
-    animations: "disabled",
-    path: "test-results/ui/about.png",
-    fullPage: true,
-  });
-  const support = page.getByRole("button", { name: "Support WebScaly" });
-  await support.focus();
-  await page.keyboard.press("Enter");
-  await expect(
-    page.getByRole("button", { name: "Hide QR code" }),
-  ).toHaveAttribute("aria-expanded", "true");
-  await expect(
-    page.getByRole("img", { name: "PayPal donation QR code" }),
-  ).toBeVisible();
-  await expect(page.locator(".qr-window img")).toHaveJSProperty(
-    "naturalWidth",
-    815,
-  );
+  const kofi = page.getByRole("link", { name: /Support WebScaly on Ko-fi/ });
+  await expect(kofi).toHaveAttribute("href", "https://ko-fi.com/lorcuz");
+  await expect(kofi).toHaveAttribute("target", "_blank");
+  await expect(kofi).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(page.locator('img[src*="paypal"], .qr-window')).toHaveCount(0);
   await expect(page.locator(".italy-flag")).toHaveJSProperty("complete", true);
   expect(
     await page
       .locator(".italy-flag")
       .evaluate((e) => (e as HTMLImageElement).naturalWidth),
   ).toBeGreaterThan(0);
+  await expect(page.getByText("by Lorenzo Gresio", { exact: true })).toBeVisible();
   await page.screenshot({
     animations: "disabled",
-    path: "test-results/ui/about-support.png",
+    path: "test-results/ui/about.png",
     fullPage: true,
   });
-  await page
-    .locator(".qr-window")
-    .screenshot({
-      animations: "disabled",
-      path: "test-results/ui/donation-qr.png",
-    });
-  await expect(
-    page.getByText("by Lorenzo Gresio", { exact: true }),
-  ).toBeVisible();
-  await page.keyboard.press("Enter");
-  await expect(
-    page.getByRole("img", { name: "PayPal donation QR code" }),
-  ).toHaveCount(0);
-  await page.getByRole("button", { name: "Behavior", exact: true }).click();
-  await page.getByRole("button", { name: "About", exact: true }).click();
-  await expect(
-    page.getByRole("button", { name: "Support WebScaly" }),
-  ).toHaveAttribute("aria-expanded", "false");
+  await kofi.focus();
+  await expect(kofi).toBeFocused();
   expect(externalRequests).toEqual([]);
   await page.close();
 });
@@ -911,10 +880,7 @@ test("settings remain usable on small screens and with reduced motion", async ()
         .evaluate((e) => getComputedStyle(e).animationName),
     ).toBe("none");
   }
-  await page.getByRole("button", { name: "Support WebScaly" }).click();
-  await expect(
-    page.getByRole("img", { name: "PayPal donation QR code" }),
-  ).toBeVisible();
+  await expect(page.getByRole("link", { name: /Support WebScaly on Ko-fi/ })).toBeVisible();
   await page.screenshot({
     animations: "disabled",
     path: "test-results/ui/about-mobile.png",

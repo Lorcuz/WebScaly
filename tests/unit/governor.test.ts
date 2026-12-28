@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Governor, overloaded, plan } from "../../src/core/governor";
-import { DEFAULTS } from "../../src/shared/settings";
+import { DEFAULTS, expandPicture, TUNING } from "../../src/shared/settings";
 
 /** Feeds 2.1-second windows; returns whether each window reported a slowdown. */
 const run = (
@@ -38,6 +38,22 @@ describe("battery saver plan", () => {
     expect(p.settings.maxHeight).toBe(1080);
     expect(p.note).toBe("Battery saver");
     expect(p.steps.map((m) => m.key)).toEqual(["note_battery"]);
+  });
+  it("keeps Anime4K's lighter network at Fast", () => {
+    const p = plan({ ...DEFAULTS, algorithm: "anime4k", quality: "quality" }, true);
+    expect(p.settings).toMatchObject({ algorithm: "anime4k", quality: "fast", maxHeight: 1080 });
+  });
+  it("runs Spatial Detail at Fast instead of FSRCNNX, whose network does not get lighter", () => {
+    const saved = { ...DEFAULTS, ...expandPicture(DEFAULTS, { algorithm: "fsrcnnx" }) };
+    const p = plan(saved, true);
+    expect(p.settings).toMatchObject({ algorithm: "spatial", quality: "fast", frameGenQuality: "fast" });
+    // Spatial Detail's own detail settings, not FSRCNNX's.
+    expect(p.settings.strength).toBe(TUNING.spatial.quality.strength);
+    expect(plan({ ...saved, engines: { spatial: { quality: "balanced", strength: 0.42, denoise: 0, deband: 0, deblock: 0.2 } } }, true).settings)
+      .toMatchObject({ algorithm: "spatial", quality: "fast", strength: 0.42, deblock: 0.2 });
+    // Nothing changes without battery saver, and the saved settings are never modified.
+    expect(plan(saved).settings.algorithm).toBe("fsrcnnx");
+    expect(saved.algorithm).toBe("fsrcnnx");
   });
 });
 
