@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.7 — 2 January 2027
+
+No new permissions and settings carry over.
+
+- **Optional feedback after uninstalling.** WebScaly now asks Chrome to open [webscaly.com/uninstall/](https://webscaly.com/uninstall/) when it is removed. The address carries only the version and the browser's display language. The extension itself sends nothing: the page's form is optional, and nothing is submitted unless you send it. The privacy policy describes the form.
+- **A website can no longer work the on-video toolbar.** A script on a website where WebScaly is enabled could send a forged command and change that website's settings or take a snapshot. Only messages from the toolbar itself are accepted now.
+
 ## 0.8.6 — 28 December 2026
 
 Faster and sharper upscalers, a steadier read of filmed versus drawn video, and refinements to frame generation. No new permissions, no network access, and settings carry over.

@@ -207,6 +207,31 @@ test("a control frame the page moves is sent no state until it announces itself 
   expect(problems.filter((t) => /postMessage|target origin|origin/i.test(t))).toEqual([]);
   await page.close();
 });
+test("a page cannot forge toolbar commands", async () => {
+  await configure({ ...DEFAULTS, controls: true });
+  const page = await fixture();
+  const controls = page.frameLocator('iframe[title="WebScaly video controls"]'),
+    hud = page.locator("webscaly-player output");
+  await expect(controls.getByRole("button", { name: "Enhance this video" })).toBeVisible();
+  await expect(hud).toBeHidden();
+  // The page can read the token from the frame's address and name that frame as the sender.
+  await page.locator('iframe[title="WebScaly video controls"]').evaluate((frame: HTMLIFrameElement) => {
+    const src = new URL(frame.src);
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: { type: "webscaly:ui", token: new URLSearchParams(src.hash.slice(1)).get("token"), action: "hud" },
+        origin: `${src.protocol}//${src.host}`,
+        source: frame.contentWindow,
+      }),
+    );
+  });
+  await page.waitForTimeout(1000);
+  await expect(hud).toBeHidden();
+  // The real button still works.
+  await controls.getByRole("button", { name: "HUD", exact: true }).click();
+  await expect(hud).toBeVisible();
+  await page.close();
+});
 test("isolated controls and slider preserve playback and capture-phase native handlers", async () => {
   await configure({ ...DEFAULTS, controls: true, comparison: true });
   const page = await fixture();

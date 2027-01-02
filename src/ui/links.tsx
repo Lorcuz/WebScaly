@@ -1,5 +1,5 @@
 // Links to webscaly.com. They are ordinary links the user follows in a new tab; the extension itself never
-// contacts the website.
+// contacts the website. (The page Chrome opens after an uninstall is set in shared/uninstall-url.ts.)
 import type { ReactNode } from "react";
 import { IconExternalLink } from "@tabler/icons-react";
 import { t } from "../shared/i18n";

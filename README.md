@@ -2,7 +2,7 @@
 
 <h1 align="center">WebScaly</h1>
 <p align="center">Local video upscaling and real-time frame generation for Chrome.</p>
-<p align="center">Version 0.8.6 · Chrome 121 or newer · No accounts, no tracking, no cloud processing</p>
+<p align="center">Version 0.8.7 · Chrome 121 or newer · No accounts, no tracking, no cloud processing</p>
 <p align="center"><a href="https://chromewebstore.google.com/detail/webscaly/hdcnniaagmhkocoeahemlpgjecgpchfa"><strong>Install from the Chrome Web Store</strong></a> · <a href="https://webscaly.com"><strong>Website</strong></a> · <a href="#see-it-in-action">Watch the film</a> · <a href="#getting-started">Get started</a> · <a href="PRIVACY.md">Privacy</a> · <a href="SUPPORT.md">Support</a> · <a href="THIRD_PARTY_NOTICES.md">Licenses</a></p>
 
 WebScaly is a Chrome extension that enhances accessible web video on websites you choose. It sharpens detail, reduces light noise and banding, upscales video and, if you like, adds in-between frames for smoother motion, all on your own graphics card, while the website's player keeps control of playback and sound.

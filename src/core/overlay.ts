@@ -671,6 +671,8 @@ export class PlayerOverlay {
       ([, f]) => f.contentWindow === e.source,
     )?.[0];
     if (
+      // The page can build a message that names our frame and token, but not a trusted one.
+      !e.isTrusted ||
       !role ||
       e.origin !== new URL(this.asset("ui-frame.html"), location.href).origin ||
       e.data?.token !== this.token ||

@@ -1,7 +1,7 @@
 // Interface translation. English catalogs are the source; every other locale has the same keys.
 // Text is looked up by key at render time, so a language change applies without reloading,
 // and nothing is ever translated by matching English text.
-import { ALGORITHMS, LOCALES, type Language, type Locale } from "./settings-core";
+import { ALGORITHMS, LOCALES, matchLocale, type Language, type Locale } from "./settings-core";
 import enRuntime from "../locales/en/runtime.json";
 import type enUi from "../locales/en/ui.json";
 
@@ -38,21 +38,7 @@ export const LOCALE_NAMES: Record<Locale, string> = {
   "zh-TW": "繁體中文",
 };
 
-/** Maps a browser language tag (en-GB, pt-BR, zh-HK, es-419…) to a supported locale; English otherwise. */
-export function matchLocale(tag: string | undefined | null): Locale {
-  // toLowerCase, not toLocaleLowerCase: tags are ASCII, and a Turkish runtime locale must not turn "I" into "ı".
-  const parts = String(tag ?? "").replace(/_/g, "-").toLowerCase().split("-");
-  const [language, ...rest] = parts;
-  if (language === "zh") {
-    // Traditional script: explicit Hant, or the regions that use it.
-    if (rest.includes("hant") || rest.some((r) => ["tw", "hk", "mo"].includes(r))) return "zh-TW";
-    return "zh-CN";
-  }
-  if (language === "pt") return rest.includes("br") ? "pt-BR" : "pt-PT";
-  if (language === "mo") return "ro";
-  const plain = LOCALES.find((l) => l === language);
-  return plain ?? "en";
-}
+export { matchLocale };
 /** Chrome's own display language (not the website's language). */
 export function browserLanguage(): string {
   try {

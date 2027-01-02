@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — WebScaly
 
-Last updated: 2026-12-21. 0.8.6 is prepared locally and not yet uploaded (0.8.5 was not uploaded either); the live listing served 0.7.0 when last checked (2026-12-12). Status: published on the Chrome Web Store.
+Last updated: 2027-01-02. 0.8.7 is prepared for upload; the live listing served 0.7.0 when last checked (2026-12-12). Status: published on the Chrome Web Store.
 
 **Live listing:** [WebScaly on the Chrome Web Store](https://chromewebstore.google.com/detail/webscaly/hdcnniaagmhkocoeahemlpgjecgpchfa). This is the recommended installation method. Source and development releases are available on [GitHub](https://github.com/Lorcuz/WebScaly).
 
@@ -172,6 +172,7 @@ Use Chrome 121+ with a supported graphics context. No login is required. The sup
 
 | Version | Release prepared | Changes | Distribution |
 | --- | --- | --- | --- |
+| 0.8.7 | 2027-01-02 | Optional feedback page at webscaly.com after uninstalling; the extension itself sends nothing. No new permissions. See CHANGELOG.md. | Not yet published |
 | 0.8.6 | 2026-12-21 | Faster and sharper upscalers (Spatial Detail with EASU and RCAS; FSRCNNX fused, without its network where the display does not enlarge the video, Native badge), held drawings used to tell drawn from filmed video, no Anime4K suggestion, frame generation refinements. No new permissions. See CHANGELOG.md. | Not yet published |
 | 0.8.5 | 2026-12-12 | Steadier overlay positioning, more robust frame generation for drawn and filmed video, graphics card advisor, new dropdowns, Settings and Setup layout. No new permissions. See CHANGELOG.md. | [GitHub release](https://github.com/Lorcuz/WebScaly/releases/tag/v0.8.5); not yet uploaded to the store |
 | 0.8.0 | 2026-12-08 | Real-time frame generation (2×, 3×, 4×; Fast, Balanced, Quality; WebGPU), FPS counter, FG and FPS toolbar buttons, redesigned popup, Settings and Setup, Engine renamed Upscaler, full revocation of all-sites access when switching back to Ask for each website. No new permissions. See CHANGELOG.md. | [GitHub pre-release](https://github.com/Lorcuz/WebScaly/releases/tag/v0.8.0), superseded by 0.8.5 |

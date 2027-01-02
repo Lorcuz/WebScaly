@@ -48,6 +48,21 @@ export type EngineMemory = Partial<Record<Algorithm, EngineTuning>>;
 /** Interface languages. "default" follows Chrome's own display language. */
 export const LOCALES = ["en", "de", "es", "fr", "it", "ja", "ko", "pl", "pt-BR", "pt-PT", "ro", "ru", "tr", "zh-CN", "zh-TW"] as const;
 export type Locale = (typeof LOCALES)[number];
+/** Maps a browser language tag (en-GB, pt-BR, zh-HK, es-419…) to a supported locale; English otherwise. */
+export function matchLocale(tag: string | undefined | null): Locale {
+  // toLowerCase, not toLocaleLowerCase: tags are ASCII, and a Turkish runtime locale must not turn "I" into "ı".
+  const parts = String(tag ?? "").replace(/_/g, "-").toLowerCase().split("-");
+  const [language, ...rest] = parts;
+  if (language === "zh") {
+    // Traditional script: explicit Hant, or the regions that use it.
+    if (rest.includes("hant") || rest.some((r) => ["tw", "hk", "mo"].includes(r))) return "zh-TW";
+    return "zh-CN";
+  }
+  if (language === "pt") return rest.includes("br") ? "pt-BR" : "pt-PT";
+  if (language === "mo") return "ro";
+  const plain = LOCALES.find((l) => l === language);
+  return plain ?? "en";
+}
 export type Language = "default" | Locale;
 export const LANGUAGES: readonly Language[] = ["default", ...LOCALES];
 /** Default quality level for each engine, chosen in Setup. */

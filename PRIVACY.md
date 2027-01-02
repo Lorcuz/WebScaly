@@ -1,6 +1,6 @@
 # WebScaly Privacy Policy
 
-Last updated: 28 December 2026. Applies to WebScaly 0.4.1 and later versions, including 0.7.0. This update describes the remembered embedded players and Copy diagnostics added in 0.7.0; nothing else changed in how data is handled.
+Last updated: 1 January 2027. Applies to WebScaly 0.4.1 and later versions. This update describes the optional feedback page that opens after WebScaly 0.8.7 or later is uninstalled.
 
 WebScaly enhances video on your device, on websites you approve. It does not send your videos or browsing activity to the developer, run analytics, sell data or use cloud processing. You do not need an account.
 
@@ -33,6 +33,23 @@ Preferences, presets, approved site origins and remembered player pairs remain i
 
 You can edit settings and remove website access in the interface. A configuration export is a local JSON file that includes your chosen settings and approved sites; you control whether to share or delete that file. Uninstalling removes the extension's storage, but does not delete files you exported yourself.
 
+## After you uninstall: the optional feedback page
+
+When you remove WebScaly 0.8.7 or later, Chrome opens https://webscaly.com/uninstall/ in a new tab. The address carries the WebScaly version and your browser's display language, and nothing else: no settings, website addresses, graphics card or identifier. WebScaly itself never sends data in the background; it only tells Chrome which page to open, and you can simply close it.
+
+The form on that page is optional, and nothing is sent unless you press Send. A submission contains the WebScaly version and page language, and only what you add:
+
+- the reasons and upscalers you tick, the website you name and the text you write;
+- **if you tick the diagnostics box** (off by default): operating system, Chrome major version, processor threads, approximate memory, screen size and pixel ratio, and the graphics adapter your browser reports. The page shows you exactly what will be sent before you send it. It contains no browsing history, visited websites or tracking identifier;
+- **if you paste one**, a diagnostics report you copied inside WebScaly;
+- **if you enter one**, your email address, used only to reply or to follow up on your problem. Without it the submission carries nothing that says who you are, unless you write that in the text.
+
+Feedback is used only to improve WebScaly and to troubleshoot bugs and performance. It is not sold, used for advertising or used to build profiles.
+
+The page uses Cloudflare: Turnstile starts when the page opens and checks that a person is sending the form (Cloudflare receives technical request data, such as your IP address, to run that check and to protect the site), a Cloudflare Worker stores the submission in a Cloudflare D1 database, and Cloudflare's email service sends a copy to lorcuz@webscaly.com, a mailbox hosted by Zoho. No IP address or browser User-Agent string is stored with a submission.
+
+Submissions are deleted from the database automatically after 90 days (Cloudflare's database recovery history can hold deleted entries for up to 30 days more). The email copy stays in the mailbox until it is deleted there. To have a submission deleted at any time, write to lorcuz@webscaly.com.
+
 ## Optional contact and donation services
 
 GitHub, email, Discord and Ko-fi links open only when you choose them. **Support WebScaly on Ko-fi** opens ko-fi.com in a new tab; nothing is loaded from Ko-fi before that, and any payment is handled by Ko-fi and its payment providers under their own policies. WebScaly does not receive or store your payment information.
@@ -45,4 +62,4 @@ WebScaly's use of information received through browser permissions is limited to
 
 ## Changes and contact
 
-This policy will be updated here if data handling changes. Privacy questions or requests relating to information you voluntarily sent for support can be emailed to **lorcuz@webscaly.com**. The maintainer is **Lorenzo Gresio (Lorcuz)**.
+This policy will be updated here if data handling changes. Privacy questions or requests relating to information you voluntarily sent for support or as feedback can be emailed to **lorcuz@webscaly.com**. The maintainer is **Lorenzo Gresio (Lorcuz)**.

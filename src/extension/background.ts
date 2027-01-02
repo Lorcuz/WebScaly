@@ -27,6 +27,7 @@ import {
   STORAGE_KEY,
 } from "../shared/storage";
 import type { PlayerStatus } from "../shared/player-status";
+import { uninstallUrl } from "../shared/uninstall-url";
 import { keyed, keyOf } from "../shared/keyed-error";
 import { gateFor, GPU_PROFILE_KEY, MUTED_KEY } from "../shared/gpu-gate";
 import type { GpuProfile } from "../shared/gpu-load";
@@ -877,7 +878,16 @@ async function upgradeDefaults() {
   if (defaults === c.defaults && sites.every((s, i) => s.settings === c.sites[i].settings)) return;
   await writeConfiguration({ ...c, defaults, sites });
 }
+/** After an uninstall Chrome opens the optional feedback page. WebScaly works the same if this fails. */
+async function registerUninstallPage() {
+  try {
+    await chrome.runtime.setUninstallURL(
+      uninstallUrl(chrome.runtime.getManifest().version, chrome.i18n?.getUILanguage?.()),
+    );
+  } catch {}
+}
 chrome.runtime.onInstalled.addListener((details) => {
+  if (details?.reason === "install" || details?.reason === "update") void registerUninstallPage();
   void serialize(async () => {
     if (details?.reason === "update" && older(details.previousVersion, "0.6.0"))
       await upgradeDefaults().catch(() => {});
